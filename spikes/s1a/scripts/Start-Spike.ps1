@@ -33,7 +33,8 @@ param(
     # AzureOpenAI: keyless Azure AI Foundry OpenAI models (gpt-4.1-nano -> gpt-4.1-mini -> gpt-4o-mini) from the Container App.
     # Anthropic: the fallback without Foundry (Anthropic's API from a Container App, Entra Agent ID through Graph).
     [ValidateSet('Foundry', 'Anthropic', 'AzureOpenAI')][string] $Provider = 'Foundry',
-    # Anthropic / AzureOpenAI: scan the question and every tool result with Prompt Shields (gateway/avd_gateway/shield.py, red team R26),
+    [ValidateSet('OpenAI', 'Claude')][string] $ModelFamily = 'OpenAI',
+    # Scan the question and every tool result with Prompt Shields (gateway/avd_gateway/shield.py, red team R26),
     # on a free-tier Content Safety resource with local auth disabled. Observe mode counts hits and changes nothing.
     [switch] $PromptShields,
     [ValidateSet('observe', 'enforce')][string] $PromptShieldsMode = 'observe',
@@ -41,10 +42,7 @@ param(
     [string] $BrainCommit = '',
     [string] $BuddyCallerObjectId = ''
 )
-if ($PromptShields -and $Provider -notin @('Anthropic', 'AzureOpenAI')) {
-    throw '-PromptShields applies to -Provider Anthropic or AzureOpenAI only: Foundry runs its own guardrails. Nothing was deployed.'
-}
-if ($Provider -eq 'AzureOpenAI') {
+if ($Provider -eq 'AzureOpenAI' -or ($Provider -eq 'Foundry' -and $ModelFamily -eq 'OpenAI')) {
     if (-not $PSBoundParameters.ContainsKey('CoordinatorModel')) { $CoordinatorModel = 'gpt-4.1-nano' }
     if (-not $PSBoundParameters.ContainsKey('HostsModel')) { $HostsModel = 'gpt-4.1-nano' }
     if (-not $PSBoundParameters.ContainsKey('CompareModels')) { $CompareModels = @('gpt-4.1-mini') }
@@ -335,9 +333,14 @@ if ($Provider -in @('Anthropic', 'AzureOpenAI')) {
 
 # ---- Step 3: deploy ----
 Write-SpikeStep 'Deploying infra/main.bicep (Foundry, MCP server, logs, empty host pool); this takes several minutes'
+$foundryBicepParams = @(
+    "location=$Location", "runId=$RunId", "mcpAppId=$($app.appId)",
+    "promptShields=$($PromptShields.IsPresent.ToString().ToLowerInvariant())",
+    "promptShieldsMode=$PromptShieldsMode"
+)
 $deployment = Invoke-SpikeDeployment -ResourceGroup $SpikeResourceGroup -Name "avdswarm-spike-$RunId" `
     -TemplateFile (Join-Path $PSScriptRoot '..' 'infra' 'main.bicep') `
-    -Parameters @("location=$Location", "runId=$RunId", "mcpAppId=$($app.appId)")
+    -Parameters $foundryBicepParams
 $out = $deployment.properties.outputs
 $foundryName = $out.foundryName.value
 $foundryId = "$rgId/providers/Microsoft.CognitiveServices/accounts/$foundryName"
@@ -353,60 +356,100 @@ foreach ($names in @(@('Foundry User', 'Azure AI User'), @('Foundry Project Mana
 Write-SpikeStep "Listing the models the Foundry resource offers"
 $models = @(Invoke-SpikeAz -Step 'list-models' -Arguments @('cognitiveservices', 'account', 'list-models', '-g', $SpikeResourceGroup, '-n', $foundryName))
 $deployed = @{}
-if (-not $OrganizationName -or -not $CountryCode) {
-    $org = @((Invoke-SpikeGraph -Step 'read-organization' -Method get -Path '/organization?$select=displayName,countryLetterCode').value)[0]
-    if (-not $OrganizationName) { $OrganizationName = $org.displayName }
-    if (-not $CountryCode) { $CountryCode = $org.countryLetterCode }
+if ($ModelFamily -eq 'OpenAI') {
+    $wantedModels = @(@($HostsModel) + $CompareModels + @($CoordinatorModel) | Select-Object -Unique)
+    foreach ($want in $wantedModels) {
+        $candidates = @($models | Where-Object { $_.name -eq $want } | Sort-Object { $_.version } -Descending)
+        if ($candidates.Count -eq 0) {
+            Write-Warning "Model $want is not offered in $Location; skipping it."
+            continue
+        }
+        $m = $candidates[0]
+        $skuNames = @($m.skus | ForEach-Object name)
+        $sku = if ('GlobalStandard' -in $skuNames) { 'GlobalStandard' } elseif ('Standard' -in $skuNames) { 'Standard' } else { $skuNames[0] }
+        if (-not $sku) { $sku = 'GlobalStandard' }
+        Write-SpikeStep "Deploying $($m.name) $($m.version) ($($m.format)), $sku"
+        try {
+            $null = Invoke-SpikeAz -Step "deploy-$($m.name)" -Arguments @(
+                'cognitiveservices', 'account', 'deployment', 'create',
+                '-g', $SpikeResourceGroup, '-n', $foundryName,
+                '--deployment-name', $m.name, '--model-name', $m.name,
+                '--model-version', $m.version, '--model-format', $m.format,
+                '--sku-capacity', [string]$Capacity, '--sku-name', $sku
+            )
+            $deployed[$want] = $m.name
+        }
+        catch {
+            Write-Warning "Deployment of $($m.name) failed ($($_.Exception.Message)); continuing with remaining candidates."
+        }
+    }
+    if ($deployed.Count -eq 0) {
+        throw "None of the Foundry OpenAI models ($($wantedModels -join ', ')) could be deployed in $Location."
+    }
+    if (-not $deployed.ContainsKey($CoordinatorModel)) { $CoordinatorModel = @($deployed.Keys)[0] }
+    if (-not $deployed.ContainsKey($HostsModel)) { $HostsModel = @($deployed.Keys)[0] }
+    $CompareModels = @($CompareModels | Where-Object { $deployed.ContainsKey($_) })
 }
-if (-not $OrganizationName -or -not $CountryCode) { throw 'Claude deployments need an organization name and country; pass -OrganizationName and -CountryCode.' }
-Write-Host "Claude deployments register organization '$OrganizationName', country $CountryCode, industry $Industry (Foundry passes these to Anthropic)"
-$picks = @(@{ Model = $CoordinatorModel; Version = $CoordinatorVersion }, @{ Model = $HostsModel; Version = $HostsVersion }) +
-    @($CompareModels | Where-Object { $_ -notin @($CoordinatorModel, $HostsModel) } | ForEach-Object { @{ Model = $_; Version = $null } })
-foreach ($pick in $picks) {
-    $candidates = @($models | Where-Object { $_.name -eq $pick.Model -and (-not $pick.Version -or $_.version -eq $pick.Version) })
-    if (-not $pick.Version -and $candidates.Count -gt 1) {
-        # Foundry offers several versions of one model (for example 1 and 2); without a pinned version take the newest.
-        $candidates = @($candidates | Sort-Object { [long]($_.version -replace '\D', '') } -Descending | Select-Object -First 1)
-        Write-Host "$($pick.Model): several versions offered, using the newest ($($candidates[0].version))"
+else {
+    if (-not $OrganizationName -or -not $CountryCode) {
+        $org = @((Invoke-SpikeGraph -Step 'read-organization' -Method get -Path '/organization?$select=displayName,countryLetterCode').value)[0]
+        if (-not $OrganizationName) { $OrganizationName = $org.displayName }
+        if (-not $CountryCode) { $CountryCode = $org.countryLetterCode }
     }
-    if ($candidates.Count -ne 1) {
-        $similar = $models | Where-Object { $_.name -match 'claude' } | ForEach-Object { "$($_.name) $($_.version) ($($_.format))" }
-        throw "Model $($pick.Model): $($candidates.Count) matches. Claude models offered here: $(@($similar) -join '; ')`nIf none are offered, Q1 is answered: this subscription can't deploy Claude in Foundry (README, 'If Q1 fails')."
+    if (-not $OrganizationName -or -not $CountryCode) { throw 'Claude deployments need an organization name and country; pass -OrganizationName and -CountryCode.' }
+    Write-Host "Claude deployments register organization '$OrganizationName', country $CountryCode, industry $Industry (Foundry passes these to Anthropic)"
+    $picks = @(@{ Model = $CoordinatorModel; Version = $CoordinatorVersion }, @{ Model = $HostsModel; Version = $HostsVersion }) +
+        @($CompareModels | Where-Object { $_ -notin @($CoordinatorModel, $HostsModel) } | ForEach-Object { @{ Model = $_; Version = $null } })
+    foreach ($pick in $picks) {
+        $candidates = @($models | Where-Object { $_.name -eq $pick.Model -and (-not $pick.Version -or $_.version -eq $pick.Version) })
+        if (-not $pick.Version -and $candidates.Count -gt 1) {
+            # Foundry offers several versions of one model (for example 1 and 2); without a pinned version take the newest.
+            $candidates = @($candidates | Sort-Object { [long]($_.version -replace '\D', '') } -Descending | Select-Object -First 1)
+            Write-Host "$($pick.Model): several versions offered, using the newest ($($candidates[0].version))"
+        }
+        if ($candidates.Count -ne 1) {
+            $similar = $models | Where-Object { $_.name -match 'claude' } | ForEach-Object { "$($_.name) $($_.version) ($($_.format))" }
+            throw "Model $($pick.Model): $($candidates.Count) matches. Claude models offered here: $(@($similar) -join '; ')`nIf none are offered, Q1 is answered: this subscription can't deploy Claude in Foundry (README, 'If Q1 fails')."
+        }
+        $model = $candidates[0]
+        Write-SpikeStep "Deploying $($model.name) $($model.version) ($($model.format)), Global Standard"
+        # REST, because az cognitiveservices account deployment create can't pass modelProviderData.
+        $deploymentUrl = "https://management.azure.com$rgId/providers/Microsoft.CognitiveServices/accounts/$foundryName/deployments/$($model.name)?api-version=2025-10-01-preview"
+        $bodyFile = New-TemporaryFile
+        try {
+            Set-Content -LiteralPath $bodyFile.FullName -Value (@{
+                sku        = @{ name = 'GlobalStandard'; capacity = $Capacity }
+                properties = @{
+                    model             = @{ format = $model.format; name = $model.name; version = $model.version }
+                    modelProviderData = @{ organizationName = $OrganizationName; countryCode = $CountryCode; industry = $Industry }
+                }
+            } | ConvertTo-Json -Depth 10 -Compress)
+            $null = Invoke-SpikeAz -Step "deploy-$($model.name)" -Arguments @('rest', '--method', 'put', '--url', $deploymentUrl,
+                '--body', "@$($bodyFile.FullName)", '--headers', 'Content-Type=application/json')
+        }
+        finally { Remove-Item -LiteralPath $bodyFile.FullName -ErrorAction SilentlyContinue }
+        # The PUT returns while the deployment is still Creating; wait for it, at most 10 minutes.
+        $state = $null
+        for ($i = 0; $i -lt 60; $i++) {
+            $state = (Invoke-SpikeAz -Step "check-$($model.name)" -Arguments @('rest', '--method', 'get', '--url', $deploymentUrl)).properties.provisioningState
+            if ($state -in @('Succeeded', 'Failed', 'Canceled')) { break }
+            Start-Sleep -Seconds 10
+        }
+        if ($state -ne 'Succeeded') { throw "Deployment $($model.name) ended in state '$state'. Check it in the Foundry portal; the spike tears down next." }
+        $deployed[$pick.Model] = $model.name
     }
-    $model = $candidates[0]
-    Write-SpikeStep "Deploying $($model.name) $($model.version) ($($model.format)), Global Standard"
-    # REST, because az cognitiveservices account deployment create can't pass modelProviderData.
-    $deploymentUrl = "https://management.azure.com$rgId/providers/Microsoft.CognitiveServices/accounts/$foundryName/deployments/$($model.name)?api-version=2025-10-01-preview"
-    $bodyFile = New-TemporaryFile
-    try {
-        Set-Content -LiteralPath $bodyFile.FullName -Value (@{
-            sku        = @{ name = 'GlobalStandard'; capacity = $Capacity }
-            properties = @{
-                model             = @{ format = $model.format; name = $model.name; version = $model.version }
-                modelProviderData = @{ organizationName = $OrganizationName; countryCode = $CountryCode; industry = $Industry }
-            }
-        } | ConvertTo-Json -Depth 10 -Compress)
-        $null = Invoke-SpikeAz -Step "deploy-$($model.name)" -Arguments @('rest', '--method', 'put', '--url', $deploymentUrl,
-            '--body', "@$($bodyFile.FullName)", '--headers', 'Content-Type=application/json')
-    }
-    finally { Remove-Item -LiteralPath $bodyFile.FullName -ErrorAction SilentlyContinue }
-    # The PUT returns while the deployment is still Creating; wait for it, at most 10 minutes.
-    $state = $null
-    for ($i = 0; $i -lt 60; $i++) {
-        $state = (Invoke-SpikeAz -Step "check-$($model.name)" -Arguments @('rest', '--method', 'get', '--url', $deploymentUrl)).properties.provisioningState
-        if ($state -in @('Succeeded', 'Failed', 'Canceled')) { break }
-        Start-Sleep -Seconds 10
-    }
-    if ($state -ne 'Succeeded') { throw "Deployment $($model.name) ended in state '$state'. Check it in the Foundry portal; the spike tears down next." }
-    $deployed[$pick.Model] = $model.name
 }
 
 [pscustomobject]@{
     step                  = 'start-spike'
     runId                 = $RunId
+    modelFamily           = $ModelFamily
     resourceGroup         = $SpikeResourceGroup
     foundryName           = $foundryName
     projectEndpoint       = $out.projectEndpoint.value
+    contentSafetyId       = $out.contentSafetyId.value
+    contentSafetyEndpoint = $out.contentSafetyEndpoint.value
+    promptShieldsMode     = $PromptShieldsMode
     mcpUrl                = $out.mcpUrl.value
     mcpAppId              = $out.mcpAppId.value
     mcpAppSpId            = $appSp.id

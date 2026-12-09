@@ -9,7 +9,8 @@ agent identity can hold an app role at all.
 param(
     [Parameter(Mandatory)][string] $AgentPrincipalId,
     [Parameter(Mandatory)][string] $McpAppSpId,
-    [Parameter(Mandatory)][string] $McpAppRoleId
+    [Parameter(Mandatory)][string] $McpAppRoleId,
+    [string] $ContentSafetyId = ''
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Spike.psm1') -Force
@@ -33,4 +34,18 @@ try {
 }
 finally {
     Remove-Item -LiteralPath $bodyFile.FullName -ErrorAction SilentlyContinue
+}
+
+if ($ContentSafetyId) {
+    $cognitiveServicesUserRoleId = 'a97b65f3-24c7-4388-baec-2e87135dc908'
+    Write-SpikeStep "Granting Cognitive Services User on $ContentSafetyId to $AgentPrincipalId (Prompt Shields)"
+    if ($PSCmdlet.ShouldProcess($ContentSafetyId, 'assign Cognitive Services User')) {
+        $null = Invoke-SpikeAz -Step 'assign-content-safety' -Arguments @(
+            'role', 'assignment', 'create',
+            '--assignee-object-id', $AgentPrincipalId,
+            '--assignee-principal-type', 'ServicePrincipal',
+            '--role', $cognitiveServicesUserRoleId,
+            '--scope', $ContentSafetyId
+        )
+    }
 }

@@ -1,8 +1,8 @@
 # avd-swarm S1a spike: deploy the hosted agent from code. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
-"""Zips spikes/s1a/agent, creates a hosted agent version from it, routes all traffic to it,
-and prints the version's agent identity (Q5) as a JSON line for the next step.
+"""Zips spikes/s1a/agent (+ avd_gateway + pinned model prices), creates a hosted agent version,
+routes all traffic to it, and prints the version's agent identity (Q5) as a JSON line.
 
-    python deploy_agent.py --project-endpoint <url> --resource <foundry account name> \
+    python deploy_agent.py --project-endpoint <url> \
         --coordinator <deployment> --hosts <deployment> --mcp-url <url> --mcp-app-id <id> \
         --allowed-tools <comma-separated names from list_mcp_tools.py>
 """
@@ -19,9 +19,9 @@ from pathlib import Path
 
 from azure.ai.projects import AIProjectClient
 from azure.ai.projects.models import (
+    AgentEndpointConfig,
     CodeConfiguration,
     FixedRatioVersionSelectionRule,
-    AgentEndpointConfig,
     HostedAgentDefinition,
     ProtocolVersionRecord,
     VersionSelector,
@@ -29,13 +29,20 @@ from azure.ai.projects.models import (
 from azure.core.exceptions import HttpResponseError
 from azure.identity import AzureCliCredential
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
 AGENT_DIR = Path(__file__).resolve().parent.parent / "agent"
+GATEWAY_DIR = REPO_ROOT / "gateway" / "avd_gateway"
+GOVERNANCE_DIR = REPO_ROOT / "governance"
 
 
 def zip_agent(target: Path) -> Path:
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name in ("main.py", "requirements.txt"):  # both must sit at the zip root
+        for name in ("main.py", "gateway_guard.py", "requirements.txt"):  # main.py & requirements.txt sit at zip root
             archive.write(AGENT_DIR / name, arcname=name)
+        for path in sorted(GATEWAY_DIR.glob("*.py")):
+            archive.write(path, arcname=f"avd_gateway/{path.name}")
+        for name in ("model-prices.yml", "gateway.yml"):
+            archive.write(GOVERNANCE_DIR / name, arcname=f"governance/{name}")
     return target
 
 
@@ -56,16 +63,49 @@ def fail(step: str, error: HttpResponseError) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--project-endpoint", required=True)
-    parser.add_argument("--resource", required=True, help="Foundry account name, for the Claude endpoint")
-    parser.add_argument("--coordinator", required=True, help="Claude Haiku 5.5 deployment name")
-    parser.add_argument("--hosts", required=True, help="Claude Opus 5.5 deployment name")
+    parser.add_argument("--resource", default="", help="Foundry account name (required when --model-family anthropic)")
+    parser.add_argument("--model-family", default="openai", choices=["openai", "anthropic"])
+    parser.add_argument("--coordinator", required=True, help="Coordinator deployment name")
+    parser.add_argument("--hosts", required=True, help="Hosts deployment name")
     parser.add_argument("--mcp-url", required=True)
     parser.add_argument("--mcp-app-id", required=True)
     parser.add_argument("--allowed-tools", required=True)
     parser.add_argument("--agent-name", default="avdswarm-spike")
     parser.add_argument("--runtime", default="python_3_13")
     parser.add_argument("--hosts-effort", default="medium", choices=["low", "medium", "high"])
+    parser.add_argument("--token-spend-cap", default="5")
+    parser.add_argument("--content-safety-endpoint", default="")
+    parser.add_argument("--prompt-shields-mode", default="observe", choices=["observe", "enforce"])
+    parser.add_argument("--swarm-subscription", default="")
+    parser.add_argument("--swarm-resource-group", default="")
     args = parser.parse_args()
+
+    if args.model_family == "anthropic" and not args.resource:
+        parser.error("--resource is required when --model-family anthropic")
+
+    env_vars = {
+        "ADAPTER_FOUNDRY_ENABLED": "true",
+        "MODEL_FAMILY": args.model_family,
+        "FOUNDRY_PROJECT_ENDPOINT": args.project_endpoint,
+        "ANTHROPIC_FOUNDRY_RESOURCE": args.resource,
+        "COORDINATOR_DEPLOYMENT": args.coordinator,
+        "HOSTS_DEPLOYMENT": args.hosts,
+        "MCP_URL": args.mcp_url,
+        "MCP_SCOPE": f"api://{args.mcp_app_id}/.default",
+        "HOSTS_ALLOWED_TOOLS": args.allowed_tools,
+        "HOSTS_EFFORT": args.hosts_effort,
+        "COORDINATOR_EFFORT": "low",
+        "TOKEN_SPEND_CAP_USD": args.token_spend_cap,
+        "CONTENT_SAFETY_ENDPOINT": args.content_safety_endpoint,
+        "PROMPT_SHIELDS_MODE": args.prompt_shields_mode,
+        "MODEL_PRICES_FILE": "governance/model-prices.yml",
+        "GATEWAY_CONFIG_FILE": "governance/gateway.yml",
+    }
+    if args.swarm_subscription and args.swarm_resource_group:
+        env_vars["SWARM_SUBSCRIPTION"] = args.swarm_subscription
+        env_vars["SWARM_RESOURCE_GROUP"] = args.swarm_resource_group
+    else:
+        env_vars["SKIP_KILL_SWITCH_CHECK"] = "true"
 
     project = AIProjectClient(endpoint=args.project_endpoint, credential=AzureCliCredential(), allow_preview=True)
     definition = HostedAgentDefinition(
@@ -75,22 +115,13 @@ def main() -> None:
             runtime=args.runtime, entry_point=["python", "main.py"], dependency_resolution="remote_build"
         ),
         protocol_versions=[ProtocolVersionRecord(protocol="responses", version="2.0.0")],
-        environment_variables={
-            "ANTHROPIC_FOUNDRY_RESOURCE": args.resource,
-            "COORDINATOR_DEPLOYMENT": args.coordinator,
-            "HOSTS_DEPLOYMENT": args.hosts,
-            "MCP_URL": args.mcp_url,
-            "MCP_SCOPE": f"api://{args.mcp_app_id}/.default",
-            "HOSTS_ALLOWED_TOOLS": args.allowed_tools,
-            "HOSTS_EFFORT": args.hosts_effort,
-            "COORDINATOR_EFFORT": "low",
-        },
+        environment_variables=env_vars,
     )
 
     with tempfile.TemporaryDirectory() as folder:
         archive = zip_agent(Path(folder) / "agent.zip")
         print(f"Uploading {archive.stat().st_size} bytes and creating a version of {args.agent_name} "
-              f"(remote dependency build, {args.runtime})...", flush=True)
+              f"(remote dependency build, {args.runtime}, {args.model_family})...", flush=True)
         try:
             with archive.open("rb") as code:
                 version = project.agents.create_version_from_code(args.agent_name, definition=definition, code=code)

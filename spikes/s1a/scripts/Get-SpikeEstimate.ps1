@@ -14,18 +14,22 @@ param(
     [string] $Region = 'eastus2',
     [double] $Hours = 6,
     [double] $TokenUpperBound = 13.00,
-    # One hosted agent per model the Hosts agent is compared on (Opus, Sonnet, Haiku).
-    [int] $Agents = 3,
+    # One hosted agent per model the Hosts agent is compared on (e.g. gpt-4.1-nano, gpt-4.1-mini; or Opus, Sonnet, Haiku).
+    [int] $Agents = 2,
     # AzureOpenAI: keyless Azure AI Foundry OpenAI models (gpt-4.1-nano -> gpt-4.1-mini -> gpt-4o-mini).
     # Anthropic: the fallback. No hosted agents; one more Container App (the agents), and tokens billed by Anthropic.
     [ValidateSet('Foundry', 'Anthropic', 'AzureOpenAI')][string] $Provider = 'Foundry',
-    # Anthropic / AzureOpenAI: the Prompt Shields scan's free-tier Content Safety resource (gateway/avd_gateway/shield.py).
+    [ValidateSet('OpenAI', 'Claude')][string] $ModelFamily = 'OpenAI',
+    # Scan the question and every tool result with Prompt Shields (gateway/avd_gateway/shield.py, red team R26) on a free-tier Content Safety resource.
     [switch] $PromptShields
 )
 $ErrorActionPreference = 'Stop'
 
-if ($Provider -eq 'AzureOpenAI' -and -not $PSBoundParameters.ContainsKey('TokenUpperBound')) {
+if (($Provider -eq 'AzureOpenAI' -or ($Provider -eq 'Foundry' -and $ModelFamily -eq 'OpenAI')) -and -not $PSBoundParameters.ContainsKey('TokenUpperBound')) {
     $TokenUpperBound = 1.00
+}
+if ($Provider -eq 'Foundry' -and $ModelFamily -eq 'Claude' -and -not $PSBoundParameters.ContainsKey('Agents')) {
+    $Agents = 3
 }
 
 $script:RetailMeterCache = @{}
@@ -97,15 +101,15 @@ if ($Provider -in @('Anthropic', 'AzureOpenAI')) {
 
 $total = $TokenUpperBound
 $note = [System.Collections.Generic.List[string]]::new()
-if ($Provider -eq 'AzureOpenAI') {
-    $note.Add("Tokens upper bound $('{0:N2}' -f $TokenUpperBound) (billed through Azure OpenAI Global Standard; gpt-4.1-nano 0.10/0.40, gpt-4.1-mini 0.40/1.60, gpt-4o-mini 0.15/0.60 per 1M)")
+if ($Provider -eq 'AzureOpenAI' -or ($Provider -eq 'Foundry' -and $ModelFamily -eq 'OpenAI')) {
+    $note.Add("Tokens upper bound $('{0:N2}' -f $TokenUpperBound) (billed through Foundry OpenAI Global Standard; gpt-4.1-nano 0.10/0.40, gpt-4.1-mini 0.40/1.60 per 1M)")
 }
 else {
     $billedBy = if ($Provider -eq 'Anthropic') { 'billed by Anthropic, not Azure' } else { 'billed through Azure' }
     $note.Add("Tokens upper bound $('{0:N2}' -f $TokenUpperBound) ($billedBy; Opus 5.5 4/20, Sonnet 5.5 2/10, Haiku 5.5 0.10/0.50 per 1M; docs/spikes/s1a.md section 3)")
 }
 $unpriced = 0
-if ($PromptShields -and $Provider -in @('Anthropic', 'AzureOpenAI')) {
+if ($PromptShields) {
     # F0 has no meter: past its monthly quota calls are refused, never billed, and the scan counts them as unscanned.
     $note.Add('Content Safety F0 (Prompt Shields): 0.00 (free tier, 5,000 text records a month, about 2,000 expected; one F0 resource of a kind per subscription)')
 }

@@ -237,7 +237,7 @@ param promptShields bool = false
 @allowed(['observe', 'enforce'])
 param promptShieldsMode string = 'observe'
 
-var scanOn = useContainerAppAgents && promptShields
+var scanOn = promptShields
 
 // Two jobs, both without a secret: the blueprint's federated credential (FIC subject), and the identity
 // that calls Azure OpenAI (Cognitive Services OpenAI User) or Anthropic's workload identity federation rule (oid).
@@ -349,7 +349,7 @@ resource contentSafety 'Microsoft.CognitiveServices/accounts@2025-06-01' = if (s
 }
 
 // Cognitive Services User on this one resource only. Its listKeys action is moot: local auth is off.
-resource contentSafetyUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (scanOn) {
+resource contentSafetyUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (useContainerAppAgents && promptShields) {
   name: guid(contentSafety.id, agentsIdentity.id, cognitiveServicesUserRoleId)
   scope: contentSafety
   properties: {
@@ -362,6 +362,8 @@ resource contentSafetyUser 'Microsoft.Authorization/roleAssignments@2022-04-01' 
 output foundryName string = deployFoundryAccount ? foundry!.name : ''
 output projectEndpoint string = provider == 'foundry' ? 'https://${foundry!.properties.customSubDomainName}.services.ai.azure.com/api/projects/${project!.name}' : ''
 output azureOpenAiEndpoint string = provider == 'azure-openai' ? 'https://${foundry!.properties.customSubDomainName}.openai.azure.com' : ''
+output contentSafetyId string = scanOn ? contentSafety!.id : ''
+output contentSafetyEndpoint string = scanOn ? contentSafety!.properties.endpoint : ''
 output managedEnvironmentId string = mcpEnvironment.id
 output agentsUrl string = useContainerAppAgents ? 'https://${agentsApp!.properties.configuration.ingress.fqdn}' : ''
 output agentsAppName string = useContainerAppAgents ? agentsApp!.name : ''
