@@ -360,6 +360,45 @@ class FoundryHostedAgentOfflineTests(unittest.TestCase):
         self.assertFalse(failed)
         self.assertEqual(fake_openai.responses.create.call_count, 2)
 
+    def test_test_models_retries_project_not_found_404(self):
+        sys.modules.pop("test_models", None)
+        test_models = importlib.import_module("test_models")
+
+        api_err_cls = sys.modules["openai"].APIStatusError
+
+        class _Err404(api_err_cls):
+            def __init__(self):
+                super().__init__(
+                    "Project not found",
+                    response=types.SimpleNamespace(
+                        status_code=404,
+                        text='{"error":{"code":"NotFound","message":"Project not found"}}',
+                        headers={"apim-request-id": "apim-1"},
+                    ),
+                )
+                self.status_code = 404
+
+        fake_resp = types.SimpleNamespace(
+            status="completed",
+            usage=types.SimpleNamespace(input_tokens=10, output_tokens=5),
+            output_text="I am gpt-4.1-nano.",
+        )
+        fake_openai = types.SimpleNamespace(
+            responses=types.SimpleNamespace(create=mock.Mock(side_effect=[_Err404(), fake_resp]))
+        )
+        fake_project = types.SimpleNamespace(get_openai_client=mock.Mock(return_value=fake_openai))
+        with (
+            mock.patch.object(sys.modules["azure.ai.projects"], "AIProjectClient", return_value=fake_project),
+            mock.patch.object(test_models.time, "sleep") as sleep_mock,
+        ):
+            failed = test_models.test_openai_deployments(
+                "https://foundry.services.ai.azure.com/api/projects/spike",
+                ["gpt-4.1-nano"],
+            )
+        self.assertFalse(failed)
+        self.assertEqual(fake_openai.responses.create.call_count, 2)
+        sleep_mock.assert_called_once_with(15)
+
 
 if __name__ == "__main__":
     unittest.main()
