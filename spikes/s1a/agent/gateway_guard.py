@@ -19,9 +19,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+def _repo_root(here: Path) -> Path | None:
+    """Returns the repo root when running from spikes/s1a/agent/, or None in a flat container."""
+    return here.parents[2] if len(here.parents) > 2 else None
+
+
 _HERE = Path(__file__).resolve().parent
-_REPO_GATEWAY = _HERE.parents[2] / "gateway"
-if _REPO_GATEWAY.is_dir() and str(_REPO_GATEWAY) not in sys.path:
+_REPO_ROOT = _repo_root(_HERE)
+_REPO_GATEWAY = (_REPO_ROOT / "gateway") if _REPO_ROOT is not None else None
+if (_HERE / "avd_gateway").is_dir() and str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+elif _REPO_GATEWAY is not None and _REPO_GATEWAY.is_dir() and str(_REPO_GATEWAY) not in sys.path:
     sys.path.insert(0, str(_REPO_GATEWAY))
 
 from avd_gateway import flag as flags  # noqa: E402
@@ -50,21 +58,29 @@ def resolve_model_family(environ: Mapping[str, str] | None = None) -> str:
     return family
 
 
-def default_prices_path(environ: Mapping[str, str] | None = None) -> Path:
+def _governance_file(env_var: str, filename: str, environ: Mapping[str, str] | None = None) -> Path:
     env = os.environ if environ is None else environ
-    if env.get("MODEL_PRICES_FILE"):
-        return Path(env["MODEL_PRICES_FILE"])
-    bundled = _HERE / "governance" / "model-prices.yml"
-    if bundled.is_file():
+    explicit = (env.get(env_var) or "").strip()
+    if explicit:
+        candidate = Path(explicit)
+        if candidate.is_file() or candidate.is_absolute():
+            return candidate
+        for base in (_HERE, _REPO_ROOT):
+            if base is not None and (base / candidate).is_file():
+                return base / candidate
+        return candidate
+    bundled = _HERE / "governance" / filename
+    if bundled.is_file() or _REPO_ROOT is None:
         return bundled
-    return _HERE.parents[2] / "governance" / "model-prices.yml"
+    return _REPO_ROOT / "governance" / filename
+
+
+def default_prices_path(environ: Mapping[str, str] | None = None) -> Path:
+    return _governance_file("MODEL_PRICES_FILE", "model-prices.yml", environ)
 
 
 def _default_refusals(environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
-    env = os.environ if environ is None else environ
-    cfg_path = Path(env["GATEWAY_CONFIG_FILE"]) if env.get("GATEWAY_CONFIG_FILE") else _HERE / "governance" / "gateway.yml"
-    if not cfg_path.is_file():
-        cfg_path = _HERE.parents[2] / "governance" / "gateway.yml"
+    cfg_path = _governance_file("GATEWAY_CONFIG_FILE", "gateway.yml", environ)
     if cfg_path.is_file():
         import yaml
 
