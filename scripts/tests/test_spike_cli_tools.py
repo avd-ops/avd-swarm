@@ -108,6 +108,59 @@ class SpikeCliToolsTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "Azure CLI"):
                         call()
 
+    def test_run_evals_exits_on_424_session_not_ready(self):
+        import tempfile
+
+        class _FakeApiError(Exception):
+            def __init__(self, status_code: int, text: str):
+                super().__init__(text)
+                self.status_code = status_code
+                self.response = types.SimpleNamespace(text=text, headers={"x-request-id": "req-1"})
+
+        fake_openai = types.SimpleNamespace(
+            responses=types.SimpleNamespace(
+                create=mock.Mock(side_effect=_FakeApiError(424, '{"error":{"code":"session_not_ready"}}'))
+            )
+        )
+        fake_projects = types.ModuleType("azure.ai.projects")
+        fake_projects.AIProjectClient = mock.Mock(
+            return_value=types.SimpleNamespace(get_openai_client=mock.Mock(return_value=fake_openai))
+        )
+        fake_identity = types.ModuleType("azure.identity")
+        fake_identity.AzureCliCredential = mock.Mock(return_value=object())
+        fake_openai_pkg = types.ModuleType("openai")
+        fake_openai_pkg.APIStatusError = _FakeApiError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "evals.jsonl"
+            argv = [
+                "run_evals.py",
+                "--project-endpoint",
+                "https://foundry.services.ai.azure.com/api/projects/spike",
+                "--out",
+                str(out_path),
+                "--only",
+                "q01,q02",
+            ]
+            with (
+                mock.patch.dict(
+                    sys.modules,
+                    {
+                        "azure": types.ModuleType("azure"),
+                        "azure.ai": types.ModuleType("azure.ai"),
+                        "azure.ai.projects": fake_projects,
+                        "azure.identity": fake_identity,
+                        "openai": fake_openai_pkg,
+                    },
+                ),
+                mock.patch.object(sys, "argv", argv),
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    self.run_evals.main()
+            self.assertIn("HTTP 424", str(ctx.exception))
+            self.assertEqual(fake_openai.responses.create.call_count, 1)
+            self.assertIn("session_not_ready", out_path.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

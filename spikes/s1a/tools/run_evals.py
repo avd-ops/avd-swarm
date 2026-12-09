@@ -163,7 +163,10 @@ def main() -> None:
                 record = {"id": question["id"], "error": {"status": error.status_code, "body": error.response.text,
                           "requestId": error.response.headers.get("x-request-id")}}
                 log.write(json.dumps(record) + "\n")
+                log.flush()
                 print(json.dumps(record))
+                if error.status_code == 424:
+                    sys.exit(f"Hosted agent session not ready (HTTP 424) on {question['id']}; check container logs.")
                 continue
             usage = response.usage
             answer = response.output_text or ""

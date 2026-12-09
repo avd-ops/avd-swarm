@@ -315,6 +315,30 @@ class FoundryHostedAgentOfflineTests(unittest.TestCase):
         ):
             self.assertIn(expected, names)
 
+    def test_gateway_guard_container_shallow_root_and_extracted_zip(self):
+        import subprocess
+
+        sys.modules.pop("deploy_agent", None)
+        deploy_agent = importlib.import_module("deploy_agent")
+        gg = _load_agent_module("gateway_guard", ROOT / "spikes/s1a/agent/gateway_guard.py")
+        shallow = Path("/app") if Path("/app").anchor == "/" else Path(os.path.splitdrive(str(ROOT))[0] + "\\app")
+        self.assertIsNone(gg._repo_root(shallow))
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other_cwd:
+            archive = deploy_agent.zip_agent(Path(tmp) / "agent.zip")
+            app_dir = Path(tmp) / "app"
+            with zipfile.ZipFile(archive) as zf:
+                zf.extractall(app_dir)
+            probe = (
+                "import sys; sys.path.insert(0, %r); import gateway_guard as gg; "
+                "assert gg._repo_root(gg.Path('/app') if gg.Path('/app').anchor == '/' else gg.Path('C:/app')) is None; "
+                "g = gg.FoundryGatewayGuard.from_env({'ADAPTER_FOUNDRY_ENABLED': 'true', 'SKIP_KILL_SWITCH_CHECK': 'true', "
+                "'MODEL_PRICES_FILE': 'governance/model-prices.yml', 'GATEWAY_CONFIG_FILE': 'governance/gateway.yml'}); "
+                "assert g.meter.prices.has('azure-openai', 'gpt-4.1-nano'); "
+                "assert 'halt-agents' in g.refuse_at"
+            ) % (str(app_dir),)
+            res = subprocess.run([sys.executable, "-I", "-c", probe], cwd=other_cwd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f"stderr: {res.stderr}\nstdout: {res.stdout}")
+
     def test_test_models_supports_project_endpoint_openai(self):
         sys.modules.pop("test_models", None)
         test_models = importlib.import_module("test_models")

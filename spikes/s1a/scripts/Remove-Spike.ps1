@@ -42,8 +42,21 @@ else {
 foreach ($name in @($foundryNames | Where-Object { $_ })) {
     Write-SpikeStep "Purging soft-deleted Foundry resource $name"
     if ($PSCmdlet.ShouldProcess($name, 'purge Foundry resource')) {
-        $null = Invoke-SpikeAz -Step 'purge-foundry' -AllowNotFound -Arguments @('cognitiveservices', 'account', 'purge',
-            '-l', $Location, '-g', $SpikeResourceGroup, '-n', $name)
+        for ($try = 1; $try -le 5; $try++) {
+            try {
+                $null = Invoke-SpikeAz -Step 'purge-foundry' -AllowNotFound -Arguments @('cognitiveservices', 'account', 'purge',
+                    '-l', $Location, '-g', $SpikeResourceGroup, '-n', $name)
+                break
+            }
+            catch {
+                if ($try -lt 5 -and $_.Exception.Message -match 'RequestConflict|not terminal') {
+                    Write-Host "  Waiting 15s for $name delete to reach terminal state before purge ($try/4)..."
+                    Start-Sleep -Seconds 15
+                    continue
+                }
+                throw
+            }
+        }
     }
 }
 
