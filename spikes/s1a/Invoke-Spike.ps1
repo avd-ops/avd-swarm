@@ -48,9 +48,10 @@ param(
     # Leave the resources up when a step fails, to look at them. Run -TeardownOnly after.
     [switch] $KeepOnFailure,
     [switch] $TeardownOnly,
-    # Foundry: Claude in Foundry with hosted agents. AzureOpenAI: keyless OpenAI ladder in Foundry + Container App. Anthropic: Claude API fallback.
+    # Foundry: hosted agents in Foundry (ModelFamily OpenAI default; Claude when quota exists). AzureOpenAI / Anthropic: Container App path.
     [ValidateSet('Foundry', 'Anthropic', 'AzureOpenAI')][string] $Provider = 'Foundry',
-    # Anthropic / AzureOpenAI: scan the question and tool results with Prompt Shields on a free-tier resource (red team R26).
+    [ValidateSet('OpenAI', 'Claude')][string] $ModelFamily = 'OpenAI',
+    # Scan the question and tool results with Prompt Shields on a free-tier Content Safety resource (red team R26).
     [switch] $PromptShields,
     [ValidateSet('observe', 'enforce')][string] $PromptShieldsMode = 'observe',
     [string] $BrainCommit = '',
@@ -234,8 +235,8 @@ try {
     }
 
     # Each Claude deployment needs 50 (thousand tokens per minute; Start-Spike.ps1 -Capacity) of the subscription's quota in eastus2,
-    # and new subscriptions can start at 0. Check before the spend run opens.
-    if ($Provider -eq 'Foundry' -and 'deploy' -notin (Get-SpikeProgress).done) {
+    # and new subscriptions can start at 0. Check before the spend run opens when ModelFamily is Claude.
+    if ($Provider -eq 'Foundry' -and $ModelFamily -eq 'Claude' -and 'deploy' -notin (Get-SpikeProgress).done) {
         Write-Host 'Reading the subscription''s Claude quota in eastus2 ...'
         $usage = @(az cognitiveservices usage list -l eastus2 -o json --only-show-errors 2>&1)
         if ($LASTEXITCODE) { throw "Could not read the Foundry quota in eastus2: $($usage -join ' ')" }
@@ -280,7 +281,12 @@ try {
 
     # ---------- Price it and open the spend run ----------
     Invoke-Step 'price-and-open-run' {
-        $estimateArgs = if ($Provider -in @('Anthropic', 'AzureOpenAI')) { @{ Provider = $Provider; Region = $targetLocation; PromptShields = $PromptShields } } else { @{} }
+        $estimateArgs = if ($Provider -in @('Anthropic', 'AzureOpenAI')) {
+            @{ Provider = $Provider; Region = $targetLocation; PromptShields = $PromptShields }
+        }
+        else {
+            @{ Provider = $Provider; ModelFamily = $ModelFamily; Region = $targetLocation; PromptShields = $PromptShields }
+        }
         $estimate = & (Join-Path $Kit 'scripts/Get-SpikeEstimate.ps1') @estimateArgs | Select-Object -Last 1 | ConvertFrom-Json
         Write-Host "`nAzure lines: $($estimate.manualAmount) ($($estimate.unpricedLines) unpriced)`n$($estimate.manualNote)"
         if ($estimate.unpricedLines -gt 0 -and -not $AllowUnpriced) {
@@ -317,8 +323,8 @@ try {
                 Select-Object -Last 1 | Set-Content "$Spike/state.json"
         }
         else {
-            Write-Host 'Deploying the resource group, Foundry, the MCP server and the host pool; this takes 5 to 10 minutes.'
-            $startArgs = @{ RunId = $RunId; Location = $targetLocation }
+            Write-Host "Deploying the resource group, Foundry ($ModelFamily), the MCP server and the host pool; this takes 5 to 10 minutes."
+            $startArgs = @{ RunId = $RunId; Location = $targetLocation; ModelFamily = $ModelFamily; PromptShields = $PromptShields; PromptShieldsMode = $PromptShieldsMode }
             if ($ResourceGroupLocation) { $startArgs['ResourceGroupLocation'] = $ResourceGroupLocation }
             & (Join-Path $Kit 'scripts/Start-Spike.ps1') @startArgs | Select-Object -Last 1 | Set-Content "$Spike/state.json"
         }
@@ -386,7 +392,8 @@ None of these IDs is a secret; they're saved in $Spike/anthropic.json, not in an
     if ($Provider -eq 'Foundry') {
         Invoke-Step 'q1-models' {
             $deploymentArgs = @($s.compareDeployments | ForEach-Object { '--deployment', $_ })
-            $null = Invoke-Native 'Q1: call each Claude deployment' (@((Join-Path $Kit 'tools/test_models.py'), '--resource', $s.foundryName) + $deploymentArgs)
+            $modelArgs = if ($s.modelFamily -eq 'Claude') { @('--resource', $s.foundryName) } else { @('--project-endpoint', $s.projectEndpoint) }
+            $null = Invoke-Native "Q1: call each Foundry ($($s.modelFamily)) deployment" (@((Join-Path $Kit 'tools/test_models.py')) + $modelArgs + $deploymentArgs)
             Save-SpikeResult 'Q1' 'confirmed'
         }
     }
@@ -480,19 +487,25 @@ None of these IDs is a secret; they're saved in $Spike/anthropic.json, not in an
         $a = [pscustomobject]@{ identityPrincipalId = $s.agentIdentityId }
     }
     else {
+        $deployFamily = if ($s.modelFamily -eq 'Claude') { 'anthropic' } else { 'openai' }
         # ---------- Q2: the hosted agent ----------
         Invoke-Step 'q2-agent' {
             Write-Host 'Building and starting the hosted agent; the remote build takes several minutes.'
-            $lines = Invoke-Native 'Q2: deploy the hosted agent' @((Join-Path $Kit 'tools/deploy_agent.py'),
-                '--project-endpoint', $s.projectEndpoint, '--resource', $s.foundryName, '--coordinator', $s.coordinatorDeployment,
-                '--hosts', $s.hostsDeployment, '--mcp-url', $s.mcpUrl, '--mcp-app-id', $s.mcpAppId, '--allowed-tools', $allowed,
+            $deployArgs = @((Join-Path $Kit 'tools/deploy_agent.py'),
+                '--project-endpoint', $s.projectEndpoint, '--resource', $s.foundryName, '--model-family', $deployFamily,
+                '--coordinator', $s.coordinatorDeployment, '--hosts', $s.hostsDeployment,
+                '--mcp-url', $s.mcpUrl, '--mcp-app-id', $s.mcpAppId, '--allowed-tools', $allowed,
                 '--runtime', $Runtime)
+            if ($s.contentSafetyEndpoint) { $deployArgs += @('--content-safety-endpoint', $s.contentSafetyEndpoint, '--prompt-shields-mode', $s.promptShieldsMode) }
+            $lines = Invoke-Native 'Q2: deploy the hosted agent' $deployArgs
             Get-LastJson $lines 'deploy-agent' | ConvertTo-Json -Compress | Set-Content "$Spike/agent.json"
         }
         $a = Get-Content "$Spike/agent.json" | ConvertFrom-Json
 
         Invoke-Step 'q2-connect' {
-            & (Join-Path $Kit 'scripts/Connect-SpikeAgent.ps1') -AgentPrincipalId $a.identityPrincipalId -McpAppSpId $s.mcpAppSpId -McpAppRoleId $s.mcpAppRoleId
+            $connectArgs = @{ AgentPrincipalId = $a.identityPrincipalId; McpAppSpId = $s.mcpAppSpId; McpAppRoleId = $s.mcpAppRoleId }
+            if ($s.contentSafetyId) { $connectArgs['ContentSafetyId'] = $s.contentSafetyId }
+            & (Join-Path $Kit 'scripts/Connect-SpikeAgent.ps1') @connectArgs
             $null = Invoke-Native 'Q2: first question, end to end' @((Join-Path $Kit 'tools/run_evals.py'),
                 '--project-endpoint', $s.projectEndpoint, '--out', "$Spike/evals.jsonl", '--only', 'q01')
             Save-SpikeResult 'Q2' 'answered q01; check the answer above'
@@ -518,13 +531,18 @@ None of these IDs is a secret; they're saved in $Spike/anthropic.json, not in an
             $agentName = "avdswarm-spike-$($hostsDeployment -replace '^claude-', '' -replace '[^a-z0-9]+', '-')"
             Invoke-Step "q6-$hostsDeployment" {
                 Write-Host "Building a second agent, $agentName, with the Hosts agent on $hostsDeployment; several minutes."
-                $lines = Invoke-Native "Q6: deploy $agentName" @((Join-Path $Kit 'tools/deploy_agent.py'),
-                    '--project-endpoint', $s.projectEndpoint, '--resource', $s.foundryName, '--coordinator', $s.coordinatorDeployment,
-                    '--hosts', $hostsDeployment, '--mcp-url', $s.mcpUrl, '--mcp-app-id', $s.mcpAppId, '--allowed-tools', $allowed,
+                $deployArgs = @((Join-Path $Kit 'tools/deploy_agent.py'),
+                    '--project-endpoint', $s.projectEndpoint, '--resource', $s.foundryName, '--model-family', $deployFamily,
+                    '--coordinator', $s.coordinatorDeployment, '--hosts', $hostsDeployment,
+                    '--mcp-url', $s.mcpUrl, '--mcp-app-id', $s.mcpAppId, '--allowed-tools', $allowed,
                     '--runtime', $Runtime, '--agent-name', $agentName)
+                if ($s.contentSafetyEndpoint) { $deployArgs += @('--content-safety-endpoint', $s.contentSafetyEndpoint, '--prompt-shields-mode', $s.promptShieldsMode) }
+                $lines = Invoke-Native "Q6: deploy $agentName" $deployArgs
                 $other = Get-LastJson $lines 'deploy-agent'
                 $other | ConvertTo-Json -Compress | Set-Content "$Spike/agent-$hostsDeployment.json"
-                & (Join-Path $Kit 'scripts/Connect-SpikeAgent.ps1') -AgentPrincipalId $other.identityPrincipalId -McpAppSpId $s.mcpAppSpId -McpAppRoleId $s.mcpAppRoleId
+                $connectArgs = @{ AgentPrincipalId = $other.identityPrincipalId; McpAppSpId = $s.mcpAppSpId; McpAppRoleId = $s.mcpAppRoleId }
+                if ($s.contentSafetyId) { $connectArgs['ContentSafetyId'] = $s.contentSafetyId }
+                & (Join-Path $Kit 'scripts/Connect-SpikeAgent.ps1') @connectArgs
                 $lines = Invoke-Native "Q6: the ten eval questions on $hostsDeployment" @((Join-Path $Kit 'tools/run_evals.py'),
                     '--project-endpoint', $s.projectEndpoint, '--agent-name', $agentName, '--out', "$Spike/evals-$hostsDeployment.jsonl",
                     '--only', 'q01,q02,q03,q04,q05,q06,q07,q08,q09,q10') -OkExitCodes 0, 2
