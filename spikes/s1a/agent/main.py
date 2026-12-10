@@ -121,6 +121,7 @@ def build_workflow(_request: HostedResponseRequest | None = None):
         allowed_tools=HOSTS_ALLOWED_TOOLS,
         header_provider=mcp_headers,
         approval_mode="never_require",
+        request_timeout=120,
     )
 
     coordinator = coordinator_client.as_agent(
