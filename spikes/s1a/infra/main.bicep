@@ -24,7 +24,7 @@ param runId string
 param provider string = 'foundry'
 
 @description('Short unique suffix for globally unique names.')
-param suffix string = take(uniqueString(resourceGroup().id), 6)
+param suffix string = take(uniqueString(resourceGroup().id, runId), 6)
 
 var tags = {
   workload: 'avdswarm-spike'
