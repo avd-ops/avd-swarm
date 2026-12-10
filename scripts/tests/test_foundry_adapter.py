@@ -399,6 +399,10 @@ class FoundryHostedAgentOfflineTests(unittest.TestCase):
         self.assertEqual(fake_openai.responses.create.call_count, 2)
         sleep_mock.assert_called_once_with(15)
 
+    def test_spike_bicep_suffix_includes_run_id(self):
+        bicep_text = (ROOT / "spikes/s1a/infra/main.bicep").read_text(encoding="utf-8")
+        self.assertIn("take(uniqueString(resourceGroup().id, runId), 6)", bicep_text)
+
 
 if __name__ == "__main__":
     unittest.main()
