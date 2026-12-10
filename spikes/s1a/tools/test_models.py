@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 
 from azure.identity import AzureCliCredential, get_bearer_token_provider
 
@@ -27,21 +28,32 @@ def test_openai_deployments(project_endpoint: str, deployments: list[str]) -> bo
     failed = False
     for deployment in deployments:
         print(f"Calling {deployment}...", flush=True)
-        try:
-            response = client.responses.create(
-                model=deployment,
-                max_output_tokens=256,
-                input="Reply with one short sentence: which model are you?",
-            )
-        except APIStatusError as error:
-            failed = True
-            print(json.dumps({
-                "step": "test-model",
-                "deployment": deployment,
-                "status": error.status_code,
-                "body": error.response.text,
-                "requestId": error.response.headers.get("x-request-id"),
-            }))
+        response = None
+        for attempt in range(1, 9):
+            try:
+                response = client.responses.create(
+                    model=deployment,
+                    max_output_tokens=256,
+                    input="Reply with one short sentence: which model are you?",
+                )
+                break
+            except APIStatusError as error:
+                body = error.response.text if error.response is not None else ""
+                if error.status_code == 404 and "Project not found" in body and attempt < 8:
+                    print(f"Foundry project not propagated yet (404, attempt {attempt}/8); retrying in 15s...", flush=True)
+                    time.sleep(15)
+                    continue
+                failed = True
+                headers = error.response.headers if error.response is not None else {}
+                print(json.dumps({
+                    "step": "test-model",
+                    "deployment": deployment,
+                    "status": error.status_code,
+                    "body": body,
+                    "requestId": headers.get("x-request-id") or headers.get("apim-request-id"),
+                }))
+                break
+        if response is None:
             continue
         usage = response.usage
         print(json.dumps({
