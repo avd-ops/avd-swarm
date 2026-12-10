@@ -176,7 +176,7 @@ class CostRetry(unittest.TestCase):
                 return json.dumps({"id": "sub-1"})
             calls += 1
             if calls == 1:
-                raise RuntimeError("az rest --method failed: 429 Too Many Requests (Retry-After: 5)")
+                raise RuntimeError("az rest --method failed: 429 Too Many Requests (Retry-After: 45)")
             if calls == 2:
                 raise RuntimeError("az rest --method timed out after 60s")
             return json.dumps(Cost.RESPONSE)
@@ -185,7 +185,22 @@ class CostRetry(unittest.TestCase):
             cost = g.read_cost(g.cost_query(start=NOW.date(), end=NOW.date(), resource_group="rg-x"),
                                sleep=sleeps.append)
         self.assertEqual(cost["total"], 1.85)
-        self.assertEqual(sleeps, [5.0, 4.0])
+        self.assertEqual(sleeps, [45.0, 30.0])
+
+    def test_read_cost_default_backoff_clears_cost_management_throttle_window(self):
+        sleeps: list[float] = []
+
+        def always_429(*args: str) -> str:
+            if args[:2] == ("account", "show"):
+                return json.dumps({"id": "sub-1"})
+            raise RuntimeError("az rest --method failed: ERROR: Too Many Requests({\"error\":{\"code\":\"429\"}})")
+
+        with mock.patch.object(g, "az", side_effect=always_429):
+            with self.assertRaises(RuntimeError):
+                g.read_cost(g.cost_query(start=NOW.date(), end=NOW.date(), resource_group="rg-x"),
+                            sleep=sleeps.append)
+        self.assertEqual(sleeps, [15.0, 30.0, 60.0, 120.0, 150.0, 150.0])
+        self.assertGreaterEqual(sum(sleeps), 300.0)
 
     def test_read_cost_does_not_retry_non_transient_error(self):
         sleeps: list[float] = []
