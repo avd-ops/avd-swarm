@@ -276,8 +276,8 @@ def _retry_after_seconds(message: str) -> float | None:
     return float(match.group(1)) if match else None
 
 
-def read_cost(body: dict, *, max_attempts: int = 5, base_delay: float = 2.0,
-              max_delay: float = 60.0, sleep=time.sleep) -> dict:
+def read_cost(body: dict, *, max_attempts: int = 7, base_delay: float = 15.0,
+              max_delay: float = 150.0, sleep=time.sleep) -> dict:
     subscription = json.loads(az("account", "show"))["id"]  # used for the call only, never written down
     url = f"https://management.azure.com/subscriptions/{subscription}/providers/Microsoft.CostManagement/query?api-version={COST_API}"
     payload = json.dumps(body)
