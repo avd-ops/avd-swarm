@@ -161,6 +161,77 @@ class SpikeCliToolsTests(unittest.TestCase):
             self.assertEqual(fake_openai.responses.create.call_count, 1)
             self.assertIn("session_not_ready", out_path.read_text(encoding="utf-8"))
 
+    def test_list_tools_sets_cold_start_timeout_and_retries_exception_group(self):
+        import asyncio
+
+        captured_timeouts = []
+
+        class _FakeAsyncClient:
+            def __init__(self, **kwargs):
+                captured_timeouts.append(kwargs.get("timeout"))
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+        class _FakeStreamCtx:
+            async def __aenter__(self):
+                return ("read", "write")
+
+            async def __aexit__(self, *args):
+                return False
+
+        class _FakeSession:
+            def __init__(self, _read, _write):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def initialize(self):
+                return None
+
+            async def list_tools(self):
+                tool = types.SimpleNamespace(
+                    name="hostpool_list",
+                    annotations=types.SimpleNamespace(read_only_hint=True, destructive_hint=False),
+                )
+                return types.SimpleNamespace(tools=[tool], next_cursor=None, nextCursor=None)
+
+        calls = 0
+
+        def _fake_stream(_url, http_client=None):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise BaseExceptionGroup("TaskGroup", [TimeoutError("ReadTimeout")])
+            return _FakeStreamCtx()
+
+        sleeps = []
+
+        async def _fake_sleep(delay):
+            sleeps.append(delay)
+
+        with (
+            mock.patch.object(self.list_mcp_tools.httpx, "AsyncClient", _FakeAsyncClient),
+            mock.patch.object(self.list_mcp_tools, "streamable_http_client", side_effect=_fake_stream),
+            mock.patch.object(self.list_mcp_tools, "ClientSession", _FakeSession),
+        ):
+            tools = asyncio.run(
+                self.list_mcp_tools.list_tools_with_retry(
+                    "https://mcp.example.invalid", "tok", retry_delay=10.0, sleep=_fake_sleep
+                )
+            )
+
+        self.assertEqual(len(tools), 1)
+        self.assertGreaterEqual(captured_timeouts[0], 60.0)
+        self.assertEqual(sleeps, [10.0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,9 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 
+DEFAULT_HTTP_TIMEOUT = 120.0
+
+
 def cli_token(scope: str) -> str:
     print(f"Getting a token for {scope} from the Azure CLI...", flush=True)
     az = shutil.which("az") or "az"
@@ -33,9 +36,28 @@ def cli_token(scope: str) -> str:
     return result.stdout.strip()
 
 
-async def list_tools(url: str, token: str) -> list[dict]:
+def _is_transient_mcp_error(exc: BaseException) -> bool:
+    if isinstance(exc, BaseExceptionGroup):
+        return bool(exc.exceptions) and all(_is_transient_mcp_error(sub) for sub in exc.exceptions)
+    transient_types = tuple(
+        cls for cls in (
+            TimeoutError,
+            getattr(httpx, "TimeoutException", None),
+            getattr(httpx, "ConnectError", None),
+            getattr(httpx, "RemoteProtocolError", None),
+        )
+        if isinstance(cls, type)
+    )
+    if transient_types and isinstance(exc, transient_types):
+        return True
+    response = getattr(exc, "response", None)
+    status_code = getattr(response, "status_code", None)
+    return isinstance(status_code, int) and status_code in (429, 502, 503, 504)
+
+
+async def list_tools(url: str, token: str, timeout: float = DEFAULT_HTTP_TIMEOUT) -> list[dict]:
     print(f"Listing tools at {url}...", flush=True)
-    async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as http_client:
+    async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=timeout) as http_client:
         async with streamable_http_client(url, http_client=http_client) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
@@ -63,6 +85,30 @@ async def list_tools(url: str, token: str) -> list[dict]:
                         return tools
 
 
+async def list_tools_with_retry(
+    url: str,
+    token: str,
+    *,
+    max_attempts: int = 3,
+    retry_delay: float = 10.0,
+    timeout: float = DEFAULT_HTTP_TIMEOUT,
+    sleep=asyncio.sleep,
+) -> list[dict]:
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return await list_tools(url, token, timeout=timeout)
+        except Exception as exc:
+            if attempt >= max_attempts or not _is_transient_mcp_error(exc):
+                raise
+            print(
+                f"MCP Container App cold-start/transient error (attempt {attempt}/{max_attempts}), retrying in {retry_delay:.0f}s...",
+                file=sys.stderr,
+                flush=True,
+            )
+            await sleep(retry_delay)
+    raise RuntimeError("unreachable")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", required=True, help="The MCP endpoint, the Container App URL")
@@ -70,7 +116,7 @@ def main() -> None:
     args = parser.parse_args()
 
     token = cli_token(f"api://{args.app_id}/Mcp.Tools.ReadWrite")
-    tools = asyncio.run(list_tools(args.url.rstrip("/"), token))
+    tools = asyncio.run(list_tools_with_retry(args.url.rstrip("/"), token))
     for tool in tools:
         print(f"{tool['name']:<60} readOnly={tool['readOnly']} destructive={tool['destructive']}")
     print(json.dumps({"step": "list-mcp-tools", "count": len(tools), "tools": tools}))
