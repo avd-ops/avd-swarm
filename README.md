@@ -6,7 +6,7 @@ Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desk
 > **Community research project. Use at your own risk. No warranty.**
 >
 > - This is my own personal project, built on my own time **for research and learning**. It is **not affiliated with, endorsed by or supported by my employer**, and it does not represent my employer's views, products or guidance. It is not affiliated with or endorsed by Liquidware or Microsoft.
-> - It's a design and a spike so far. **Do not run it in production** or against a tenant that matters; nothing here is ready for a real tenant. Test anything you try in a dedicated lab tenant and subscription.
+> - Test components that pass their [readiness gates](docs/spec.md#9a-build-order-proposed-2026-10-19-after-the-second-red-team) first in a dedicated lab subscription and tenant before using them in production; you are responsible for reviewing and validating the code for your environment. Everything after Step 3 stays designed only until Step 3's exit gate is met.
 > - It is provided **"as is", without warranty of any kind**, under the [MIT License](LICENSE). You use it at your own risk. You are responsible for what it changes, for any Azure or model charges, and for reviewing the code before you run it.
 > - **Contributions and forks are welcome and encouraged.** See [Contributing](#contributing).
 
