@@ -505,6 +505,7 @@ None of these IDs is a secret; they're saved in $Spike/anthropic.json, not in an
         Invoke-Step 'q2-connect' {
             $connectArgs = @{ AgentPrincipalId = $a.identityPrincipalId; McpAppSpId = $s.mcpAppSpId; McpAppRoleId = $s.mcpAppRoleId }
             if ($s.contentSafetyId) { $connectArgs['ContentSafetyId'] = $s.contentSafetyId }
+            if ($s.foundryId) { $connectArgs['FoundryId'] = $s.foundryId }
             & (Join-Path $Kit 'scripts/Connect-SpikeAgent.ps1') @connectArgs
             $null = Invoke-Native 'Q2: first question, end to end' @((Join-Path $Kit 'tools/run_evals.py'),
                 '--project-endpoint', $s.projectEndpoint, '--out', "$Spike/evals.jsonl", '--only', 'q01')
@@ -542,6 +543,7 @@ None of these IDs is a secret; they're saved in $Spike/anthropic.json, not in an
                 $other | ConvertTo-Json -Compress | Set-Content "$Spike/agent-$hostsDeployment.json"
                 $connectArgs = @{ AgentPrincipalId = $other.identityPrincipalId; McpAppSpId = $s.mcpAppSpId; McpAppRoleId = $s.mcpAppRoleId }
                 if ($s.contentSafetyId) { $connectArgs['ContentSafetyId'] = $s.contentSafetyId }
+                if ($s.foundryId) { $connectArgs['FoundryId'] = $s.foundryId }
                 & (Join-Path $Kit 'scripts/Connect-SpikeAgent.ps1') @connectArgs
                 $lines = Invoke-Native "Q6: the ten eval questions on $hostsDeployment" @((Join-Path $Kit 'tools/run_evals.py'),
                     '--project-endpoint', $s.projectEndpoint, '--agent-name', $agentName, '--out', "$Spike/evals-$hostsDeployment.jsonl",

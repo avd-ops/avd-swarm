@@ -16,8 +16,10 @@ import inspect
 import json
 import logging
 import os
+import re
+import traceback
 
-from agent_framework import ChatMiddleware, MCPStreamableHTTPTool
+from agent_framework import AgentMiddleware, ChatMiddleware, MCPStreamableHTTPTool
 from agent_framework.foundry import AnthropicFoundryClient, FoundryChatClient
 from agent_framework.orchestrations import HandoffBuilder
 from agent_framework_foundry_hosting import (
@@ -67,6 +69,40 @@ def token_claims(token: str) -> dict[str, str]:
     return {k: str(claims.get(k, "")) for k in ("oid", "appid", "azp", "idtyp", "xms_act_fct", "xms_sub_fct")}
 
 
+async def _call_middleware_next(call_next, context) -> None:
+    sig = inspect.signature(call_next)
+    if len(sig.parameters) == 0:
+        await call_next()
+    else:
+        await call_next(context)
+
+
+def _redact_secrets(text: str) -> str:
+    """Strips authorization credentials and dotted tokens before logging errors."""
+    text = re.sub(r"(?i)bearer\s+\S+", "Bearer ***", text)
+    return re.sub(r"[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}", "***", text)
+
+
+class LoggingAgentMiddleware(AgentMiddleware):
+    """Logs agent execution failures with secret redaction before re-raising."""
+
+    def __init__(self, agent_name: str) -> None:
+        self._name = agent_name
+
+    async def process(self, context, call_next) -> None:
+        try:
+            await _call_middleware_next(call_next, context)
+        except Exception as exc:
+            log.error(
+                "agent %s failed (%s): %s\n%s",
+                self._name,
+                type(exc).__name__,
+                _redact_secrets(str(exc)),
+                _redact_secrets(traceback.format_exc()),
+            )
+            raise
+
+
 class GatewayChatMiddleware(ChatMiddleware):
     """Enforces kill-switch check and spend metering around every model round-trip."""
 
@@ -79,12 +115,15 @@ class GatewayChatMiddleware(ChatMiddleware):
         chars = serialize_messages_chars(getattr(context, "messages", None))
         reservation, est_input = self._guard.reserve_call(self._deployment, chars, self._max_tokens)
         try:
-            sig = inspect.signature(call_next)
-            if len(sig.parameters) == 0:
-                await call_next()
-            else:
-                await call_next(context)
-        except BaseException:
+            await _call_middleware_next(call_next, context)
+        except BaseException as exc:
+            log.error(
+                "gateway model call %s failed (%s): %s\n%s",
+                self._deployment,
+                type(exc).__name__,
+                _redact_secrets(str(exc)),
+                _redact_secrets(traceback.format_exc()),
+            )
             self._guard.release_call(reservation)
             raise
         self._guard.book_call(reservation, self._deployment, getattr(context, "result", None), est_input)
@@ -117,7 +156,17 @@ def build_workflow(_request: HostedResponseRequest | None = None):
     sync_credential = DefaultAzureCredential()
 
     def mcp_headers(_context: dict) -> dict[str, str]:
-        token = sync_credential.get_token(mcp_scope).token
+        try:
+            token = sync_credential.get_token(mcp_scope).token
+        except Exception as exc:
+            log.error(
+                "mcp_headers token acquisition failed for %s (%s): %s\n%s",
+                mcp_scope,
+                type(exc).__name__,
+                _redact_secrets(str(exc)),
+                _redact_secrets(traceback.format_exc()),
+            )
+            raise
         return {"Authorization": f"Bearer {token}"}
 
     azure_mcp = MCPStreamableHTTPTool(
@@ -133,7 +182,7 @@ def build_workflow(_request: HostedResponseRequest | None = None):
         name="coordinator",
         require_per_service_call_history_persistence=True,
         default_options=model_options(os.environ.get("COORDINATOR_EFFORT", "low"), model_family),
-        middleware=[GatewayChatMiddleware(guard, coord_deployment)],
+        middleware=[LoggingAgentMiddleware("coordinator"), GatewayChatMiddleware(guard, coord_deployment)],
         description="Routes Azure Virtual Desktop questions to the right specialist.",
         instructions=(
             "You route questions about an Azure Virtual Desktop estate. You have no tools and must not "
@@ -145,7 +194,7 @@ def build_workflow(_request: HostedResponseRequest | None = None):
         name="hosts",
         require_per_service_call_history_persistence=True,
         default_options=model_options(os.environ.get("HOSTS_EFFORT", "medium"), model_family),
-        middleware=[GatewayChatMiddleware(guard, hosts_deployment)],
+        middleware=[LoggingAgentMiddleware("hosts"), GatewayChatMiddleware(guard, hosts_deployment)],
         description="Answers questions about AVD host pools, session hosts and sessions from live reads.",
         instructions=(
             "You answer questions about Azure Virtual Desktop host pools and session hosts. Use only your "
@@ -175,7 +224,16 @@ async def parse_response(request: HostedResponseRequest) -> WorkflowTurn:
     text = await request.get_input_text()
     if not text:
         raise ValueError("The spike agent takes one text question per request.")
-    await get_guard().before_turn(text, (os.environ["COORDINATOR_DEPLOYMENT"], os.environ["HOSTS_DEPLOYMENT"]))
+    try:
+        await get_guard().before_turn(text, (os.environ["COORDINATOR_DEPLOYMENT"], os.environ["HOSTS_DEPLOYMENT"]))
+    except Exception as exc:
+        log.error(
+            "parse_response guard failed (%s): %s\n%s",
+            type(exc).__name__,
+            _redact_secrets(str(exc)),
+            _redact_secrets(traceback.format_exc()),
+        )
+        raise
     return WorkflowTurn(input=text)
 
 

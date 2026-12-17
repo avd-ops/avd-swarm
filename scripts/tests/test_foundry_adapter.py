@@ -48,6 +48,9 @@ def _install_foundry_stubs() -> dict[str, types.ModuleType | None]:
         sys.modules[name] = mod
         return mod
 
+    class _AgentMiddleware:
+        pass
+
     class _ChatMiddleware:
         pass
 
@@ -103,6 +106,7 @@ def _install_foundry_stubs() -> dict[str, types.ModuleType | None]:
             self.error = None
 
     stub("agent_framework", {
+        "AgentMiddleware": _AgentMiddleware,
         "ChatMiddleware": _ChatMiddleware,
         "MCPStreamableHTTPTool": lambda **kwargs: kwargs,
     })
@@ -281,7 +285,11 @@ class FoundryHostedAgentOfflineTests(unittest.TestCase):
             turn = asyncio.run(agent_main.parse_response(req))
             self.assertEqual(turn.input, "List my host pools")
 
-            mw = wf.start.kwargs["middleware"][0]
+            mws = wf.start.kwargs["middleware"]
+            self.assertTrue(any(isinstance(m, agent_main.LoggingAgentMiddleware) for m in mws))
+            hosts_mws = wf.handoff[1][0].kwargs["middleware"]
+            self.assertTrue(any(isinstance(m, agent_main.LoggingAgentMiddleware) for m in hosts_mws))
+            mw = next(m for m in mws if isinstance(m, agent_main.GatewayChatMiddleware))
             ctx = types.SimpleNamespace(
                 messages=["hello"],
                 result=types.SimpleNamespace(usage_details={"input_token_count": 100, "output_token_count": 50}),
@@ -427,6 +435,68 @@ class FoundryHostedAgentOfflineTests(unittest.TestCase):
     def test_spike_bicep_suffix_includes_run_id(self):
         bicep_text = (ROOT / "spikes/s1a/infra/main.bicep").read_text(encoding="utf-8")
         self.assertIn("take(uniqueString(resourceGroup().id, runId), 6)", bicep_text)
+
+    def test_logging_agent_middleware_redacts_secrets_and_reraises(self):
+        env = {
+            "ADAPTER_FOUNDRY_ENABLED": "true",
+            "MODEL_FAMILY": "openai",
+            "FOUNDRY_PROJECT_ENDPOINT": "https://foundry.services.ai.azure.com/api/projects/spike",
+            "HOSTS_ALLOWED_TOOLS": "virtualdesktop_hostpool_list",
+            "SKIP_KILL_SWITCH_CHECK": "true",
+        }
+        dotted = "aaaa1111bbbb2222.cccc3333dddd4444.eeee5555ffff6666"
+        with mock.patch.dict(os.environ, env, clear=False):
+            _load_agent_module("gateway_guard", ROOT / "spikes/s1a/agent/gateway_guard.py")
+            agent_main = _load_agent_module("foundry_agent_main_log", ROOT / "spikes/s1a/agent/main.py")
+            self.addCleanup(sys.modules.pop, "foundry_agent_main_log", None)
+            mw = agent_main.LoggingAgentMiddleware("hosts")
+
+            async def failing_next():
+                raise RuntimeError(f"upstream failed with Bearer topsecretvalue and {dotted}")
+
+            with self.assertLogs(agent_main.log, level="ERROR") as logs:
+                with self.assertRaises(RuntimeError):
+                    asyncio.run(mw.process(types.SimpleNamespace(), failing_next))
+
+        combined = "\n".join(logs.output)
+        self.assertIn("agent hosts failed (RuntimeError)", combined)
+        self.assertIn("Bearer ***", combined)
+        self.assertNotIn("topsecretvalue", combined)
+        self.assertNotIn(dotted, combined)
+
+    def test_mcp_headers_logs_failure_without_leaking_token_and_reraises(self):
+        env = {
+            "ADAPTER_FOUNDRY_ENABLED": "true",
+            "MODEL_FAMILY": "openai",
+            "FOUNDRY_PROJECT_ENDPOINT": "https://foundry.services.ai.azure.com/api/projects/spike",
+            "COORDINATOR_DEPLOYMENT": "gpt-4.1-nano",
+            "HOSTS_DEPLOYMENT": "gpt-4.1-nano",
+            "MCP_URL": "https://mcp.example.azurecontainerapps.io",
+            "MCP_SCOPE": "api://00000000-0000-0000-0000-000000000000/.default",
+            "HOSTS_ALLOWED_TOOLS": "virtualdesktop_hostpool_list",
+            "SKIP_KILL_SWITCH_CHECK": "true",
+        }
+
+        class _FailingSyncCred:
+            def get_token(self, scope):
+                raise RuntimeError(f"token exchange failed for {scope}: Bearer leakme999")
+
+        with mock.patch.dict(os.environ, env, clear=False):
+            _load_agent_module("gateway_guard", ROOT / "spikes/s1a/agent/gateway_guard.py")
+            agent_main = _load_agent_module("foundry_agent_main_mcp", ROOT / "spikes/s1a/agent/main.py")
+            self.addCleanup(sys.modules.pop, "foundry_agent_main_mcp", None)
+            agent_main._GUARD = None
+            with mock.patch.object(agent_main, "DefaultAzureCredential", return_value=_FailingSyncCred()):
+                wf = agent_main.build_workflow()
+            header_provider = wf.handoff[1][0].kwargs["tools"][0]["header_provider"]
+            with self.assertLogs(agent_main.log, level="ERROR") as logs:
+                with self.assertRaises(RuntimeError):
+                    header_provider({})
+
+        combined = "\n".join(logs.output)
+        self.assertIn("mcp_headers token acquisition failed", combined)
+        self.assertIn("Bearer ***", combined)
+        self.assertNotIn("leakme999", combined)
 
 
 if __name__ == "__main__":

@@ -446,6 +446,7 @@ else {
     modelFamily           = $ModelFamily
     resourceGroup         = $SpikeResourceGroup
     foundryName           = $foundryName
+    foundryId             = $foundryId
     projectEndpoint       = $out.projectEndpoint.value
     contentSafetyId       = $out.contentSafetyId.value
     contentSafetyEndpoint = $out.contentSafetyEndpoint.value
