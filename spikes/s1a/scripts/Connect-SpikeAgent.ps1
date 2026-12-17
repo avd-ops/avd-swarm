@@ -10,7 +10,9 @@ param(
     [Parameter(Mandatory)][string] $AgentPrincipalId,
     [Parameter(Mandatory)][string] $McpAppSpId,
     [Parameter(Mandatory)][string] $McpAppRoleId,
-    [string] $ContentSafetyId = ''
+    [string] $ContentSafetyId = '',
+    [string] $FoundryId = '',
+    [ValidateRange(0, 600)][int] $PropagationWaitSeconds = 60
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Spike.psm1') -Force
@@ -47,5 +49,38 @@ if ($ContentSafetyId) {
             '--role', $cognitiveServicesUserRoleId,
             '--scope', $ContentSafetyId
         )
+    }
+}
+
+if ($FoundryId) {
+    $foundryUserRoleId = Get-SpikeRoleId -Names @('Foundry User', 'Azure AI User')
+    $openAiUserRoleId = '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
+    foreach ($grant in @(
+        @{ Name = 'Foundry User'; Id = $foundryUserRoleId; Step = 'assign-foundry-user' },
+        @{ Name = 'Cognitive Services OpenAI User'; Id = $openAiUserRoleId; Step = 'assign-openai-user' }
+    )) {
+        Write-SpikeStep "Granting $($grant.Name) on $FoundryId to $AgentPrincipalId (Foundry inference)"
+        if ($PSCmdlet.ShouldProcess($FoundryId, "assign $($grant.Name)")) {
+            $null = Invoke-SpikeAz -Step $grant.Step -Arguments @(
+                'role', 'assignment', 'create',
+                '--assignee-object-id', $AgentPrincipalId,
+                '--assignee-principal-type', 'ServicePrincipal',
+                '--role', $grant.Id,
+                '--scope', $FoundryId
+            )
+        }
+    }
+}
+
+if ($PropagationWaitSeconds -gt 0 -and $PSCmdlet.ShouldProcess($AgentPrincipalId, "wait ${PropagationWaitSeconds}s for propagation")) {
+    Write-SpikeStep "Waiting ${PropagationWaitSeconds}s for Entra app role and Azure RBAC propagation"
+    for ($w = 15; $w -le $PropagationWaitSeconds; $w += 15) {
+        Start-Sleep -Seconds 15
+        Write-Host "  [$w/${PropagationWaitSeconds}s] Waiting for Entra app role and Azure RBAC propagation..."
+    }
+    $rem = $PropagationWaitSeconds % 15
+    if ($rem -gt 0) {
+        Start-Sleep -Seconds $rem
+        Write-Host "  [$PropagationWaitSeconds/${PropagationWaitSeconds}s] Waiting for Entra app role and Azure RBAC propagation..."
     }
 }

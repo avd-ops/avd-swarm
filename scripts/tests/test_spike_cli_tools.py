@@ -292,6 +292,129 @@ class SpikeCliToolsTests(unittest.TestCase):
         self.assertGreaterEqual(captured_timeouts[0], 60.0)
         self.assertEqual(sleeps, [10.0])
 
+    def test_run_evals_fetch_session_logs_parses_sse_redacts_and_stops_on_idle(self):
+        closed = []
+
+        class _FakeStream:
+            def __init__(self, chunks):
+                self._chunks = iter(chunks)
+
+            def __iter__(self):
+                return self._chunks
+
+            def close(self):
+                closed.append(True)
+
+        dotted = "aaaa1111bbbb2222.cccc3333dddd4444.eeee5555ffff6666"
+        chunks = [
+            b'event: log\ndata: {"stream":"stderr","message":"Bearer secret123 failed"}\n\n',
+            f'event: log\ndata: {{"stream":"stdout","message":"tok={dotted}"}}\n\n'.encode("utf-8"),
+            b'event: log\ndata: {"stream":"status","message":"No logs since last 60 seconds"}\n\n',
+            b'event: log\ndata: {"stream":"stdout","message":"should-not-read"}\n\n',
+        ]
+        sessions = [
+            types.SimpleNamespace(
+                agent_session_id="sess-99",
+                version_indicator={"agent_version": "3"},
+            )
+        ]
+        fake_agents = types.SimpleNamespace(
+            list_sessions=mock.Mock(return_value=sessions),
+            get_session_log_stream=mock.Mock(return_value=_FakeStream(chunks)),
+        )
+        fake_project = types.SimpleNamespace(agents=fake_agents)
+
+        lines = self.run_evals.fetch_session_logs(fake_project, "avdswarm-spike", max_lines=10)
+        self.assertEqual(len(lines), 2)
+        self.assertIn("Bearer ***", lines[0])
+        self.assertNotIn("secret123", lines[0])
+        self.assertNotIn(dotted, lines[1])
+        self.assertTrue(closed)
+        fake_agents.get_session_log_stream.assert_called_once_with("avdswarm-spike", "3", "sess-99", read_timeout=5)
+
+    def test_run_evals_attaches_session_logs_on_failed_response(self):
+        import json
+        import tempfile
+
+        fake_resp = types.SimpleNamespace(
+            status="failed",
+            usage=None,
+            output_text="",
+            agent_session_id="sess-abc",
+            error=types.SimpleNamespace(
+                model_dump=lambda: {"code": "server_error", "message": "Native workflow execution failed."}
+            ),
+            incomplete_details=None,
+        )
+        fake_openai = types.SimpleNamespace(responses=types.SimpleNamespace(create=mock.Mock(return_value=fake_resp)))
+        fake_agents = types.SimpleNamespace(
+            list_sessions=mock.Mock(
+                return_value=[types.SimpleNamespace(agent_session_id="sess-abc", version_indicator={"agent_version": "2"})]
+            ),
+            get_session_log_stream=mock.Mock(
+                return_value=iter([b'data: {"stream":"stderr","message":"ERROR: boom on Bearer tok42"}\n\n'])
+            ),
+        )
+        fake_projects = types.ModuleType("azure.ai.projects")
+        fake_projects.AIProjectClient = mock.Mock(
+            return_value=types.SimpleNamespace(
+                get_openai_client=mock.Mock(return_value=fake_openai),
+                agents=fake_agents,
+            )
+        )
+        fake_identity = types.ModuleType("azure.identity")
+        fake_identity.AzureCliCredential = mock.Mock(return_value=object())
+        fake_openai_pkg = types.ModuleType("openai")
+        fake_openai_pkg.APIStatusError = Exception
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "evals.jsonl"
+            argv = [
+                "run_evals.py",
+                "--project-endpoint",
+                "https://foundry.services.ai.azure.com/api/projects/spike",
+                "--out",
+                str(out_path),
+                "--only",
+                "q01",
+            ]
+            with (
+                mock.patch.dict(
+                    sys.modules,
+                    {
+                        "azure": types.ModuleType("azure"),
+                        "azure.ai": types.ModuleType("azure.ai"),
+                        "azure.ai.projects": fake_projects,
+                        "azure.identity": fake_identity,
+                        "openai": fake_openai_pkg,
+                    },
+                ),
+                mock.patch.object(sys, "argv", argv),
+                self.assertRaises(SystemExit),
+            ):
+                self.run_evals.main()
+
+            rows = [json.loads(line) for line in out_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(len(rows[0]["sessionLogsTail"]), 1)
+            self.assertIn("Bearer ***", rows[0]["sessionLogsTail"][0])
+            self.assertNotIn("tok42", rows[0]["sessionLogsTail"][0])
+            logs_text = (Path(tmp) / "evals-session-logs.txt").read_text(encoding="utf-8")
+            self.assertIn("=== q01 (avdswarm-spike) ===", logs_text)
+            self.assertIn("Bearer ***", logs_text)
+
+    def test_connect_spike_agent_foundry_rbac_and_propagation_wait(self):
+        connect_ps1 = (ROOT / "spikes/s1a/scripts/Connect-SpikeAgent.ps1").read_text(encoding="utf-8")
+        start_ps1 = (ROOT / "spikes/s1a/scripts/Start-Spike.ps1").read_text(encoding="utf-8")
+        invoke_ps1 = (ROOT / "spikes/s1a/Invoke-Spike.ps1").read_text(encoding="utf-8")
+
+        self.assertIn("$FoundryId = ''", connect_ps1)
+        self.assertIn("$PropagationWaitSeconds = 60", connect_ps1)
+        self.assertIn("Get-SpikeRoleId -Names @('Foundry User', 'Azure AI User')", connect_ps1)
+        self.assertIn("5e0bd9bd-7b93-4f28-af87-19fc36ad61bd", connect_ps1)
+        self.assertIn("foundryId", start_ps1)
+        self.assertEqual(invoke_ps1.count("$connectArgs['FoundryId'] = $s.foundryId"), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
