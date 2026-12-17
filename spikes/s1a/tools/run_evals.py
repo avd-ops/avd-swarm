@@ -42,6 +42,17 @@ def _model_entries(usage: dict):
     return ((m, u) for m, u in usage.items() if not m.startswith("_") and isinstance(u, dict))
 
 
+def _dump_model(value):
+    if value is None:
+        return None
+    dump = getattr(value, "model_dump", None)
+    if callable(dump):
+        return dump()
+    if isinstance(value, dict):
+        return value
+    return str(value)
+
+
 def cost_of(usage: dict) -> float:
     total = 0.0
     for model, u in _model_entries(usage):
@@ -152,7 +163,7 @@ def main() -> None:
     project = AIProjectClient(endpoint=args.project_endpoint, credential=AzureCliCredential(), allow_preview=True)
     client = project.get_openai_client(agent_name=args.agent_name)
 
-    total_in = total_out = passed = 0
+    total_in = total_out = passed = failed_responses = 0
     with out.open("a") as log:
         for question in questions:
             print(f"Asking {question['id']}: {question['text']}", flush=True)
@@ -167,9 +178,12 @@ def main() -> None:
                 print(json.dumps(record))
                 if error.status_code == 424:
                     sys.exit(f"Hosted agent session not ready (HTTP 424) on {question['id']}; check container logs.")
+                failed_responses += 1
                 continue
             usage = response.usage
             answer = response.output_text or ""
+            resp_error = _dump_model(getattr(response, "error", None))
+            incomplete = _dump_model(getattr(response, "incomplete_details", None))
             # A rough first check, not a grade: every expected pattern appears in the answer. Read the answers too.
             missing = [p for p in question.get("expect", []) if not re.search(p, answer, re.IGNORECASE)]
             record = {
@@ -181,9 +195,19 @@ def main() -> None:
                 "expectMet": not missing if "expect" in question else None, "expectMissing": missing,
                 "status": response.status, "answer": answer,
             }
+            if resp_error is not None:
+                record["error"] = resp_error
+            if incomplete is not None:
+                record["incompleteDetails"] = incomplete
             log.write(json.dumps(record) + "\n")
+            log.flush()
             check = "" if record["expectMet"] is None else (" PASS" if record["expectMet"] else f" CHECK (missing {missing})")
             print(f"  {record['seconds']}s, {record['inputTokens']} in / {record['outputTokens']} out{check}\n  {answer[:400]}")
+            if resp_error is not None or response.status == "failed":
+                failed_responses += 1
+                print(f"  ERROR ({response.status}): {json.dumps(resp_error, default=str)}")
+            if incomplete is not None:
+                print(f"  INCOMPLETE ({response.status}): {json.dumps(incomplete, default=str)}")
             passed += bool(record["expectMet"])
             total_in += record["inputTokens"] or 0
             total_out += record["outputTokens"] or 0
@@ -192,7 +216,9 @@ def main() -> None:
                 sys.exit(2)
 
     print(json.dumps({"step": "run-evals", "agent": args.agent_name, "questions": len(questions), "expectMet": passed,
-                      "inputTokens": total_in, "outputTokens": total_out}))
+                      "failed": failed_responses, "inputTokens": total_in, "outputTokens": total_out}))
+    if failed_responses:
+        sys.exit(f"{failed_responses} of {len(questions)} Foundry eval turn(s) failed; inspect {out}.")
 
 
 if __name__ == "__main__":

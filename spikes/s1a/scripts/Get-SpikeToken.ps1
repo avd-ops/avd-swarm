@@ -15,9 +15,16 @@ Import-Module (Join-Path $PSScriptRoot 'Spike.psm1') -Force
 
 $id = Invoke-SpikeAz -Step 'foundry-id' -Arguments @('cognitiveservices', 'account', 'show', '-g', $SpikeResourceGroup, '-n', $FoundryName, '--query', 'id')
 Write-SpikeStep 'Listing token metrics on the Foundry resource'
-$names = @(Invoke-SpikeAz -Step 'metric-definitions' -Arguments @('monitor', 'metrics', 'list-definitions', '--resource', $id,
-        '--query', "[?contains(name.value, 'Token')].name.value"))
-if (@($names | Where-Object { $_ }).Count -eq 0) { throw 'No token metrics on the Foundry resource.' }
+$defs = @(Invoke-SpikeAz -Step 'metric-definitions' -Arguments @('monitor', 'metrics', 'list-definitions', '--resource', $id,
+        '--query', "[?contains(name.value, 'Token')].{name: name.value, dims: dimensions[].value}"))
+$names = @(
+    $defs |
+    Where-Object {
+        $_.name -and (@($_.dims | Where-Object { $_ } | ForEach-Object { "$_".ToLowerInvariant() }) -contains 'modeldeploymentname')
+    } |
+    ForEach-Object { $_.name }
+)
+if (@($names | Where-Object { $_ }).Count -eq 0) { throw 'No token metrics supporting ModelDeploymentName on the Foundry resource.' }
 Write-Host "Metrics: $($names -join ', ')"
 
 $start = [datetime]::UtcNow.AddHours(-$Hours).ToString('yyyy-MM-ddTHH:mm:ssZ')

@@ -154,12 +154,72 @@ class SpikeCliToolsTests(unittest.TestCase):
                     },
                 ),
                 mock.patch.object(sys, "argv", argv),
+                self.assertRaises(SystemExit) as ctx,
             ):
-                with self.assertRaises(SystemExit) as ctx:
-                    self.run_evals.main()
+                self.run_evals.main()
             self.assertIn("HTTP 424", str(ctx.exception))
             self.assertEqual(fake_openai.responses.create.call_count, 1)
             self.assertIn("session_not_ready", out_path.read_text(encoding="utf-8"))
+
+    def test_run_evals_records_response_error_and_exits_on_failed_status(self):
+        import json
+        import tempfile
+
+        fake_resp = types.SimpleNamespace(
+            status="failed",
+            usage=None,
+            output_text="",
+            error=types.SimpleNamespace(
+                model_dump=lambda: {"code": "server_error", "message": "Native workflow execution failed."}
+            ),
+            incomplete_details=None,
+        )
+        fake_openai = types.SimpleNamespace(responses=types.SimpleNamespace(create=mock.Mock(return_value=fake_resp)))
+        fake_projects = types.ModuleType("azure.ai.projects")
+        fake_projects.AIProjectClient = mock.Mock(
+            return_value=types.SimpleNamespace(get_openai_client=mock.Mock(return_value=fake_openai))
+        )
+        fake_identity = types.ModuleType("azure.identity")
+        fake_identity.AzureCliCredential = mock.Mock(return_value=object())
+        fake_openai_pkg = types.ModuleType("openai")
+        fake_openai_pkg.APIStatusError = Exception
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "evals.jsonl"
+            argv = [
+                "run_evals.py",
+                "--project-endpoint",
+                "https://foundry.services.ai.azure.com/api/projects/spike",
+                "--out",
+                str(out_path),
+                "--only",
+                "q01",
+            ]
+            with (
+                mock.patch.dict(
+                    sys.modules,
+                    {
+                        "azure": types.ModuleType("azure"),
+                        "azure.ai": types.ModuleType("azure.ai"),
+                        "azure.ai.projects": fake_projects,
+                        "azure.identity": fake_identity,
+                        "openai": fake_openai_pkg,
+                    },
+                ),
+                mock.patch.object(sys, "argv", argv),
+                self.assertRaises(SystemExit) as ctx,
+            ):
+                self.run_evals.main()
+            self.assertIn("failed", str(ctx.exception))
+            rows = [json.loads(line) for line in out_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["status"], "failed")
+            self.assertEqual(rows[0]["error"]["code"], "server_error")
+
+    def test_get_spike_token_filters_deployment_dimension(self):
+        script = (ROOT / "spikes/s1a/scripts/Get-SpikeToken.ps1").read_text(encoding="utf-8")
+        self.assertIn("dimensions[].value", script)
+        self.assertIn("modeldeploymentname", script)
 
     def test_list_tools_sets_cold_start_timeout_and_retries_exception_group(self):
         import asyncio

@@ -112,6 +112,7 @@ def _install_foundry_stubs() -> dict[str, types.ModuleType | None]:
     })
     stub("agent_framework.orchestrations", {"HandoffBuilder": _FakeHandoffBuilder})
     stub("agent_framework_foundry_hosting", {
+        "CheckpointStoreProvider": lambda **kwargs: types.SimpleNamespace(**kwargs),
         "HostedResponseRequest": _FakeHostedRequest,
         "ResponsesHostServer": lambda **kwargs: types.SimpleNamespace(run=lambda: None, **kwargs),
         "WorkflowTurn": _FakeWorkflowTurn,
@@ -292,6 +293,30 @@ class FoundryHostedAgentOfflineTests(unittest.TestCase):
             asyncio.run(mw.process(ctx, call_next))
             self.assertEqual(agent_main.get_guard().meter.calls, 1)
             self.assertGreater(agent_main.get_guard().meter.spent_usd, 0.0)
+
+    def test_main_allows_generic_alias_checkpoints(self):
+        env = {
+            "ADAPTER_FOUNDRY_ENABLED": "true",
+            "MODEL_FAMILY": "openai",
+            "FOUNDRY_PROJECT_ENDPOINT": "https://foundry.services.ai.azure.com/api/projects/spike",
+            "HOSTS_ALLOWED_TOOLS": "virtualdesktop_hostpool_list",
+            "SKIP_KILL_SWITCH_CHECK": "true",
+        }
+        captured: dict[str, object] = {}
+
+        def _fake_server(**kwargs):
+            captured.update(kwargs)
+            return types.SimpleNamespace(run=lambda: captured.setdefault("ran", True))
+
+        with mock.patch.dict(os.environ, env, clear=False):
+            _load_agent_module("gateway_guard", ROOT / "spikes/s1a/agent/gateway_guard.py")
+            agent_main = _load_agent_module("foundry_agent_main_chk", ROOT / "spikes/s1a/agent/main.py")
+            self.addCleanup(sys.modules.pop, "foundry_agent_main_chk", None)
+            agent_main._GUARD = None
+            with mock.patch.object(agent_main, "ResponsesHostServer", side_effect=_fake_server):
+                agent_main.main()
+        self.assertTrue(captured.get("ran"))
+        self.assertEqual(captured["checkpoint_store_provider"].allowed_checkpoint_types, ["types:GenericAlias"])
 
     def test_deploy_agent_zip_includes_gateway_and_prices(self):
         sys.modules.pop("deploy_agent", None)

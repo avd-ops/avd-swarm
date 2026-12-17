@@ -20,7 +20,12 @@ import os
 from agent_framework import ChatMiddleware, MCPStreamableHTTPTool
 from agent_framework.foundry import AnthropicFoundryClient, FoundryChatClient
 from agent_framework.orchestrations import HandoffBuilder
-from agent_framework_foundry_hosting import HostedResponseRequest, ResponsesHostServer, WorkflowTurn
+from agent_framework_foundry_hosting import (
+    CheckpointStoreProvider,
+    HostedResponseRequest,
+    ResponsesHostServer,
+    WorkflowTurn,
+)
 from azure.identity import DefaultAzureCredential
 from azure.identity.aio import DefaultAzureCredential as AsyncDefaultAzureCredential
 from azure.identity.aio import get_bearer_token_provider as get_async_bearer_token_provider
@@ -189,7 +194,12 @@ def main() -> None:
     get_guard()  # validate model family, prices, and gateway config at startup
     log_identity()
     log.info("hosts allowlist: %s", HOSTS_ALLOWED_TOOLS)
-    ResponsesHostServer(workflow=build_workflow, parse_response=parse_response).run()
+    ResponsesHostServer(
+        workflow=build_workflow,
+        parse_response=parse_response,
+        # HandoffAgentExecutor emits ctx.request_info(..., list[Message]); allow types:GenericAlias in checkpoints.
+        checkpoint_store_provider=CheckpointStoreProvider(allowed_checkpoint_types=["types:GenericAlias"]),
+    ).run()
 
 
 if __name__ == "__main__":
