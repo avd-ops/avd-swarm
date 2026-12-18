@@ -20,14 +20,15 @@ import re
 import traceback
 
 from agent_framework import AgentMiddleware, ChatMiddleware, MCPStreamableHTTPTool
-from agent_framework.foundry import AnthropicFoundryClient, FoundryChatClient
-from agent_framework.orchestrations import HandoffBuilder
-from agent_framework_foundry_hosting import (
+from agent_framework.foundry import (
+    AnthropicFoundryClient,
     CheckpointStoreProvider,
-    HostedResponseRequest,
-    ResponsesHostServer,
+    FoundryChatClient,
+    ResponsesRequest,
+    ResponsesWorkflowHostServer,
     WorkflowTurn,
 )
+from agent_framework.orchestrations import HandoffBuilder
 from azure.identity import DefaultAzureCredential
 from azure.identity.aio import DefaultAzureCredential as AsyncDefaultAzureCredential
 from azure.identity.aio import get_bearer_token_provider as get_async_bearer_token_provider
@@ -142,8 +143,9 @@ def _build_chat_client(model_family: str, deployment: str, credential: AsyncDefa
     return FoundryChatClient(project_endpoint=project_endpoint, model=deployment, credential=credential)
 
 
-def build_workflow(_request: HostedResponseRequest | None = None):
+def build_workflow(request: ResponsesRequest | None = None):
     """A fresh graph per request, as native workflow hosting requires."""
+    _ = request
     guard = get_guard()
     guard.check_access()
     model_family = guard.model_family
@@ -222,8 +224,8 @@ def build_workflow(_request: HostedResponseRequest | None = None):
     )
 
 
-async def parse_response(request: HostedResponseRequest) -> WorkflowTurn:
-    text = await request.get_input_text()
+async def parse_response(request: ResponsesRequest) -> WorkflowTurn:
+    text = request.get_input_text()
     if not text:
         raise ValueError("The spike agent takes one text question per request.")
     try:
@@ -254,9 +256,9 @@ def main() -> None:
     get_guard()  # validate model family, prices, and gateway config at startup
     log_identity()
     log.info("hosts allowlist: %s", HOSTS_ALLOWED_TOOLS)
-    ResponsesHostServer(
+    ResponsesWorkflowHostServer(
         workflow=build_workflow,
-        parse_response=parse_response,
+        parse_input=parse_response,
         # HandoffAgentExecutor emits ctx.request_info(..., list[Message]); allow types:GenericAlias in checkpoints.
         checkpoint_store_provider=CheckpointStoreProvider(allowed_checkpoint_types=["types:GenericAlias"]),
     ).run()

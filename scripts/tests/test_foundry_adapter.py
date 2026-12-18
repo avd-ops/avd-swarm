@@ -7,6 +7,7 @@ import ast
 import asyncio
 import importlib
 import importlib.util
+import inspect
 import json
 import os
 import re
@@ -84,7 +85,7 @@ def _install_foundry_stubs() -> dict[str, types.ModuleType | None]:
         def __init__(self, text="Which host pools exist?"):
             self._text = text
 
-        async def get_input_text(self):
+        def get_input_text(self):
             return self._text
 
     class _FakeWorkflowTurn:
@@ -112,15 +113,13 @@ def _install_foundry_stubs() -> dict[str, types.ModuleType | None]:
     })
     stub("agent_framework.foundry", {
         "AnthropicFoundryClient": _FakeClient,
-        "FoundryChatClient": _FakeClient,
-    })
-    stub("agent_framework.orchestrations", {"HandoffBuilder": _FakeHandoffBuilder})
-    stub("agent_framework_foundry_hosting", {
         "CheckpointStoreProvider": lambda **kwargs: types.SimpleNamespace(**kwargs),
-        "HostedResponseRequest": _FakeHostedRequest,
-        "ResponsesHostServer": lambda **kwargs: types.SimpleNamespace(run=lambda: None, **kwargs),
+        "FoundryChatClient": _FakeClient,
+        "ResponsesRequest": _FakeHostedRequest,
+        "ResponsesWorkflowHostServer": lambda **kwargs: types.SimpleNamespace(run=lambda: None, **kwargs),
         "WorkflowTurn": _FakeWorkflowTurn,
     })
+    stub("agent_framework.orchestrations", {"HandoffBuilder": _FakeHandoffBuilder})
     stub("azure", {})
     stub("azure.identity", {
         "AzureCliCredential": _FakeCred,
@@ -277,11 +276,12 @@ class FoundryHostedAgentOfflineTests(unittest.TestCase):
             self.addCleanup(sys.modules.pop, "foundry_agent_main", None)
             agent_main._GUARD = None
             wf = agent_main.build_workflow()
+            self.assertEqual(list(inspect.signature(agent_main.build_workflow).parameters), ["request"])
             self.assertEqual(wf.kwargs["name"], "avdswarm_spike")
             self.assertEqual(wf.start.kwargs["name"], "coordinator")
             self.assertEqual(agent_main.model_options("low", "openai"), {"max_tokens": agent_main.MAX_TOKENS})
 
-            req = sys.modules["agent_framework_foundry_hosting"].HostedResponseRequest("List my host pools")
+            req = sys.modules["agent_framework.foundry"].ResponsesRequest("List my host pools")
             turn = asyncio.run(agent_main.parse_response(req))
             self.assertEqual(turn.input, "List my host pools")
 
@@ -321,9 +321,11 @@ class FoundryHostedAgentOfflineTests(unittest.TestCase):
             agent_main = _load_agent_module("foundry_agent_main_chk", ROOT / "spikes/s1a/agent/main.py")
             self.addCleanup(sys.modules.pop, "foundry_agent_main_chk", None)
             agent_main._GUARD = None
-            with mock.patch.object(agent_main, "ResponsesHostServer", side_effect=_fake_server):
+            with mock.patch.object(agent_main, "ResponsesWorkflowHostServer", side_effect=_fake_server):
                 agent_main.main()
         self.assertTrue(captured.get("ran"))
+        self.assertIs(captured.get("workflow"), agent_main.build_workflow)
+        self.assertIs(captured.get("parse_input"), agent_main.parse_response)
         self.assertEqual(captured["checkpoint_store_provider"].allowed_checkpoint_types, ["types:GenericAlias"])
 
     def test_deploy_agent_zip_includes_gateway_and_prices(self):
