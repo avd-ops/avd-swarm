@@ -498,6 +498,23 @@ class FoundryHostedAgentOfflineTests(unittest.TestCase):
         self.assertIn("Bearer ***", combined)
         self.assertNotIn("leakme999", combined)
 
+    def test_agent_main_quiets_noisy_azure_sdk_loggers(self):
+        import logging
+
+        noisy = ("azure.identity", "azure.core.pipeline.policies.http_logging_policy")
+        for name in noisy:
+            logger = logging.getLogger(name)
+            prev_level = logger.level
+            self.addCleanup(logger.setLevel, prev_level)
+            logger.setLevel(logging.NOTSET)
+
+        _load_agent_module("gateway_guard", ROOT / "spikes/s1a/agent/gateway_guard.py")
+        _load_agent_module("foundry_agent_main_quiet", ROOT / "spikes/s1a/agent/main.py")
+        self.addCleanup(sys.modules.pop, "foundry_agent_main_quiet", None)
+
+        for name in noisy:
+            self.assertEqual(logging.getLogger(name).level, logging.WARNING)
+
 
 if __name__ == "__main__":
     unittest.main()

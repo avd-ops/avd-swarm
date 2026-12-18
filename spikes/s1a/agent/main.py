@@ -36,6 +36,8 @@ from gateway_guard import FoundryGatewayGuard, serialize_messages_chars
 
 log = logging.getLogger("avdswarm.spike")
 logging.basicConfig(level=logging.INFO)
+logging.getLogger("azure.identity").setLevel(logging.WARNING)
+logging.getLogger("azure.core.pipeline.policies.http_logging_policy").setLevel(logging.WARNING)
 
 FOUNDRY_SCOPE = "https://ai.azure.com/.default"
 MAX_TOKENS = int(os.environ.get("MAX_TOKENS", "4096"))

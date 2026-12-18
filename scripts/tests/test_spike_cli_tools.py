@@ -330,7 +330,33 @@ class SpikeCliToolsTests(unittest.TestCase):
         self.assertNotIn("secret123", lines[0])
         self.assertNotIn(dotted, lines[1])
         self.assertTrue(closed)
-        fake_agents.get_session_log_stream.assert_called_once_with("avdswarm-spike", "3", "sess-99", read_timeout=5)
+        fake_agents.get_session_log_stream.assert_called_once_with("avdswarm-spike", "3", "sess-99", read_timeout=3)
+
+    def test_run_evals_fetch_session_logs_keeps_trailing_tail_when_exceeding_max_lines(self):
+        chunks = [
+            f'event: log\ndata: {{"stream":"stderr","message":"startup line {i}"}}\n\n'.encode("utf-8")
+            for i in range(1, 6)
+        ] + [
+            b'event: log\ndata: {"stream":"stderr","message":"ERROR: root cause exception"}\n\n',
+            b'event: log\ndata: {"stream":"status","message":"No logs since last 60 seconds"}\n\n',
+        ]
+        sessions = [
+            types.SimpleNamespace(
+                agent_session_id="sess-tail",
+                version_indicator={"agent_version": "1"},
+            )
+        ]
+        fake_agents = types.SimpleNamespace(
+            list_sessions=mock.Mock(return_value=sessions),
+            get_session_log_stream=mock.Mock(return_value=iter(chunks)),
+        )
+        fake_project = types.SimpleNamespace(agents=fake_agents)
+
+        lines = self.run_evals.fetch_session_logs(fake_project, "avdswarm-spike", max_lines=3)
+        self.assertEqual(len(lines), 3)
+        self.assertIn("startup line 4", lines[0])
+        self.assertIn("startup line 5", lines[1])
+        self.assertIn("ERROR: root cause exception", lines[2])
 
     def test_run_evals_attaches_session_logs_on_failed_response(self):
         import json

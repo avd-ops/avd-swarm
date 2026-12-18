@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections import deque
 from pathlib import Path
 
 import httpx
@@ -72,8 +73,8 @@ def fetch_session_logs(
     agent_name: str,
     *,
     session_id: str | None = None,
-    max_lines: int = 120,
-    max_seconds: float = 8.0,
+    max_lines: int = 300,
+    max_seconds: float = 12.0,
 ) -> list[str]:
     """Fetches a bounded tail of hosted-agent console log lines for failure diagnostics."""
     agents = getattr(project, "agents", None)
@@ -112,12 +113,12 @@ def fetch_session_logs(
     if not callable(get_stream):
         return []
 
-    lines: list[str] = []
+    lines: deque[str] = deque(maxlen=max_lines)
     stream = None
     deadline = time.monotonic() + max_seconds
     try:
         try:
-            stream = get_stream(agent_name, agent_version, resolved_session_id, read_timeout=5)
+            stream = get_stream(agent_name, agent_version, resolved_session_id, read_timeout=3)
         except TypeError:
             stream = get_stream(agent_name, agent_version, resolved_session_id)
         buf = ""
@@ -142,18 +143,16 @@ def fetch_session_logs(
                     stop = True
                     break
                 lines.append(_sanitize_log_line(payload))
-                if len(lines) >= max_lines:
-                    stop = True
-                    break
             if stop or time.monotonic() >= deadline:
                 break
-        if not stop and len(lines) < max_lines and buf.strip():
+        if not stop and buf.strip():
             tail = buf.strip()
             payload = tail[5:].strip() if tail.startswith("data:") else tail
             if payload and not tail.startswith(("event:", "id:", "retry:", ":")) and "No logs since last" not in payload:
                 lines.append(_sanitize_log_line(payload))
     except Exception as exc:
-        print(f"  WARN: could not fetch hosted agent session logs: {exc}")
+        if not lines:
+            print(f"  WARN: could not fetch hosted agent session logs: {exc}")
     finally:
         closer = getattr(stream, "close", None)
         if callable(closer):
@@ -161,7 +160,7 @@ def fetch_session_logs(
                 closer()
             except Exception:
                 pass
-    return lines
+    return list(lines)
 
 
 def _record_session_logs(
@@ -175,14 +174,14 @@ def _record_session_logs(
     lines = fetch_session_logs(project, agent_name, session_id=session_id)
     if not lines:
         return
-    record["sessionLogsTail"] = lines[-30:]
+    record["sessionLogsTail"] = lines[-40:]
     logs_path = out.with_name(f"{out.stem}-session-logs.txt")
     with logs_path.open("a", encoding="utf-8") as handle:
         handle.write(f"=== {record.get('id', 'turn')} ({agent_name}) ===\n")
         for line in lines:
             handle.write(line + "\n")
     print(f"  SESSION LOGS ({len(lines)} line(s), tail saved to {logs_path}):")
-    for line in lines[-40:]:
+    for line in lines[-60:]:
         print(f"    {line}")
 
 
