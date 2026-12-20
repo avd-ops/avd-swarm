@@ -78,6 +78,8 @@ def main() -> None:
     parser.add_argument("--prompt-shields-mode", default="observe", choices=["observe", "enforce"])
     parser.add_argument("--swarm-subscription", default="")
     parser.add_argument("--swarm-resource-group", default="")
+    parser.add_argument("--scope-subscription", default="")
+    parser.add_argument("--scope-resource-group", default="")
     args = parser.parse_args()
 
     if args.model_family == "anthropic" and not args.resource:
@@ -106,6 +108,10 @@ def main() -> None:
         env_vars["SWARM_RESOURCE_GROUP"] = args.swarm_resource_group
     else:
         env_vars["SKIP_KILL_SWITCH_CHECK"] = "true"
+    if args.scope_subscription:
+        env_vars["SCOPE_SUBSCRIPTION"] = args.scope_subscription
+    if args.scope_resource_group:
+        env_vars["SCOPE_RESOURCEGROUP"] = args.scope_resource_group
 
     project = AIProjectClient(endpoint=args.project_endpoint, credential=AzureCliCredential(), allow_preview=True)
     definition = HostedAgentDefinition(

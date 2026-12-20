@@ -517,6 +517,112 @@ class FoundryHostedAgentOfflineTests(unittest.TestCase):
         for name in noisy:
             self.assertEqual(logging.getLogger(name).level, logging.WARNING)
 
+    def test_build_workflow_appends_default_scope_instructions(self):
+        base_env = {
+            "ADAPTER_FOUNDRY_ENABLED": "true",
+            "MODEL_FAMILY": "openai",
+            "FOUNDRY_PROJECT_ENDPOINT": "https://foundry.services.ai.azure.com/api/projects/spike",
+            "COORDINATOR_DEPLOYMENT": "gpt-4.1-nano",
+            "HOSTS_DEPLOYMENT": "gpt-4.1-nano",
+            "MCP_URL": "https://mcp.example.azurecontainerapps.io",
+            "MCP_SCOPE": "api://00000000-0000-0000-0000-000000000000/.default",
+            "HOSTS_ALLOWED_TOOLS": "virtualdesktop_hostpool_list",
+            "SKIP_KILL_SWITCH_CHECK": "true",
+        }
+        with mock.patch.dict(os.environ, {**base_env, "SCOPE_SUBSCRIPTION": "sub-test-1", "SCOPE_RESOURCEGROUP": "rg-test-spike"}, clear=False):
+            _load_agent_module("gateway_guard", ROOT / "spikes/s1a/agent/gateway_guard.py")
+            agent_main = _load_agent_module("foundry_agent_main_scope", ROOT / "spikes/s1a/agent/main.py")
+            self.addCleanup(sys.modules.pop, "foundry_agent_main_scope", None)
+            agent_main._GUARD = None
+            wf = agent_main.build_workflow()
+            instructions = wf.handoff[1][0].kwargs["instructions"]
+            self.assertIn("subscription=sub-test-1, resource_group=rg-test-spike", instructions)
+            self.assertIn("Never ask the user for the subscription ID or resource group", instructions)
+
+        with mock.patch.dict(os.environ, base_env, clear=False):
+            os.environ.pop("SCOPE_SUBSCRIPTION", None)
+            os.environ.pop("SCOPE_RESOURCEGROUP", None)
+            agent_main._GUARD = None
+            wf = agent_main.build_workflow()
+            instructions = wf.handoff[1][0].kwargs["instructions"]
+            self.assertNotIn("Default Azure scope for tool calls", instructions)
+            self.assertNotIn("Never ask the user for the subscription ID or resource group", instructions)
+
+    def test_spike_bicep_sets_mcp_azure_subscription_id(self):
+        bicep_text = (ROOT / "spikes/s1a/infra/main.bicep").read_text(encoding="utf-8")
+        mcp_start = bicep_text.index("name: 'azure-mcp'")
+        mcp_end = bicep_text.index("resource mcpReader", mcp_start)
+        mcp_block = bicep_text[mcp_start:mcp_end]
+        self.assertIn("{ name: 'AZURE_SUBSCRIPTION_ID', value: subscription().subscriptionId }", mcp_block)
+
+    def test_deploy_agent_scope_flags_preserve_skip_kill_switch_check(self):
+        sys.modules.pop("deploy_agent", None)
+        deploy_agent = importlib.import_module("deploy_agent")
+        captured: dict[str, object] = {}
+
+        class _CaptureObj:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+
+        class _FakeAgents:
+            def create_version_from_code(self, agent_name, definition, code):
+                captured["agent_name"] = agent_name
+                captured["definition"] = definition
+                return types.SimpleNamespace(
+                    version="1",
+                    status="active",
+                    instance_identity=types.SimpleNamespace(principal_id="pid-test", client_id="cid-test"),
+                )
+
+            def get_version(self, agent_name, version):
+                return types.SimpleNamespace(
+                    version=version,
+                    status="active",
+                    instance_identity=types.SimpleNamespace(principal_id="pid-test", client_id="cid-test"),
+                )
+
+            def update_details(self, agent_name, agent_endpoint):
+                captured["endpoint"] = agent_endpoint
+
+        class _FakeProjectClient:
+            def __init__(self, **kwargs):
+                self.agents = _FakeAgents()
+
+        def _fake_zip(target: Path) -> Path:
+            target.write_bytes(b"zip")
+            return target
+
+        argv = [
+            "deploy_agent.py",
+            "--project-endpoint", "https://foundry.services.ai.azure.com/api/projects/spike",
+            "--coordinator", "gpt-4.1-nano",
+            "--hosts", "gpt-4.1-nano",
+            "--mcp-url", "https://mcp.example.azurecontainerapps.io",
+            "--mcp-app-id", "app-test-1",
+            "--allowed-tools", "virtualdesktop_hostpool_list",
+            "--scope-subscription", "sub-test-1",
+            "--scope-resource-group", "rg-test-spike",
+        ]
+        with (
+            mock.patch.object(deploy_agent, "AIProjectClient", _FakeProjectClient),
+            mock.patch.object(deploy_agent, "HostedAgentDefinition", _CaptureObj),
+            mock.patch.object(deploy_agent, "CodeConfiguration", _CaptureObj),
+            mock.patch.object(deploy_agent, "ProtocolVersionRecord", _CaptureObj),
+            mock.patch.object(deploy_agent, "AgentEndpointConfig", _CaptureObj),
+            mock.patch.object(deploy_agent, "VersionSelector", _CaptureObj),
+            mock.patch.object(deploy_agent, "FixedRatioVersionSelectionRule", _CaptureObj),
+            mock.patch.object(deploy_agent, "zip_agent", side_effect=_fake_zip),
+            mock.patch.object(sys, "argv", argv),
+        ):
+            deploy_agent.main()
+
+        env_vars = captured["definition"].kwargs["environment_variables"]
+        self.assertEqual(env_vars["SCOPE_SUBSCRIPTION"], "sub-test-1")
+        self.assertEqual(env_vars["SCOPE_RESOURCEGROUP"], "rg-test-spike")
+        self.assertEqual(env_vars["SKIP_KILL_SWITCH_CHECK"], "true")
+        self.assertNotIn("SWARM_SUBSCRIPTION", env_vars)
+        self.assertNotIn("SWARM_RESOURCE_GROUP", env_vars)
+
 
 if __name__ == "__main__":
     unittest.main()
