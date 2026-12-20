@@ -441,6 +441,90 @@ class SpikeCliToolsTests(unittest.TestCase):
         self.assertIn("foundryId", start_ps1)
         self.assertEqual(invoke_ps1.count("$connectArgs['FoundryId'] = $s.foundryId"), 2)
 
+    def test_invoke_spike_passes_scope_flags_without_swarm_flags(self):
+        invoke_ps1 = (ROOT / "spikes/s1a/Invoke-Spike.ps1").read_text(encoding="utf-8")
+        self.assertEqual(
+            invoke_ps1.count("'--scope-subscription', $account.id, '--scope-resource-group', $s.resourceGroup"),
+            2,
+        )
+        self.assertNotIn("--swarm-subscription", invoke_ps1)
+
+    def test_get_spike_token_skips_501_not_implemented_metric(self):
+        import json
+        import os
+        import shutil
+        import tempfile
+
+        script_path = ROOT / "spikes/s1a/scripts/Get-SpikeToken.ps1"
+        script_text = script_path.read_text(encoding="utf-8")
+        self.assertIn(r"\b501\b|NotImplemented|Not Implemented", script_text)
+        self.assertIn("skipped = @($skipped)", script_text)
+
+        pwsh = shutil.which("pwsh")
+        if not pwsh:
+            self.skipTest("pwsh not installed")
+
+        fake_az_py = """\
+import json, sys
+
+args = sys.argv[1:]
+if args[:3] == ["cognitiveservices", "account", "show"]:
+    print(json.dumps("/subscriptions/sub-test-1/resourceGroups/rg-test-spike/providers/Microsoft.CognitiveServices/accounts/foundry-test"))
+    sys.exit(0)
+if args[:3] == ["monitor", "metrics", "list-definitions"]:
+    print(json.dumps([
+        {"name": "ProcessedPromptTokens", "dims": ["ModelDeploymentName"]},
+        {"name": "ModelRouterCacheReportedInputTokens", "dims": ["ModelDeploymentName"]},
+    ]))
+    sys.exit(0)
+if args[:3] == ["monitor", "metrics", "list"]:
+    metric = args[args.index("--metric") + 1]
+    if metric == "ModelRouterCacheReportedInputTokens":
+        sys.stderr.write("HttpResponseError: (501) Not Implemented\\n")
+        sys.exit(1)
+    print(json.dumps({
+        "value": [{
+            "timeseries": [{
+                "metadatavalues": [{"name": {"value": "modeldeploymentname"}, "value": "gpt-4.1-nano"}],
+                "data": [{"total": 120}, {"total": 30}],
+            }]
+        }]
+    }))
+    sys.exit(0)
+sys.stderr.write(f"unexpected az args: {args}\\n")
+sys.exit(2)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            az_py = tmp_path / "fake_az.py"
+            az_py.write_text(fake_az_py, encoding="utf-8")
+            if os.name == "nt":
+                wrapper = tmp_path / "az.cmd"
+                wrapper.write_text(f'@echo off\r\n"{sys.executable}" "{az_py}" %*\r\n', encoding="utf-8")
+            else:
+                wrapper = tmp_path / "az"
+                wrapper.write_text(f'#!/usr/bin/env sh\nexec "{sys.executable}" "{az_py}" "$@"\n', encoding="utf-8")
+                wrapper.chmod(0o755)
+
+            env = os.environ.copy()
+            env["PATH"] = str(tmp_path) + os.pathsep + env.get("PATH", "")
+            completed = subprocess.run(
+                [pwsh, "-NoProfile", "-NonInteractive", "-File", str(script_path), "-FoundryName", "foundry-test"],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(completed.returncode, 0, f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
+            last_line = [ln for ln in completed.stdout.splitlines() if ln.strip()][-1]
+            payload = json.loads(last_line)
+            self.assertEqual(payload["step"], "spike-tokens")
+            self.assertEqual(payload["skipped"], ["ModelRouterCacheReportedInputTokens"])
+            self.assertEqual(len(payload["rows"]), 1)
+            self.assertEqual(payload["rows"][0]["metric"], "ProcessedPromptTokens")
+            self.assertEqual(payload["rows"][0]["deployment"], "gpt-4.1-nano")
+            self.assertEqual(payload["rows"][0]["total"], 150)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -129,6 +129,7 @@ resource mcpServer 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'AZURE_TOKEN_CREDENTIALS', value: 'managedidentitycredential' }
             { name: 'AZURE_MCP_INCLUDE_PRODUCTION_CREDENTIALS', value: 'true' }
             { name: 'AZURE_MCP_COLLECT_TELEMETRY', value: 'false' }
+            { name: 'AZURE_SUBSCRIPTION_ID', value: subscription().subscriptionId }
             { name: 'AzureAd__Instance', value: environment().authentication.loginEndpoint }
             { name: 'AzureAd__TenantId', value: tenant().tenantId }
             { name: 'AzureAd__ClientId', value: mcpAppId }

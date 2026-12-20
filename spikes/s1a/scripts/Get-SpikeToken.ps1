@@ -28,17 +28,34 @@ if (@($names | Where-Object { $_ }).Count -eq 0) { throw 'No token metrics suppo
 Write-Host "Metrics: $($names -join ', ')"
 
 $start = [datetime]::UtcNow.AddHours(-$Hours).ToString('yyyy-MM-ddTHH:mm:ssZ')
-$rows = foreach ($name in $names) {
-    $result = Invoke-SpikeAz -Step "metric-$name" -Arguments @('monitor', 'metrics', 'list', '--resource', $id, '--metric', $name,
-        '--dimension', 'ModelDeploymentName', '--aggregation', 'Total', '--interval', 'PT1H', '--start-time', $start)
+$rows = [System.Collections.Generic.List[object]]::new()
+$skipped = [System.Collections.Generic.List[string]]::new()
+$succeeded = 0
+foreach ($name in $names) {
+    try {
+        $result = Invoke-SpikeAz -Step "metric-$name" -Arguments @('monitor', 'metrics', 'list', '--resource', $id, '--metric', $name,
+            '--dimension', 'ModelDeploymentName', '--aggregation', 'Total', '--interval', 'PT1H', '--start-time', $start)
+    }
+    catch {
+        if ($_.Exception.Message -match '\b501\b|NotImplemented|Not Implemented') {
+            Write-Warning "Skipping unsupported token metric '$name' (501 Not Implemented)."
+            $skipped.Add($name)
+            continue
+        }
+        throw
+    }
+    $succeeded++
     foreach ($series in @($result.value[0].timeseries)) {
         $deployment = @($series.metadatavalues | Where-Object { $_.name.value -eq 'modeldeploymentname' })[0].value
-        [pscustomobject]@{
+        $rows.Add([pscustomobject]@{
             metric     = $name
             deployment = $deployment
             total      = ($series.data | Measure-Object -Property total -Sum).Sum
-        }
+        })
     }
 }
+if ($succeeded -eq 0) {
+    throw "All token metrics failed or returned 501 Not Implemented ($($names -join ', '))."
+}
 $rows | Format-Table -AutoSize | Out-String | Write-Host
-[pscustomobject]@{ step = 'spike-tokens'; since = $start; rows = @($rows) } | ConvertTo-Json -Depth 5 -Compress
+[pscustomobject]@{ step = 'spike-tokens'; since = $start; rows = @($rows); skipped = @($skipped) } | ConvertTo-Json -Depth 5 -Compress

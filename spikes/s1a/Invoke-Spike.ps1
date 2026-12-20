@@ -495,6 +495,7 @@ None of these IDs is a secret; they're saved in $Spike/anthropic.json, not in an
                 '--project-endpoint', $s.projectEndpoint, '--resource', $s.foundryName, '--model-family', $deployFamily,
                 '--coordinator', $s.coordinatorDeployment, '--hosts', $s.hostsDeployment,
                 '--mcp-url', $s.mcpUrl, '--mcp-app-id', $s.mcpAppId, '--allowed-tools', $allowed,
+                '--scope-subscription', $account.id, '--scope-resource-group', $s.resourceGroup,
                 '--runtime', $Runtime)
             if ($s.contentSafetyEndpoint) { $deployArgs += @('--content-safety-endpoint', $s.contentSafetyEndpoint, '--prompt-shields-mode', $s.promptShieldsMode) }
             $lines = Invoke-Native 'Q2: deploy the hosted agent' $deployArgs
@@ -536,6 +537,7 @@ None of these IDs is a secret; they're saved in $Spike/anthropic.json, not in an
                     '--project-endpoint', $s.projectEndpoint, '--resource', $s.foundryName, '--model-family', $deployFamily,
                     '--coordinator', $s.coordinatorDeployment, '--hosts', $hostsDeployment,
                     '--mcp-url', $s.mcpUrl, '--mcp-app-id', $s.mcpAppId, '--allowed-tools', $allowed,
+                    '--scope-subscription', $account.id, '--scope-resource-group', $s.resourceGroup,
                     '--runtime', $Runtime, '--agent-name', $agentName)
                 if ($s.contentSafetyEndpoint) { $deployArgs += @('--content-safety-endpoint', $s.contentSafetyEndpoint, '--prompt-shields-mode', $s.promptShieldsMode) }
                 $lines = Invoke-Native "Q6: deploy $agentName" $deployArgs
