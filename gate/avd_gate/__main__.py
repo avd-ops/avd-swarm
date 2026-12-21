@@ -3,9 +3,10 @@
 
   check --plan FILE [--summary FILE]
   apply --plan FILE --approved-hash SHA256 [--live-state FILE] [--flag POSITION] [--summary FILE]
+  oversight --plan FILE [--evidence FILE] [--history FILE]
 
 Prints only the redacted JSON record (planId, planHash, action, passedCount, failedCount, status) and exits 0
-when `ready` / `applied-and-verified`, or non-zero on any refusal or verification failure.
+when `ready` / `applied-and-verified` (or in-catalog L0/L1/L2 for `oversight`), or non-zero on any refusal or verification failure.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import sys
 from pathlib import Path
 
 from .apply import apply_approved_plan, check_plan, redacted_summary_markdown
+from .oversight import evaluate_oversight
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -40,8 +42,27 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--graph-environment", default=os.environ.get("GRAPH_ENVIRONMENT", ""))
     a.add_argument("--summary", default="")
 
+    o = sub.add_parser("oversight")
+    o.add_argument("--plan", required=True)
+    o.add_argument("--evidence", default="")
+    o.add_argument("--history", default="")
+
     args = parser.parse_args(argv)
     plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
+
+    if args.command == "oversight":
+        evidence = json.loads(Path(args.evidence).read_text(encoding="utf-8")) if args.evidence else None
+        history = json.loads(Path(args.history).read_text(encoding="utf-8")) if args.history else None
+        agent_scores = plan.get("agentScores") if isinstance(plan, dict) else None
+        res = evaluate_oversight(
+            plan=plan,
+            agent_scores=agent_scores,
+            gate_evidence=evidence,
+            history=history,
+        )
+        print(json.dumps(res))
+        return 0 if res["gateDecision"] not in ("reject-to-human", "reject-out-of-catalog") else 3
+
     runner_env = {
         k: v
         for k, v in (
