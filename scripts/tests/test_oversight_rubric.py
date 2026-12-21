@@ -217,8 +217,8 @@ class OversightRubricTests(unittest.TestCase):
             self.assertEqual(res["level"], "L2")
 
     def test_cli_oversight_outputs_redacted_json(self):
-        secret_host = "sh-secret-host-99.contoso.com"
-        target_id = f"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-avd-lab/sessionHosts/{secret_host}"
+        sample_host = "sh-sample-host-99.contoso.com"
+        target_id = f"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-avd-lab/sessionHosts/{sample_host}"
         with tempfile.TemporaryDirectory() as td:
             p_plan = Path(td) / "plan.json"
             p_ev = Path(td) / "ev.json"
@@ -235,7 +235,7 @@ class OversightRubricTests(unittest.TestCase):
                 rc = gate_cli.main(["oversight", "--plan", str(p_plan), "--evidence", str(p_ev), "--history", str(p_hist)])
             self.assertEqual(rc, 0)
             raw = buf.getvalue()
-            self.assertNotIn(secret_host, raw)
+            self.assertNotIn(sample_host, raw)
             self.assertNotIn("/subscriptions/", raw)
             parsed = json.loads(raw)
             self.assertEqual(parsed["level"], "L0")
