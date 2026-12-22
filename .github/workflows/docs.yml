@@ -16,7 +16,7 @@ jobs:
   docs:
     permissions:
       contents: read
-    uses: avd-ops/avd-second-brain/.github/workflows/docs-check.yml@8545639a4ac56429b7e9142fec1b63987cb0f5ad
+    uses: avd-ops/avd-second-brain/.github/workflows/docs-check.yml@66eaf75497ac52c55dc71a8c4a7106f26607ffa3
     with:
       repo-name: avd-swarm
       brain-ref: fccd64473c69727036e5a3976d782ab6407103d9
