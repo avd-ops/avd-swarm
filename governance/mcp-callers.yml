@@ -13,6 +13,9 @@ callers:
       - hosts
       - cost
       - intune
+      - users
+      - m365
+      - power-platform
     allowPropose: true
     allowedPositions:
       - run
@@ -25,6 +28,9 @@ callers:
       - hosts
       - cost
       - intune
+      - users
+      - m365
+      - power-platform
     allowPropose: false
     allowedPositions:
       - run
@@ -36,6 +42,9 @@ callers:
       - hosts
       - cost
       - intune
+      - users
+      - m365
+      - power-platform
     allowPropose: true
     allowedPositions:
       - run
@@ -58,6 +67,9 @@ callers:
       - hosts
       - cost
       - intune
+      - users
+      - m365
+      - power-platform
     allowPropose: true
     allowedPositions:
       - run

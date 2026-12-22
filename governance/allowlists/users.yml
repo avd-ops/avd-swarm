@@ -1,0 +1,14 @@
+# The Users & Access agent's read allowlist (spec section 4; avd-second-brain decision 0027; avd-ops decision 0009).
+# Protected path: an agent-authored PR can't change it. Runbooks may read only what their agent's allowlist names.
+# Graph reads are scoped strictly to AVD-assigned and [avd-ops-*] Entra objects (no tenant-wide /users enumeration or PII).
+# Entra changes are proposed only as gated C9 plans or PRs against avd-entra, never as direct Graph mutations.
+agent: users
+status: draft
+tools:
+  - entra_avd_groups_list
+  - entra_avd_ca_policies_list
+  - entra_avd_kerberos_principals_list
+  - entra_avd_sku_availability
+  - concierge_search
+  - concierge_facts
+kql: []

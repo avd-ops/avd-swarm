@@ -1,0 +1,12 @@
+# The M365 agent's read allowlist (spec section 4; avd-ops decision 0009).
+# Protected path: an agent-authored PR can't change it. Runbooks may read only what their agent's allowlist names.
+# Reads are scoped to [avd-ops-*] OneDrive, Teams VDI, and M365 Apps baseline profiles via the narrow Graph read client.
+# M365 baseline changes are proposed only as gated C9 plans or PRs against avd-m365, never as direct Graph mutations.
+agent: m365
+status: draft
+tools:
+  - m365_onedrive_vdi_policy_get
+  - m365_apps_vdi_policy_get
+  - concierge_search
+  - concierge_facts
+kql: []

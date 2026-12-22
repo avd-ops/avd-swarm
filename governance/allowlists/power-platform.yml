@@ -1,0 +1,13 @@
+# The Power Platform agent's read allowlist (spec section 4; avd-ops decision 0009).
+# Protected path: an agent-authored PR can't change it. Runbooks may read only what their agent's allowlist names.
+# Reads are scoped to dedicated [avd-ops-*] Power Platform environments, DLP policies, VNet enterprise policies, and Day-2 flows.
+# Power Platform changes are proposed only as gated C9 plans or PRs against avd-power-platform, never as direct mutations.
+agent: power-platform
+status: draft
+tools:
+  - powerplatform_avd_environments_list
+  - powerplatform_avd_dlp_policies_list
+  - powerplatform_avd_day2_flows_list
+  - concierge_search
+  - concierge_facts
+kql: []
