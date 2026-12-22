@@ -29,4 +29,5 @@ jobs:
       npm-audit: true
       pip-audit: true
       dependency-review: true
+      trivy-ignores: '.trivyignore.yaml'
       codeql-languages: ''
