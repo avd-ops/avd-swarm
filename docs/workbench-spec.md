@@ -95,14 +95,19 @@ This section defines the **field inventory** for six Artifacts. **Phase 2 (`depl
   "tokenCost": 0,
   "generatedAtUtc": "2026-12-22T16:00:00Z",
   "provenance": [
-    { "source": "plan-store", "ref": "p-8f3c", "sha256Prefix": "9a4f1c2e8b10", "scrubberVersion": "1.0.0" }
+    { "source": "plan-store", "ref": "p-8f3c", "sha256Prefix": "9a4f1c2e8b10" }
   ],
+  "meta": {
+    "scrubberVersion": "1.0.0",
+    "egressMode": "redacted",
+    "untrusted": true
+  },
   "redacted": true,
   "payload": {}
 }
 ```
 
-> **Enforced egress-chokepoint scrubbing:** Run the deterministic scrubber at the egress chokepoint **regardless of producer `redacted` flag** (treat `redacted` as advisory scrubber output, log `scrubberVersion` in `provenance`). Explicitly define which fields may remain unredacted for an authenticated Tier 2 operator (never GUIDs/UPNs/secrets unless specifically permitted by view contract).
+> **Enforced egress-chokepoint scrubbing:** Run the deterministic scrubber at the egress chokepoint **regardless of producer `redacted` flag** (treat `redacted` as advisory scrubber output, log `scrubberVersion` and `egressMode` in top-level `meta`). Explicitly define which fields may remain unredacted for an authenticated Tier 2 operator (never GUIDs/UPNs/secrets unless specifically permitted by view contract).
 
 ### Source-Contract Matrix (Hosted Tier 2 vs. Local Tier 1)
 
@@ -149,7 +154,7 @@ This section defines the **field inventory** for six Artifacts. **Phase 2 (`depl
 
 | Tier | Role | Runtime & Auth | Cost Posture & Standing Controls |
 | :--- | :--- | :--- | :--- |
-| **Tier 2: Hosted Estate *(Primary)*** | Zero-install team/browser/iPad Workbench | Scale-to-zero ACA (`minReplicas: 0`, Consumption), Entra Easy Auth (`requireAuthentication: true`, `unauthenticatedClientAction: Return401` on `/api/*`, "assignment required", **`tokenStore: { enabled: false }`**, **`/.auth/me` blocked/proxy-denied from SPA**, ingress strips client `X-MS-*` headers), **zero secrets, zero Azure/Graph/Plan-Store roles**, `agent_api` `propose_change` sole Plan Store writer, public digest-pinned GHCR images (no cold-start `pip install`, no ACR Basic). | **Illustrative cooldown-only bound:** 300s active-rate cooldown at repo sizing (`375 vCPU-s` + `750 GiB-s` per combined wake ≈ `480` windows vs. `180k`/`360k` free grants; validate actual billing in Phase 2 drill). `s1a` reconciled to `--logs-destination none`; **App Insights disabled** (`F8`). **Fixed rejection-log schema** (excl. bodies, tokens, headers beyond `Origin` host, IPs beyond `/24`), aggregated counters + first-N exemplars promoted to observer store (`stobsrun*`). **Single lab WORM profile:** locked immutability **prohibited in `lab`** (`near-zero-siem-spec.md` §3.2); locked 1-yr WORM is **production-only** (outside lab acceptance scope). `$1` RG budget alert is an **indicative** lagged backstop (`contactGroups` -> `halt-agents`/`halt-all`, keeping `stop-spend` open); `F18` history cap (`<= 100 MB`/op, 90d, Table/Blob). Bounded reaper (`<= 15 min` delay, `3` retries / `30 min`, residual reconciliation, failed-cleanup drill), `-KeepRunning` / auto-shutdown (~24h window), Step 0 backup/`-DiscardLastCopy`, RBAC retry, KV 7-day purge. **Phase 2 exit blocker:** machine-readable `standing-cost-ledger.json` idle total **`<= $1.00/mo`**. |
+| **Tier 2: Hosted Estate *(Primary)*** | Zero-install team/browser/iPad Workbench | Scale-to-zero ACA (`minReplicas: 0`, Consumption), Entra Easy Auth (`requireAuthentication: true`, `unauthenticatedClientAction: Return401` on `/api/*`, "assignment required", **`tokenStore: { enabled: false }`**, **`/.auth/me` blocked/proxy-denied from SPA**, ingress strips client `X-MS-*` headers), **zero secrets, zero Azure/Graph/Plan-Store roles**, `agent_api` `propose_change` sole Plan Store writer, public digest-pinned GHCR images (no cold-start `pip install`, no ACR Basic). | **Illustrative cooldown-only bound:** 300s active-rate cooldown at repo sizing (`375 vCPU-s` + `750 GiB-s` per 3-app combined wake ≈ `480` windows; adding Mode B `avd-swarm-mcp` `0.5/1Gi` shifts the 4-app bound to `525 vCPU-s` + `1,050 GiB-s` ≈ `342` windows vs. `180k`/`360k` free grants; validate actual billing in Phase 2/4 drill). `s1a` reconciled to `--logs-destination none`; **App Insights disabled** (`F8`). **Fixed rejection-log schema** (excl. bodies, tokens, headers beyond `Origin` host, IPs beyond `/24`), aggregated counters + first-N exemplars promoted to observer store (`stobsrun*`). **Single lab WORM profile:** locked immutability **prohibited in `lab`** (`near-zero-siem-spec.md` §3.2); locked 1-yr WORM is **production-only** (outside lab acceptance scope). `$1` RG budget alert is an **indicative** lagged backstop (`contactGroups` -> `halt-agents`/`halt-all`, keeping `stop-spend` open); `F18` history cap (`<= 100 MB`/op, 90d, Table/Blob). Bounded reaper (`<= 15 min` delay, `3` retries / `30 min`, residual reconciliation, failed-cleanup drill), `-KeepRunning` / auto-shutdown (~24h window), Step 0 backup/`-DiscardLastCopy`, RBAC retry, KV 7-day purge. **Phase 2 exit blocker:** machine-readable `standing-cost-ledger.json` idle total **`<= $1.00/mo`**. |
 | **Tier 1: Local Desktop *(Offline Fallback)*** | Air-gapped / workstation `$0` troubleshooting unifying `avd-remediate` | Loopback server + PWA on **`127.0.0.1:<random-high-port>`** (`connect-src 'self'`), **`>= 256`-bit single-use** token (60s TTL) via CLI `#fragment` exchanged once for `HttpOnly; SameSite=Strict` cookie (cleared via `history.replaceState`), exact **`Host: 127.0.0.1:<port>`**, rejects missing/`null`/cross-origin `Origin`, **CORS disabled**, refuses multi-session Windows unless per-user isolation confirmed (or per-request token; note RFC 6265bis `__Host-` requires `Secure`, not portable on `http://127.0.0.1`), Windows handle-based `GetFinalPathNameByHandle` (no-follow, rejects ADS/UNC/`\\?\`/device paths). | `$0` Azure. **BYO-LLM default OFF (opt-in per session)**; **allowlist egress** (`llmEgress: allowed` typed fields only), local per-session HMAC pseudonymization, untrusted-data framing, local injection screening (or operator-keyed Prompt Shields), keys in **OS keyring/env only** (never browser storage), `F1`/`F4` enforced on replies. |
 | **Tier 0: Public Demo** | Try-before-deploy showcase | Static build at `https://avd-ops.app/workbench/` (`?sim=1`) **only behind a header-capable edge** (Cloudflare Static Assets `run_worker_first: false` or `wrangler.jsonc` exclusion behind Cloudflare Rules; no bare unproxied GitHub Pages) + Decision `0054` manifests. | `$0`. Synthetic fixtures only; WebMCP discovery. |
 
@@ -164,12 +169,12 @@ This section defines the **field inventory** for six Artifacts. **Phase 2 (`depl
 
 ---
 
-## 8. Outbound MCP & MCP Apps Parity (Phase 4)
+## 8. Outbound MCP & MCP Apps Parity (`mcp-server-spec.md`)
 
-Publishes the same tool layer (`spec.md` §3 WP4) and executable §4 JSON Schemas via a **distinct Entra App Registration / `aud` (RFC 8707)**:
+Full transport, caller, tool-catalog, Resource, Prompt, local `stdio`, and MCP Apps specification lives in **[`mcp-server-spec.md`](mcp-server-spec.md)** (companion spec extending `core-and-adapters.md` §3.5 `WP4`), publishing a **positive frozen allowlist of 11 coarse-grained tools** (splitting L0 Analytics `avd_evidence_query` from L2 proposal-only `avd_evidence_query_metered`) and executable §4 JSON Schemas across two modes:
 
-- **Auth & RBAC:** Entra **OAuth 2.1 + PKCE**, **no token passthrough** (server MI for downstream calls), strict **`aud`/`iss`/`tid`/`scp` validation**, **Dynamic Client Registration disabled** (preregistered public clients + loopback redirect only), read + `propose_*`-only scopes, per-caller env/RG RBAC allowlists, kill switch on every call, **`requestedBy := token.oid`** (rejecting any argument field), **hard-excluded writes & L1**.
-- **Sanitization, iframe CSP & retention:** Deterministic egress scrubbing, `0047` zero-LLM raw-capture exclusion, untrusted-data framing/injection filtering, `F1`/`F4` sanitization; MCP Apps iframes run under identical strict CSP with **zero outbound network**; explicit desktop on-disk retention warning.
+- **MCP Phase A — Local `stdio` (`$0` Azure hosting, ships alongside Workbench Phase 1):** Python `avd-swarm-mcp` via `uvx --require-hashes` (PEP 740 attestations), Reader-only `AZURE_CONFIG_DIR`, `stdio` kill-switch enforcement (`isPerson: false`), `--egress-mode redacted` default (allowlist egress + 256-bit session HMAC; external-env-only `raw-local` opt-in), `approvable: false` local bundles until CLI re-hash, cross-OS handle confinement, and strict `stdout`/`stderr` separation.
+- **MCP Phase B — Hosted `Streamable HTTP` + MCP Apps (Phase 4):** Distinct Entra App Registration / `aud: api://<swarm-mcp-app-id>` (RFC 8707), OAuth 2.1 + PKCE `S256`, **no token passthrough** (zero Plan Store write role on MCP server MI), **DCR disabled**, `azp`/`appid`-mapped **`interactive-harness` caller profile (`isPerson: false`)** so harness client IDs presenting `Mcp.Tools.ReadWrite` receive `403` and `halt-agents` blocks external AI harnesses while browser Workbench Layer 0 reads remain open, `requestedBy := token.oid`, and sandboxed `ui://` MCP Apps iframes under `default-src 'none'; connect-src 'none'`.
 
 ---
 

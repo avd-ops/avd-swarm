@@ -20,6 +20,7 @@ The write path never runs in this public repo: adopters run it from a private re
 
 - Spec: [docs/spec.md](docs/spec.md)
 - AVD Workbench spec (proposed): [docs/workbench-spec.md](docs/workbench-spec.md)
+- AVD MCP server spec (proposed): [docs/mcp-server-spec.md](docs/mcp-server-spec.md)
 - avd-buddy app & public demo: [docs/buddy-app.md](docs/buddy-app.md) ([avd-ops.app/assistant/](https://avd-ops.app/assistant/))
 - Open-source core and optional adapters (accepted 2026-10-21): [docs/core-and-adapters.md](docs/core-and-adapters.md)
 - Decisions: [docs/decisions](docs/decisions)
