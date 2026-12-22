@@ -49,7 +49,7 @@ These hold in every AVD repo. The repo's own rules below and in CLAUDE.md add to
 - **Real runs are the source of truth.** When a run shows something the tests missed, fix it, add
   a guard (a test or a check), and record the lesson.
 - **Write down what you learn** in the knowledge base this repo uses, in the same PR, or say why
-  not (`no-kb` label and a `No KB entry: <reason>` line where the repo asks for it).
+  not (`No KB entry: <reason>` line in the PR body, `no-kb` label optional, where the repo asks for it).
 - **Hooks are Claude Code's; the steps are everyone's.** If `.claude/settings.json` wires hooks
   (open `handoff` issues at the start, the knowledge check at the end), other agents run the same
   scripts by hand.
@@ -79,8 +79,8 @@ Read [CLAUDE.md](CLAUDE.md) and [docs/spec.md](docs/spec.md) first. In addition:
   (`scripts/kb/handoffs.py`) lists them; only issues the owner opened and labeled `handoff` are
   live, `handoff-proposed` ones wait for the owner (avd-second-brain decision 0014).
 - This repo has no knowledge base of its own. Record what you learn in avd-second-brain's
-  `docs/knowledge/` and link it from the PR body as `KB: <link>`, or add the `no-kb` label and a
-  `No KB entry: <reason>` line (avd-second-brain decision 0013). The `Stop` hook and the `kb-capture`
+  `docs/knowledge/` and link it from the PR body as `KB: <link>`, or add a
+  `No KB entry: <reason>` line (`no-kb` label optional; avd-second-brain decision 0013). The `Stop` hook and the `kb-capture`
   check enforce this; settings are in `.claude/kb-capture.toml`.
 - GitHub work follows avd-second-brain decision 0015: fewer, larger PRs the owner can skim; low-risk PRs merge
   themselves through the `kb-auto-merge` workflow, never by a session turning on auto-merge
