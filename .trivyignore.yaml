@@ -1,0 +1,6 @@
+# Path-scoped Trivy misconfiguration suppressions with documented justifications (avd-ops ADR 0038).
+misconfigurations:
+  - id: DS-0031
+    paths:
+      - "buddy/Dockerfile"
+    statement: "BUDDY_REQUIRE_EASY_AUTH=true is a boolean feature flag enabling Easy Auth enforcement, not a credential or secret."
