@@ -4,6 +4,7 @@
 
 - **Status:** Proposed (2026-11-17) — updated with Fable red-team fixes (`F1`–`F19`).
 - **Supersedes / Evolves:** [`buddy-app.md`](buddy-app.md), [`buddy-voice.md`](buddy-voice.md) (renaming `avd-buddy` → `avd-assistant` and demoting Buddy to one of four interactive modes).
+- **Extended by:** [`workbench-spec.md`](workbench-spec.md) (proposed 2026-12-22 — evolves the mobile chat PWA into the 3-pane **AVD Workbench**).
 - **Builds on:** [`decisions/0010-avd-buddy-container-app-hosting.md`](decisions/0010-avd-buddy-container-app-hosting.md), [`spend.md`](spend.md), [`redteam.md`](redteam.md).
 
 ---

@@ -19,6 +19,7 @@ It covers AVD, Windows 365 Cloud PCs, endpoint management in Intune, and the use
 The write path never runs in this public repo: adopters run it from a private repo synced from a release tag ([spec Â§5b](docs/spec.md#5b-where-the-write-path-runs-the-project-and-its-adopters)).
 
 - Spec: [docs/spec.md](docs/spec.md)
+- AVD Workbench spec (proposed): [docs/workbench-spec.md](docs/workbench-spec.md)
 - avd-buddy app & public demo: [docs/buddy-app.md](docs/buddy-app.md) ([avd-ops.app/assistant/](https://avd-ops.app/assistant/))
 - Open-source core and optional adapters (accepted 2026-10-21): [docs/core-and-adapters.md](docs/core-and-adapters.md)
 - Decisions: [docs/decisions](docs/decisions)
