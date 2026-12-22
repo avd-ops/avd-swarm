@@ -5,7 +5,7 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     groups:
       actions-minor-patch:
         applies-to: version-updates
@@ -17,7 +17,7 @@ updates:
   - package-ecosystem: "pip"
     directory: "/spikes/s1a/agent_api"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     groups:
       pip-agent-api-minor-patch:
         applies-to: version-updates
@@ -29,7 +29,7 @@ updates:
   - package-ecosystem: "pip"
     directory: "/spikes/s1a/tools"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     groups:
       pip-tools-minor-patch:
         applies-to: version-updates
