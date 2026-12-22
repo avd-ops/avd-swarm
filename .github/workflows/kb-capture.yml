@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   kb-capture:
-    uses: avd-ops/avd-ops/.github/workflows/reusable-kb-capture.yml@636583d805976b950acbd2b28c88bcb159135a58 # main
+    uses: avd-ops/avd-ops/.github/workflows/reusable-kb-capture.yml@e6d4e1bfd92bcc13c4594b743b046c3e22cfbcf2 # main
     permissions:
       contents: read
     with:
