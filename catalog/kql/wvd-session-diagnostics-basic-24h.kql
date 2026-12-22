@@ -1,0 +1,7 @@
+// Metered Basic-plan diagnostic log summary (L2 proposal-only; never executed inline by MCP Phase A).
+// Default prepaid allowance is 0 GB: requires an approved L2 plan hash before execution.
+// Returns aggregate counts by log level only — no user names, IP addresses, or raw message payloads.
+ContainerLogV2
+| where TimeGenerated > ago(24h)
+| summarize EventCount = count() by LogLevel
+| top 100 by EventCount desc

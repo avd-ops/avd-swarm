@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/schemas/artifacts/envelope.v1.schema.json",
+  "title": "AVD Workbench & MCP Shared Artifact Envelope v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "artifactId",
+    "layer",
+    "runtimeTier",
+    "tokenCost",
+    "generatedAtUtc",
+    "provenance",
+    "meta",
+    "redacted",
+    "_untrusted",
+    "payload"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "enum": [
+        "estate-posture/v1",
+        "deploy-blueprint/v1",
+        "plan-gate-inspector/v1",
+        "benchmark-optimize/v1",
+        "second-brain-lineage/v1",
+        "evidence-console/v1",
+        "status-summary/v1",
+        "budget-summary/v1"
+      ]
+    },
+    "artifactId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{3,128}$"
+    },
+    "layer": {
+      "type": "integer",
+      "enum": [0, 1, 2, 3]
+    },
+    "runtimeTier": {
+      "type": "string",
+      "enum": ["demo", "local", "hosted"]
+    },
+    "tokenCost": {
+      "type": "number",
+      "minimum": 0
+    },
+    "generatedAtUtc": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "provenance": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source", "ref", "sha256Prefix"],
+        "properties": {
+          "source": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "ref": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "sha256Prefix": { "type": "string", "pattern": "^[0-9a-f]{12,64}$" }
+        }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scrubberVersion", "egressMode", "untrusted"],
+      "properties": {
+        "scrubberVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+        "egressMode": { "type": "string", "enum": ["redacted", "raw-local"] },
+        "untrusted": { "type": "boolean", "const": true }
+      }
+    },
+    "redacted": { "type": "boolean" },
+    "_untrusted": { "type": "boolean", "const": true },
+    "payload": { "type": "object" }
+  }
+}

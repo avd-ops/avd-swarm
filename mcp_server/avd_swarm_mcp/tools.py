@@ -1,0 +1,1283 @@
+# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+"""Frozen 11-tool allowlist, 5 Resources, and 8 Prompts for `avd-swarm-mcp` (mcp-server-spec.md section 4).
+
+Invariants:
+- Positive frozen allowlist of EXACTLY 11 approved tools enforced at startup AND at `tools/call` dispatch.
+- Zero Azure control-/data-plane mutations and zero L1 containment triggers.
+- Every Tool, Resource, and Prompt passes through: kill-switch check -> recursive forbidden-key rejection ->
+  egress chokepoint (Ghost Trap exclusion, HMAC/secret scrubbing, F4 UX guard, nonce framing) ->
+  executable JSON Schema validation (`contracts/artifacts/`).
+- `/halt` is intentionally excluded from MCP Prompts.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import sys
+import time
+import unicodedata
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .azure_readonly import fetch_azure_retail_price
+from .benchmark import evaluate_benchmark
+from .confinement import (
+    read_confined_text,
+    validate_relative_path,
+    write_confined_exclusive,
+)
+from .contracts import (
+    ArtifactSchemaRegistry,
+    InputValidationError,
+    reject_forbidden_input_keys,
+)
+from .egress import (
+    EgressChokepoint,
+    exclude_ghost_traps,
+    verify_f1_snippet,
+    wrap_untrusted_data,
+)
+from .kill_switch import enforce_switch, read_local_switch_position
+
+# Make gate/avd_gate importable from source checkout or installed wheel.
+try:
+    from avd_gate import apply as gate_apply
+except ImportError:  # pragma: no cover - source checkout fallback
+    _repo_guess = Path(__file__).resolve().parents[2]
+    if str(_repo_guess / "gate") not in sys.path:
+        sys.path.insert(0, str(_repo_guess / "gate"))
+    from avd_gate import apply as gate_apply
+
+PLAN_ID_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+PR_ALLOWED_PATH_RE = re.compile(r"^parameters/[a-z0-9._/-]+\.parameters\.json$")
+ISO_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+MAX_ROWS_DEFAULT = 200
+MAX_BYTES_DEFAULT = 32768
+MAX_SESSION_PROPOSALS = 6
+MAX_PLANS_PER_HOUR = 6
+FTS_TIMEOUT_S = 1.5
+APPROVAL_ROUTE_HOST = "github.com"
+APPROVAL_ROUTE_ORG = "avd-ops"
+APPROVAL_ROUTE_REPO = "avd-swarm"
+
+# Exact frozen allowlist from docs/mcp-server-spec.md section 4.
+TOOL_SPECS: dict[str, dict[str, Any]] = {
+    "avd_posture_get": {
+        "schemaVersion": "estate-posture/v1",
+        "category": "read",
+        "sideEffects": "none",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+        "description": "Read estate posture (post-exclusion Ghost Trap counts, read-only L1 state, separated LA meters).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "maxRows": {"type": "integer", "minimum": 1, "maximum": 200},
+            },
+        },
+    },
+    "avd_blueprint_draft": {
+        "schemaVersion": "deploy-blueprint/v1",
+        "category": "read",
+        "sideEffects": "none",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
+        "description": "Validate inert ARM JSON .parameters.json, fetch pinned retail price, and emit inline draft PR bundle.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["parametersFilePath", "parameters"],
+            "properties": {
+                "parametersFilePath": {"type": "string", "minLength": 1, "maxLength": 200},
+                "parameters": {"type": "object"},
+                "cloudEnvironment": {"type": "string", "enum": ["commercial", "usgov", "ussec", "usnat"]},
+                "skuName": {"type": "string", "minLength": 1, "maxLength": 64},
+                "region": {"type": "string", "minLength": 1, "maxLength": 64},
+                "hoursPerDay": {"type": "number", "minimum": 1, "maximum": 24},
+                "vmCount": {"type": "integer", "minimum": 1, "maximum": 500},
+                "targetRepo": {"type": "string", "minLength": 1, "maxLength": 128},
+            },
+        },
+    },
+    "avd_plan_inspect": {
+        "schemaVersion": "plan-gate-inspector/v1",
+        "category": "read",
+        "sideEffects": "none",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+        "description": "Inspect a change plan through governance gate checks (full 64-hex hash, typed preconditions, server-templated approvalRoute).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["plan"],
+            "properties": {
+                "plan": {"type": "object"},
+            },
+        },
+    },
+    "avd_benchmark_compare": {
+        "schemaVersion": "benchmark-optimize/v1",
+        "category": "read",
+        "sideEffects": "none",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+        "description": "Evaluate paired A/B or ramp-to-knee benchmarks under Decision 0041 statistical and censoring rules.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["curveMode", "source", "attemptedSteps", "completedSteps"],
+            "properties": {
+                "curveMode": {"type": "string", "enum": ["ramp-to-knee", "paired-ab"]},
+                "source": {"type": "string", "enum": ["synthetic", "estate"]},
+                "environment": {"type": "string", "enum": ["lab", "dev", "prod"]},
+                "attemptedSteps": {"type": "integer", "minimum": 0},
+                "completedSteps": {"type": "integer", "minimum": 0},
+                "timeoutCount": {"type": "integer", "minimum": 0},
+                "maxRetries": {"type": "integer", "minimum": 0},
+                "costSettled": {"type": "boolean"},
+                "existingHostPoolMode": {"type": "boolean"},
+                "kAnonymity": {"type": "integer", "minimum": 0},
+                "lDiversity": {"type": "integer", "minimum": 0},
+                "pilotDiffs": {"type": "array", "items": {"type": "number"}},
+                "confirmatoryDiffs": {"type": "array", "items": {"type": "number"}},
+                "mde": {"type": "number"},
+                "alpha": {"type": "number"},
+                "comparisonCount": {"type": "integer", "minimum": 1},
+                "budgetMaxPairs": {"type": "integer", "minimum": 1},
+                "rampSteps": {"type": "array", "items": {"type": "object"}},
+            },
+        },
+    },
+    "avd_brain_query": {
+        "schemaVersion": "second-brain-lineage/v1",
+        "category": "read",
+        "sideEffects": "none",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+        "description": "Query the pinned read-only SQLite FTS5 Second Brain index with tokenized/quoted escaping, timeout, and row cap.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["query"],
+            "properties": {
+                "query": {"type": "string", "minLength": 1, "maxLength": 256},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+            },
+        },
+    },
+    "avd_evidence_query": {
+        "schemaVersion": "evidence-console/v1",
+        "category": "read",
+        "sideEffects": "none",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+        "description": "Run or inspect an Analytics-tier catalog KQL query by ID (inline KQL and runCommand refused; fails closed if metadata missing).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["queryId"],
+            "properties": {
+                "queryId": {"type": "string", "minLength": 1, "maxLength": 128},
+                "maxRows": {"type": "integer", "minimum": 1, "maximum": 200},
+                "snippet": {"type": "string", "maxLength": 1024},
+                "templateSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            },
+        },
+    },
+    "avd_evidence_query_metered": {
+        "schemaVersion": "evidence-console/v1",
+        "category": "propose",
+        "sideEffects": "none",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
+        "description": "Draft-only L2 proposal for Basic/Auxiliary Log Analytics queries (default 0 GB allowance; never executes inline).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["queryId"],
+            "properties": {
+                "queryId": {"type": "string", "minLength": 1, "maxLength": 128},
+                "approvedPlanHash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "estimatedScanGb": {"type": "number", "minimum": 0, "maximum": 500},
+            },
+        },
+    },
+    "avd_propose_change": {
+        "schemaVersion": "plan-gate-inspector/v1",
+        "category": "propose",
+        "sideEffects": "local-bundle",
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+        "description": "Gate a change plan and emit a non-approvable local bundle (approvable: false until separate CLI approve-local).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["plan"],
+            "properties": {
+                "plan": {"type": "object"},
+            },
+        },
+    },
+    "avd_propose_playbook_run": {
+        "schemaVersion": "plan-gate-inspector/v1",
+        "category": "propose",
+        "sideEffects": "local-bundle",
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+        "description": "Gate a playbook run proposal (C9) and emit a non-approvable local bundle (barred for sre-agent).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["plan"],
+            "properties": {
+                "plan": {"type": "object"},
+            },
+        },
+    },
+    "avd_status_get": {
+        "schemaVersion": "status-summary/v1",
+        "category": "read",
+        "sideEffects": "none",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+        "description": "Read kill-switch position, deterministic Inbox triage queue, read-only L1 holds, and open spend runs.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {},
+        },
+    },
+    "avd_budget_check": {
+        "schemaVersion": "budget-summary/v1",
+        "category": "read",
+        "sideEffects": "none",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+        "description": "Read policy.yml budgetGate caps and local ledger summary (returns unknown cleanly without live ledger access).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {},
+        },
+    },
+}
+
+FROZEN_TOOL_ALLOWLIST: frozenset[str] = frozenset(TOOL_SPECS.keys())
+assert len(FROZEN_TOOL_ALLOWLIST) == 11, "Frozen allowlist must contain exactly 11 tools"
+
+RESOURCE_SPECS: list[dict[str, str]] = [
+    {"uri": "avd://estate/posture", "name": "Estate Posture", "mimeType": "application/json", "description": "Redacted estate posture artifact."},
+    {"uri": "avd://plans/{planId}", "name": "Plan Inspector", "mimeType": "application/json", "description": "Gated plan by full 64-hex hash."},
+    {"uri": "avd://brain/decisions/{id}", "name": "Brain Decision", "mimeType": "application/json", "description": "Pinned Second Brain decision by ID."},
+    {"uri": "avd://benchmarks/latest", "name": "Latest Benchmark", "mimeType": "application/json", "description": "Latest Decision 0041 benchmark artifact."},
+    {"uri": "avd://status/summary", "name": "Status Summary", "mimeType": "application/json", "description": "Kill-switch, triage inbox, and spend status."},
+]
+
+# Exact 8 Prompts (/halt intentionally excluded from MCP Prompts).
+PROMPT_SPECS: dict[str, dict[str, Any]] = {
+    "assess": {
+        "description": "Run a read-only estate posture assessment.",
+        "arguments": [
+            {"name": "scope", "enum": ["estate", "hosts", "storage", "identity"], "required": False},
+        ],
+    },
+    "deploy": {
+        "description": "Draft an inert ARM JSON deployment blueprint.",
+        "arguments": [
+            {"name": "environment", "enum": ["commercial", "usgov", "ussec", "usnat"], "required": False},
+        ],
+    },
+    "triage": {
+        "description": "Triage active findings and L1 holds deterministically.",
+        "arguments": [
+            {"name": "severity", "enum": ["critical", "high", "medium", "low"], "required": False},
+        ],
+    },
+    "benchmark": {
+        "description": "Inspect a benchmark comparison under Decision 0041.",
+        "arguments": [
+            {"name": "curveMode", "enum": ["ramp-to-knee", "paired-ab"], "required": False},
+        ],
+    },
+    "optimize": {
+        "description": "Evaluate idle-host and SKU right-sizing evidence.",
+        "arguments": [
+            {"name": "focus", "enum": ["compute", "storage", "log-analytics"], "required": False},
+        ],
+    },
+    "redteam": {
+        "description": "Inspect a plan ID for governance and risk checks.",
+        "arguments": [
+            {"name": "planId", "pattern": r"^[0-9a-f]{64}$", "required": False},
+        ],
+    },
+    "cost": {
+        "description": "Review budget caps and standing meters.",
+        "arguments": [
+            {"name": "window", "enum": ["run", "month"], "required": False},
+        ],
+    },
+    "why": {
+        "description": "Look up rationale for a decision ID in the Second Brain.",
+        "arguments": [
+            {"name": "decisionId", "pattern": r"^[A-Za-z0-9-]{1,64}$", "required": False},
+        ],
+    },
+}
+
+
+class ToolExecutionError(RuntimeError):
+    """Structured tool execution error mapped to MCP error/isError responses."""
+
+    def __init__(self, message: str, *, code: int = -32000) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _sha256_prefix(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def _validate_inert_parameters(obj: Any, *, path: str = "$.parameters") -> None:
+    """Reject ARM expressions (`[`), `$schema` overrides, `reference.keyVault`, backticks, and `$(...)`."""
+    if isinstance(obj, str):
+        stripped = obj.lstrip()
+        if stripped.startswith("["):
+            raise InputValidationError(f"{path}: ARM expression or escaped bracket starting with '[' rejected")
+        if "`" in obj or "$(" in obj:
+            raise InputValidationError(f"{path}: shell interpolation ('`' or '$(') rejected in .parameters.json")
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            kl = str(k).lower()
+            if kl == "$schema":
+                raise InputValidationError(f"{path}.{k}: $schema override rejected in inert .parameters.json")
+            if kl == "reference" and isinstance(v, dict) and any(str(rk).lower() == "keyvault" for rk in v):
+                raise InputValidationError(f"{path}.{k}: reference.keyVault rejected in inert .parameters.json")
+            _validate_inert_parameters(v, path=f"{path}.{k}")
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            _validate_inert_parameters(item, path=f"{path}[{idx}]")
+
+
+def _validate_pr_parameters_path(raw_path: str) -> str:
+    """Enforce strict `parameters/**/*.parameters.json` allowlist (NFKC + case-folded + traversal-free)."""
+    norm = unicodedata.normalize("NFKC", raw_path).replace("\\", "/")
+    parts = validate_relative_path(norm, allow_raw_name=True)
+    joined = "/".join(parts)
+    if not PR_ALLOWED_PATH_RE.match(joined.casefold()):
+        raise InputValidationError(
+            f"PR bundle path {joined!r} refused: only parameters/**/*.parameters.json is allowlisted"
+        )
+    return joined
+
+
+def _validate_tool_arguments(tool_name: str, args: dict[str, Any]) -> None:
+    spec = TOOL_SPECS[tool_name]
+    schema = spec["inputSchema"]
+    props = schema.get("properties") or {}
+    # Explicit inline-KQL rejection message for clarity
+    if tool_name in ("avd_evidence_query", "avd_evidence_query_metered") and ("query" in args or "kql" in args):
+        raise InputValidationError("Inline KQL ('query'/'kql') is never allowed; pass catalog queryId.")
+    if tool_name == "avd_evidence_query" and "runCommand" in args:
+        raise InputValidationError("runCommand is L2 and excluded from avd_evidence_query.")
+    reject_forbidden_input_keys(args)
+    for req in schema.get("required") or []:
+        if req not in args:
+            raise InputValidationError(f"{tool_name}: missing required argument {req!r}")
+    if schema.get("additionalProperties") is False:
+        for key in args:
+            if key not in props:
+                raise InputValidationError(f"{tool_name}: unexpected argument {key!r}")
+
+
+def _build_approval_route(plan_id: str) -> str:
+    """Server-templated https approval route (never accepted from plan content)."""
+    safe_id = re.sub(r"[^A-Za-z0-9._-]", "", plan_id)[:64] or "unknown"
+    return f"https://{APPROVAL_ROUTE_HOST}/{APPROVAL_ROUTE_ORG}/{APPROVAL_ROUTE_REPO}/actions?plan={safe_id}"
+
+
+class AvdSwarmMcpCore:
+    """Shared Phase A stdio MCP server core (zero Azure writes, frozen 11-tool allowlist)."""
+
+    def __init__(
+        self,
+        *,
+        repo_root: Path,
+        vault_dir: Path | None = None,
+        bundle_dir: Path | None = None,
+        switch_file: Path | None = None,
+        egress_mode: str = "redacted",
+        caller_id: str = "interactive-harness",
+        prepaid_basic_aux_gb: float = 0.0,
+        price_opener: Callable[..., Any] | None = None,
+        kql_executor: Callable[[str, dict[str, Any]], list[dict[str, Any]]] | None = None,
+    ) -> None:
+        self.repo_root = repo_root.resolve()
+        self.vault_dir = vault_dir.resolve() if vault_dir else None
+        self.bundle_dir = bundle_dir.resolve() if bundle_dir else None
+        self.switch_file = switch_file.resolve() if switch_file else None
+        self.caller_id = caller_id
+        self.is_person = False  # Mode A stdio ALWAYS treats caller as interactive-harness (isPerson: false)
+        self.prepaid_basic_aux_gb = float(prepaid_basic_aux_gb)
+        self.price_opener = price_opener
+        self.kql_executor = kql_executor
+
+        self.schemas = ArtifactSchemaRegistry(self.repo_root)
+        self.egress = EgressChokepoint(egress_mode=egress_mode, repo_root=self.repo_root)
+        self._proposal_timestamps: list[float] = []
+        self._session_proposals = 0
+
+        # Startup assertion: verify positive frozen 11-tool allowlist.
+        if frozenset(TOOL_SPECS.keys()) != FROZEN_TOOL_ALLOWLIST or len(TOOL_SPECS) != 11:
+            raise RuntimeError("Startup check failed: tool registry does not match frozen 11-tool allowlist.")
+
+    def _check_switch(self, *, kind: str, name: str) -> tuple[str, bool]:
+        pos = read_local_switch_position(self.switch_file)
+        allowed, preview_only, reason = enforce_switch(pos, kind=kind, name=name, is_person=self.is_person)
+        if not allowed:
+            raise ToolExecutionError(reason, code=-32001)
+        return pos, preview_only
+
+    def _load_yaml(self, rel_path: str) -> dict[str, Any]:
+        p = self.repo_root / rel_path
+        if not p.is_file():
+            return {}
+        return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+
+    def _load_kql_catalog(self) -> dict[str, dict[str, Any]]:
+        raw = self._load_yaml("catalog/kql/catalog.yml")
+        out: dict[str, dict[str, Any]] = {}
+        for entry in raw.get("queries") or []:
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+                out[entry["id"]] = entry
+        return out
+
+    def _read_vault_json(self, rel_path: str) -> dict[str, Any] | None:
+        if self.vault_dir is None:
+            return None
+        try:
+            text = read_confined_text(self.vault_dir, rel_path)
+        except FileNotFoundError:
+            return None
+        return json.loads(text)
+
+    def _wrap_artifact(
+        self,
+        *,
+        schema_version: str,
+        artifact_id: str,
+        layer: int,
+        payload: dict[str, Any],
+        provenance: list[dict[str, str]],
+        headline: str,
+    ) -> dict[str, Any]:
+        envelope: dict[str, Any] = {
+            "schemaVersion": schema_version,
+            "artifactId": artifact_id,
+            "layer": layer,
+            "runtimeTier": "local",
+            "tokenCost": 0,
+            "generatedAtUtc": _utc_now(),
+            "provenance": provenance,
+            "meta": self.egress.envelope_meta(),
+            "redacted": self.egress.egress_mode == "redacted",
+            "_untrusted": True,
+            "payload": payload,
+        }
+        self.schemas.validate_envelope(envelope)
+        framed_text = self.egress.frame_summary(headline)
+        return {
+            "content": [{"type": "text", "text": framed_text}],
+            "structuredContent": envelope,
+            "isError": False,
+        }
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        self._check_switch(kind="tool", name="tools/list")
+        out: list[dict[str, Any]] = []
+        for name in sorted(FROZEN_TOOL_ALLOWLIST):
+            spec = TOOL_SPECS[name]
+            out.append(
+                {
+                    "name": name,
+                    "description": spec["description"],
+                    "inputSchema": spec["inputSchema"],
+                    "annotations": dict(spec["annotations"]),
+                    "_meta": {
+                        "category": spec["category"],
+                        "sideEffects": spec["sideEffects"],
+                        "schemaVersion": spec["schemaVersion"],
+                    },
+                }
+            )
+        return out
+
+    def list_resources(self) -> list[dict[str, str]]:
+        return [dict(r) for r in RESOURCE_SPECS]
+
+    def list_prompts(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for name, spec in sorted(PROMPT_SPECS.items()):
+            out.append(
+                {
+                    "name": name,
+                    "description": spec["description"],
+                    "arguments": [
+                        {"name": a["name"], "required": bool(a.get("required", False))}
+                        for a in spec["arguments"]
+                    ],
+                }
+            )
+        return out
+
+    def get_prompt(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        self._check_switch(kind="prompt", name=name)
+        if name not in PROMPT_SPECS:
+            raise ToolExecutionError(f"Unknown or excluded prompt {name!r} (/halt is excluded from MCP Prompts).", code=-32602)
+        args = arguments or {}
+        if not isinstance(args, dict):
+            raise InputValidationError("Prompt arguments must be an object.")
+        reject_forbidden_input_keys(args)
+
+        allowed_defs = {a["name"]: a for a in PROMPT_SPECS[name]["arguments"]}
+        for k, v in args.items():
+            if k not in allowed_defs:
+                raise InputValidationError(f"Prompt {name!r}: unexpected argument {k!r}")
+            adef = allowed_defs[k]
+            sval = str(v)
+            if "enum" in adef and sval not in adef["enum"]:
+                raise InputValidationError(f"Prompt {name!r}: argument {k!r} must be one of {adef['enum']!r}")
+            if "pattern" in adef and not re.match(adef["pattern"], sval):
+                raise InputValidationError(f"Prompt {name!r}: argument {k!r} failed ID validation pattern")
+
+        arg_summary = ", ".join(f"{k}={args[k]}" for k in sorted(args)) or "default"
+        text = self.egress.frame_summary(f"AVD Workbench prompt /{name} ({arg_summary}). Zero writes; use approved tools.")
+        return {
+            "description": PROMPT_SPECS[name]["description"],
+            "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
+        }
+
+    def read_resource(self, uri: str) -> dict[str, Any]:
+        self._check_switch(kind="resource", name=uri)
+        if uri == "avd://estate/posture":
+            res = self._tool_posture_get({"maxRows": 200})
+        elif uri == "avd://status/summary":
+            res = self._tool_status_get({})
+        elif uri == "avd://benchmarks/latest":
+            latest = self._read_vault_json("benchmarks/latest.json") or {
+                "curveMode": "paired-ab",
+                "source": "synthetic",
+                "attemptedSteps": 0,
+                "completedSteps": 0,
+                "costSettled": False,
+            }
+            res = self._tool_benchmark_compare(latest)
+        elif uri.startswith("avd://plans/"):
+            plan_id = uri[len("avd://plans/"):]
+            if not PLAN_ID_HEX_RE.match(plan_id):
+                raise InputValidationError(f"Invalid planId in URI {uri!r}: must be 64 lowercase hex chars.")
+            plan_doc = self._read_vault_json(f"plans/{plan_id}.json")
+            if plan_doc is None:
+                raise ToolExecutionError(f"Plan {plan_id} not found in confined vault.", code=-32002)
+            res = self._tool_plan_inspect({"plan": plan_doc})
+        elif uri.startswith("avd://brain/decisions/"):
+            dec_id = uri[len("avd://brain/decisions/"):]
+            if not RESOURCE_ID_RE.match(dec_id):
+                raise InputValidationError(f"Invalid decision ID in URI {uri!r}: must match ^[A-Za-z0-9-]{{1,64}}$.")
+            res = self._tool_brain_query({"query": dec_id, "limit": 3})
+        else:
+            raise ToolExecutionError(f"Unknown or unallowlisted resource URI {uri!r}", code=-32002)
+
+        envelope = res["structuredContent"]
+        raw_json = json.dumps(envelope, sort_keys=True)
+        return {
+            "contents": [
+                {
+                    "uri": uri,
+                    "mimeType": "application/json",
+                    "text": wrap_untrusted_data(raw_json, egress_mode=self.egress.egress_mode),
+                }
+            ]
+        }
+
+    def call_tool(self, tool_name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        # 1. Positive frozen allowlist check BEFORE anything else.
+        if tool_name not in FROZEN_TOOL_ALLOWLIST:
+            raise ToolExecutionError(
+                f"Tool {tool_name!r} is not in the frozen 11-tool allowlist (default deny).",
+                code=-32002,
+            )
+        # 2. Kill-switch check (interactive-harness, isPerson: false).
+        position, preview_only = self._check_switch(kind="tool", name=tool_name)
+        # 3. Argument schema + recursive forbidden-key check.
+        args = arguments if arguments is not None else {}
+        if not isinstance(args, dict):
+            raise InputValidationError("Tool arguments must be a JSON object.")
+        _validate_tool_arguments(tool_name, args)
+
+        handlers: dict[str, Callable[..., dict[str, Any]]] = {
+            "avd_posture_get": self._tool_posture_get,
+            "avd_blueprint_draft": self._tool_blueprint_draft,
+            "avd_plan_inspect": self._tool_plan_inspect,
+            "avd_benchmark_compare": self._tool_benchmark_compare,
+            "avd_brain_query": self._tool_brain_query,
+            "avd_evidence_query": self._tool_evidence_query,
+            "avd_evidence_query_metered": self._tool_evidence_query_metered,
+            "avd_propose_change": lambda a: self._tool_propose(a, action_kind="change-proposal", preview_only=preview_only, position=position),
+            "avd_propose_playbook_run": lambda a: self._tool_propose(a, action_kind="playbook-run", preview_only=preview_only, position=position),
+            "avd_status_get": self._tool_status_get,
+            "avd_budget_check": self._tool_budget_check,
+        }
+        return handlers[tool_name](args)
+
+    # ---------- Tool implementations ----------
+
+    def _tool_posture_get(self, args: dict[str, Any]) -> dict[str, Any]:
+        max_rows = min(int(args.get("maxRows", MAX_ROWS_DEFAULT)), MAX_ROWS_DEFAULT)
+        raw = self._read_vault_json("estate/posture.json") or {}
+
+        raw_pools = exclude_ghost_traps(list(raw.get("poolSummaries") or []))
+        raw_quarantines = exclude_ghost_traps(list(raw.get("activeL1Quarantines") or []))
+        raw_drift = exclude_ghost_traps(list(raw.get("driftItems") or []))
+        raw_gaps = exclude_ghost_traps(list(raw.get("openGaps") or []))
+
+        truncated = len(raw_pools) > max_rows
+        pools_sliced = raw_pools[:max_rows]
+        pools_out = [
+            {
+                "poolRef": str(self.egress.scrub_string(str(p.get("poolRef", "pool-unknown")))),
+                "hostCount": int(p.get("hostCount", 0)),
+                "healthyCount": int(p.get("healthyCount", 0)),
+                "activeSessions": int(p.get("activeSessions", 0)),
+                "status": p.get("status", "unknown") if p.get("status") in ("healthy", "degraded", "offline", "unknown") else "unknown",
+            }
+            for p in pools_sliced
+        ]
+        quarantines_out = [
+            {
+                "hostRef": str(self.egress.scrub_string(str(q.get("hostRef", "host-unknown")))),
+                "readOnly": True,
+                "revertCountdownSeconds": max(0, min(900, int(q.get("revertCountdownSeconds", 0)))),
+                "autoscaleDoubleBillingRisk": bool(q.get("autoscaleDoubleBillingRisk", False)),
+                "l3ChecklistRef": str(self.egress.scrub_string(str(q.get("l3ChecklistRef", "l3-checklist")))),
+            }
+            for q in raw_quarantines
+        ]
+        meters_in = raw.get("logAnalyticsMeters") if isinstance(raw.get("logAnalyticsMeters"), dict) else {}
+        payload = {
+            "planes": [
+                {
+                    "id": str(self.egress.scrub_string(str(x.get("id", "unknown")))),
+                    "status": x.get("status", "unknown") if x.get("status") in ("ok", "warn", "drift", "unknown") else "unknown",
+                    "gapCount": int(x.get("gapCount", 0)),
+                }
+                for x in (raw.get("planes") or [])
+            ],
+            "wafPillars": [
+                {
+                    "pillar": str(self.egress.scrub_string(str(x.get("pillar", "unknown")))),
+                    "status": x.get("status", "unknown") if x.get("status") in ("ok", "warn", "gap", "unknown") else "unknown",
+                    "openFindings": int(x.get("openFindings", 0)),
+                }
+                for x in (raw.get("wafPillars") or [])
+            ],
+            "poolSummaries": pools_out,
+            "poolCount": len(pools_out),
+            "driftItems": [
+                {
+                    "id": str(self.egress.scrub_string(str(d.get("id", "drift")))),
+                    "severity": d.get("severity", "info") if d.get("severity") in ("critical", "high", "medium", "low", "info") else "info",
+                    "summary": str(self.egress.scrub_string(str(d.get("summary", ""))))[:512],
+                }
+                for d in raw_drift
+            ],
+            "openGaps": [
+                {
+                    "factId": str(self.egress.scrub_string(str(g.get("factId", "gap")))),
+                    "status": g.get("status", "unknown") if g.get("status") in ("open", "blocked", "unknown") else "unknown",
+                    "summary": str(self.egress.scrub_string(str(g.get("summary", ""))))[:512],
+                }
+                for g in raw_gaps
+            ],
+            "activeL1Quarantines": quarantines_out,
+            "quarantineCount": len(quarantines_out),
+            "logAnalyticsMeters": {
+                "dailyQuotaGb": float(meters_in.get("dailyQuotaGb", 0.05)),
+                "billingAccountPaygGb": meters_in.get("billingAccountPaygGb", "unknown"),
+                "estimatedBillableIngestionGb": float(meters_in.get("estimatedBillableIngestionGb", 0.0)),
+                "paidScanGb": float(meters_in.get("paidScanGb", 0.0)),
+                "retentionCostUsd": meters_in.get("retentionCostUsd", "unknown"),
+                "exportCostUsd": meters_in.get("exportCostUsd", "unknown"),
+                "alertCostUsd": meters_in.get("alertCostUsd", "unknown"),
+                "overQuotaDetected": bool(meters_in.get("overQuotaDetected", False)),
+            },
+            "truncated": truncated,
+        }
+        return self._wrap_artifact(
+            schema_version="estate-posture/v1",
+            artifact_id="art-posture-local",
+            layer=0,
+            payload=payload,
+            provenance=[{"source": "redacted-vault" if self.vault_dir else "empty-local", "ref": "estate/posture.json", "sha256Prefix": _sha256_prefix(json.dumps(payload, sort_keys=True))}],
+            headline=f"Estate posture: {len(pools_out)} pool(s), {len(quarantines_out)} read-only L1 quarantine(s), {len(payload['driftItems'])} drift item(s).",
+        )
+
+    def _tool_blueprint_draft(self, args: dict[str, Any]) -> dict[str, Any]:
+        target_path = _validate_pr_parameters_path(str(args["parametersFilePath"]))
+        raw_params = args["parameters"]
+        _validate_inert_parameters(raw_params)
+
+        policy = self._load_yaml("governance/policy.yml")
+        budget_gate = policy.get("budgetGate") or {}
+        per_run_cap = float(budget_gate.get("perRunCapUsd", 20.0))
+        monthly_cap = float(budget_gate.get("monthlyCapUsd", 150.0))
+        cloud_env = str(args.get("cloudEnvironment") or "commercial")
+        sku = str(args.get("skuName") or "").strip()
+        region = str(args.get("region") or "eastus2").strip()
+        hours_day = float(args.get("hoursPerDay", 8.0))
+        vm_count = int(args.get("vmCount", 1))
+        target_repo = str(args.get("targetRepo") or "avd-ops/FederalAVD")
+
+        unpriced: list[str] = []
+        pricing_basis = "unknown"
+        daily_burn = 0.0
+        ttl_min = 60
+        if sku:
+            try:
+                price_info = fetch_azure_retail_price(sku, region, opener=self.price_opener)
+                if price_info["unitPrice"] is not None:
+                    daily_burn = round(float(price_info["unitPrice"]) * hours_day * vm_count, 2)
+                    pricing_basis = price_info["pricingBasis"]
+                    ttl_min = max(1, min(60, int(price_info["ttlMinutes"] or 60)))
+                else:
+                    unpriced.append(f"{sku}@{region}")
+            except (OSError, ValueError, RuntimeError):
+                unpriced.append(f"{sku}@{region}")
+        else:
+            unpriced.append("skuName-not-supplied")
+
+        clean_params = self.egress.filter_and_scrub(raw_params)
+        content_json = json.dumps({"parameters": clean_params}, indent=2, sort_keys=True) + "\n"
+        content_sha = hashlib.sha256(content_json.encode("utf-8")).hexdigest()
+        cloud_status = "supported" if cloud_env == "commercial" else "unverified"
+
+        payload = {
+            "deployerContract": "federalavd-handoff/v1",
+            "targetRepo": self.egress.scrub_string(target_repo)[:128],
+            "cloudEnvironment": cloud_env,
+            "parametersJson": clean_params,
+            "parametersFilePath": target_path,
+            "pricingBasis": pricing_basis,
+            "pricedAtUtc": _utc_now(),
+            "priceTtlMinutes": ttl_min,
+            "writtenCostEstimateUsd": daily_burn,
+            "dailyBurnUsd": daily_burn,
+            "perRunCapUsd": per_run_cap,
+            "monthlyCapUsd": monthly_cap,
+            "unpricedLines": unpriced,
+            "standingMetersWarning": [
+                "Deallocated OS disks, Private Endpoints, NAT Gateway, and Bastion bill until deleted.",
+                "Verify pricing against EA/MCA/sovereign rates before approving go batch.",
+            ],
+            "cloudCapabilityStatus": cloud_status,
+            "exportModes": ["parameters-json", "draft-pr-inline"],
+            "prBundle": {
+                "draftOnly": True,
+                "targetPath": target_path,
+                "allowedPrefix": "parameters/**/*.parameters.json",
+                "contentSha256": content_sha,
+                "contentJson": content_json[:32768],
+            },
+        }
+        return self._wrap_artifact(
+            schema_version="deploy-blueprint/v1",
+            artifact_id=f"art-bp-{content_sha[:8]}",
+            layer=0,
+            payload=payload,
+            provenance=[{"source": "blueprint-draft", "ref": target_path, "sha256Prefix": content_sha[:12]}],
+            headline=f"Blueprint draft validated: {target_path} (basis: {pricing_basis}, daily burn: ${daily_burn:.2f}, draft-only).",
+        )
+
+    def _build_plan_payload(
+        self,
+        plan: dict[str, Any],
+        *,
+        action_kind: str,
+        approvable: bool,
+        preview_only: bool,
+        persisted: bool,
+        bundle_path: str | None = None,
+    ) -> dict[str, Any]:
+        checked = gate_apply.check_plan(plan, root=self.repo_root)
+        full_hash = str(checked["planHash"])
+        state = plan.get("preconditionState") if isinstance(plan.get("preconditionState"), dict) else {}
+        preconds: list[dict[str, Any]] = []
+        if action_kind == "host-action" or checked["action"] in gate_apply.HOST_ACTIONS:
+            for key in ("allowNewSession", "heartbeatFresh", "powerLocked", "scalingExcluded", "serviceHealthClear"):
+                if key not in state:
+                    preconds.append({"name": key, "status": "unknown", "blocking": True})
+                else:
+                    ok = (state[key] is False) if key in ("powerLocked", "scalingExcluded") else (state[key] is True)
+                    preconds.append({"name": key, "status": "pass" if ok else "fail", "blocking": not ok})
+        else:
+            preconds.append(
+                {
+                    "name": "governanceGate",
+                    "status": "pass" if checked["status"] == "ready" else "fail",
+                    "blocking": checked["status"] != "ready",
+                }
+            )
+
+        status_val = "preview" if preview_only else str(checked["status"])
+        return {
+            "planId": self.egress.scrub_string(str(checked["planId"]))[:128],
+            "fullPlanHash64": full_hash,
+            "actionId": self.egress.scrub_string(str(checked["action"]))[:128],
+            "actionKind": action_kind,
+            "autonomyTier": "L2",
+            "gateStatus": status_val,
+            "approvable": approvable,
+            "previewOnly": preview_only,
+            "persisted": persisted,
+            "passedCount": int(checked["passedCount"]),
+            "failedCount": int(checked["failedCount"]),
+            "reasons": [self.egress.scrub_string(str(r))[:512] for r in (checked.get("reasons") or [])],
+            "preconditions": preconds,
+            "blastRadius": self.egress.scrub_string(str(plan.get("blastRadius") or "single-host"))[:128],
+            "writtenCostEstimateUsd": plan.get("writtenCostEstimateUsd", "unknown"),
+            "pricedAtUtc": plan.get("pricedAtUtc") if isinstance(plan.get("pricedAtUtc"), str) and ISO_UTC_RE.match(plan["pricedAtUtc"]) else None,
+            "priceTtlMinutes": int(plan["priceTtlMinutes"]) if isinstance(plan.get("priceTtlMinutes"), int) else None,
+            "approvalRoute": _build_approval_route(str(checked["planId"])),
+            "rollback": self.egress.scrub_string(json.dumps(plan.get("rollback") or "explicit-rollback-required"))[:512],
+            "why": self.egress.filter_and_scrub(plan.get("why") if isinstance(plan.get("why"), dict) else {}),
+            "bundlePath": bundle_path,
+        }
+
+    def _tool_plan_inspect(self, args: dict[str, Any]) -> dict[str, Any]:
+        plan = args["plan"]
+        kind = "host-action" if str(plan.get("action") or "") in gate_apply.HOST_ACTIONS else "change-proposal"
+        payload = self._build_plan_payload(
+            plan, action_kind=kind, approvable=False, preview_only=False, persisted=False
+        )
+        return self._wrap_artifact(
+            schema_version="plan-gate-inspector/v1",
+            artifact_id=f"art-plan-{payload['fullPlanHash64'][:8]}",
+            layer=0,
+            payload=payload,
+            provenance=[{"source": "gate-check", "ref": payload["planId"], "sha256Prefix": payload["fullPlanHash64"][:12]}],
+            headline=f"Plan {payload['planId']} inspected: status={payload['gateStatus']}, hash={payload['fullPlanHash64'][:12]}..., L2 out-of-band.",
+        )
+
+    def _tool_propose(
+        self,
+        args: dict[str, Any],
+        *,
+        action_kind: str,
+        preview_only: bool,
+        position: str,
+    ) -> dict[str, Any]:
+        if action_kind == "playbook-run" and self.caller_id == "sre-agent":
+            raise ToolExecutionError("sre-agent is barred from avd_propose_playbook_run (spec.md:124).", code=-32002)
+
+        now = time.monotonic()
+        self._proposal_timestamps = [ts for ts in self._proposal_timestamps if now - ts < 3600.0]
+        if len(self._proposal_timestamps) >= MAX_PLANS_PER_HOUR or self._session_proposals >= MAX_SESSION_PROPOSALS:
+            raise ToolExecutionError(
+                f"Proposal rate cap reached (maxPlansPerHour={MAX_PLANS_PER_HOUR}, per-session={MAX_SESSION_PROPOSALS}).",
+                code=-32005,
+            )
+
+        plan = args["plan"]
+        # Force approvable: false in stdio Mode A; never persisted under halt-actions.
+        bundle_path_str: str | None = None
+        persisted = False
+        payload = self._build_plan_payload(
+            plan,
+            action_kind=action_kind,
+            approvable=False,
+            preview_only=preview_only,
+            persisted=False,
+            bundle_path=None,
+        )
+
+        if not preview_only and position == "run":
+            self._proposal_timestamps.append(now)
+            self._session_proposals += 1
+            if self.bundle_dir is not None:
+                rel = f"{payload['fullPlanHash64']}.bundle.json"
+                bundle_doc = {
+                    "schema": "avd-swarm-local-bundle/v1",
+                    "planId": str(plan.get("planId") or "unknown"),
+                    "fullPlanHash64": payload["fullPlanHash64"],
+                    "approvable": False,
+                    "approvedByLocalCli": False,
+                    "actionKind": action_kind,
+                    "createdAtUtc": _utc_now(),
+                    "plan": plan,
+                }
+                written = write_confined_exclusive(
+                    self.bundle_dir,
+                    rel,
+                    (json.dumps(bundle_doc, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+                )
+                persisted = True
+                bundle_path_str = written.name
+                payload["persisted"] = True
+                payload["bundlePath"] = bundle_path_str
+
+        note = "preview only (halt-actions, not persisted)" if preview_only else "approvable: false until CLI approve-local"
+        return self._wrap_artifact(
+            schema_version="plan-gate-inspector/v1",
+            artifact_id=f"art-prop-{payload['fullPlanHash64'][:8]}",
+            layer=2,
+            payload=payload,
+            provenance=[{"source": "local-bundle" if persisted else "proposal-preview", "ref": payload["planId"], "sha256Prefix": payload["fullPlanHash64"][:12]}],
+            headline=f"Proposal {payload['planId']} ({action_kind}): {note}, hash={payload['fullPlanHash64'][:12]}...",
+        )
+
+    def _tool_benchmark_compare(self, args: dict[str, Any]) -> dict[str, Any]:
+        payload = evaluate_benchmark(args)
+        digest = _sha256_prefix(json.dumps(payload, sort_keys=True))
+        return self._wrap_artifact(
+            schema_version="benchmark-optimize/v1",
+            artifact_id=f"art-bench-{digest[:8]}",
+            layer=0,
+            payload=payload,
+            provenance=[{"source": "decision-0041-eval", "ref": payload["curveMode"], "sha256Prefix": digest}],
+            headline=f"Benchmark ({payload['curveMode']}): verdict={payload['verdict']}, completion={payload['taskCompletionRatePct']}%, censored={payload['censored']}.",
+        )
+
+    def _tool_brain_query(self, args: dict[str, Any]) -> dict[str, Any]:
+        raw_query = str(args["query"]).strip()
+        limit = max(1, min(20, int(args.get("limit", 5))))
+        tokens = [
+            t
+            for t in re.findall(r"[a-zA-Z0-9_-]{2,}", raw_query.lower())
+            if t not in {"the", "and", "for", "how", "why", "what", "is", "are"}
+        ]
+        db_path = self.repo_root / "buddy" / "brain-index.sqlite"
+        pinned_sha = "0000000"
+        results: list[dict[str, str]] = []
+        total_matches = 0
+        truncated = False
+
+        if tokens and db_path.is_file():
+            fts_query = " OR ".join(f'"{t}"' for t in tokens[:8])
+            conn = sqlite3.connect(f"file:{db_path.resolve().as_posix()}?mode=ro", uri=True)
+            deadline = time.monotonic() + FTS_TIMEOUT_S
+            conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 1000)
+            try:
+                try:
+                    row = conn.execute("SELECT value FROM meta WHERE key = 'pinned_sha'").fetchone()
+                    if row and row[0]:
+                        pinned_sha = str(row[0])[:40]
+                except sqlite3.Error:
+                    pass
+                rows = conn.execute(
+                    "SELECT doc_id, title, source, summary, learn_url FROM docs_fts WHERE docs_fts MATCH ? ORDER BY rank LIMIT ?",
+                    (fts_query, limit + 1),
+                ).fetchall()
+                total_matches = len(rows)
+                if len(rows) > limit:
+                    truncated = True
+                    rows = rows[:limit]
+                total_bytes = 0
+                for doc_id, title, source, summary, learn_url in rows:
+                    clean_sum = self.egress.scrub_string(str(summary or ""))[:2048]
+                    if total_bytes + len(clean_sum.encode("utf-8")) > MAX_BYTES_DEFAULT:
+                        truncated = True
+                        break
+                    total_bytes += len(clean_sum.encode("utf-8"))
+                    results.append(
+                        {
+                            "docId": str(doc_id)[:256],
+                            "title": self.egress.scrub_string(str(title or ""))[:256],
+                            "source": str(source or "unknown")[:64],
+                            "summary": clean_sum,
+                            "learnUrl": str(learn_url or "")[:512],
+                        }
+                    )
+            finally:
+                conn.close()
+
+        payload = {
+            "query": self.egress.scrub_string(raw_query)[:256],
+            "pinnedSha": pinned_sha,
+            "totalMatches": total_matches,
+            "returnedCount": len(results),
+            "truncated": truncated,
+            "results": results,
+        }
+        return self._wrap_artifact(
+            schema_version="second-brain-lineage/v1",
+            artifact_id="art-brain-query",
+            layer=0,
+            payload=payload,
+            provenance=[{"source": "brain-fts5", "ref": f"sha:{pinned_sha[:7]}", "sha256Prefix": _sha256_prefix(raw_query)}],
+            headline=f"Second Brain search: {len(results)} result(s) (pinned @{pinned_sha[:7]}).",
+        )
+
+    def _tool_evidence_query(self, args: dict[str, Any]) -> dict[str, Any]:
+        query_id = str(args["queryId"]).strip()
+        catalog = self._load_kql_catalog()
+        entry = catalog.get(query_id)
+        if entry is None:
+            raise ToolExecutionError(f"KQL queryId {query_id!r} is not in catalog/kql/catalog.yml.", code=-32002)
+        # Fail closed if metadata is missing or tablePlan != analytics.
+        for req_meta in ("tablePlan", "maxTimespan", "rowCap", "maxScanGb"):
+            if req_meta not in entry:
+                raise ToolExecutionError(
+                    f"KQL queryId {query_id!r} missing required metadata {req_meta!r} (fail closed).",
+                    code=-32002,
+                )
+        if str(entry["tablePlan"]).lower() != "analytics":
+            raise ToolExecutionError(
+                f"KQL queryId {query_id!r} has tablePlan={entry['tablePlan']!r}; use avd_evidence_query_metered (L2).",
+                code=-32002,
+            )
+
+        row_cap = min(int(args.get("maxRows", entry["rowCap"])), int(entry["rowCap"]))
+        rows_raw = self.kql_executor(query_id, entry) if self.kql_executor else []
+        rows_clean = [self.egress.filter_and_scrub(r) for r in exclude_ghost_traps(list(rows_raw))]
+        truncated = len(rows_clean) > row_cap
+        rows_final = rows_clean[:row_cap]
+        cols = sorted({k for r in rows_final if isinstance(r, dict) for k in r})
+
+        snippets_out: list[dict[str, Any]] = []
+        if "snippet" in args and "templateSha256" in args:
+            allow_data = self._load_yaml("catalog/snippets/allowlist.yml")
+            allow_shas = {str(s.get("sha256", "")).lower() for s in (allow_data.get("snippets") or []) if isinstance(s, dict)}
+            snippets_out.append(verify_f1_snippet(str(args["snippet"]), str(args["templateSha256"]), allow_shas))
+
+        payload = {
+            "queries": [
+                {
+                    "kqlId": query_id,
+                    "tablePlan": "analytics",
+                    "status": "executed" if self.kql_executor else "dry-run",
+                    "estimatedScanGb": float(entry["maxScanGb"]),
+                    "maxTimespan": str(entry["maxTimespan"]),
+                    "rowCap": int(entry["rowCap"]),
+                    "columns": cols,
+                    "rows": rows_final,
+                    "rowCount": len(rows_final),
+                    "truncated": truncated,
+                    "planDraft": None,
+                }
+            ],
+            "logAnalyticsCap": {"prepaidBasicAuxGb": self.prepaid_basic_aux_gb, "analyticsDailyQuotaGb": 0.05},
+            "probes": [],
+            "snippets": snippets_out,
+        }
+        return self._wrap_artifact(
+            schema_version="evidence-console/v1",
+            artifact_id=f"art-kql-{_sha256_prefix(query_id)[:8]}",
+            layer=0,
+            payload=payload,
+            provenance=[{"source": "kql-catalog", "ref": query_id, "sha256Prefix": _sha256_prefix(query_id)}],
+            headline=f"Evidence query {query_id} (analytics): {len(rows_final)} row(s), status={payload['queries'][0]['status']}.",
+        )
+
+    def _tool_evidence_query_metered(self, args: dict[str, Any]) -> dict[str, Any]:
+        query_id = str(args["queryId"]).strip()
+        catalog = self._load_kql_catalog()
+        entry = catalog.get(query_id)
+        if entry is None:
+            raise ToolExecutionError(f"Metered KQL queryId {query_id!r} is not in catalog/kql/catalog.yml.", code=-32002)
+        plan_type = str(entry.get("tablePlan") or "").lower()
+        if plan_type not in ("basic", "aux"):
+            raise ToolExecutionError(
+                f"KQL queryId {query_id!r} is tablePlan={plan_type!r}; use avd_evidence_query for Analytics tables.",
+                code=-32002,
+            )
+
+        approved_hash = str(args.get("approvedPlanHash") or "").strip().lower()
+        scan_gb = float(args.get("estimatedScanGb", entry.get("maxScanGb", 5.0)))
+        if self.prepaid_basic_aux_gb <= 0.0 and not PLAN_ID_HEX_RE.match(approved_hash):
+            # NEVER executes inline: default 0 GB allowance refuses without an approved L2 plan hash.
+            plan_draft = {
+                "queryId": query_id,
+                "tablePlan": plan_type,
+                "estimatedScanGb": scan_gb,
+                "autonomyTier": "L2",
+                "approvable": False,
+                "reason": "Default 0 GB prepaid Basic/Aux allowance: supply an approved 64-hex L2 plan hash.",
+            }
+            status = "refused"
+        else:
+            plan_draft = {
+                "queryId": query_id,
+                "tablePlan": plan_type,
+                "estimatedScanGb": scan_gb,
+                "autonomyTier": "L2",
+                "approvable": False,
+                "approvedPlanHash": approved_hash or None,
+                "reason": "Draft-only in Phase A: metered Basic/Aux queries never execute inline.",
+            }
+            status = "draft-only"
+
+        payload = {
+            "queries": [
+                {
+                    "kqlId": query_id,
+                    "tablePlan": plan_type,
+                    "status": status,
+                    "estimatedScanGb": scan_gb,
+                    "maxTimespan": str(entry.get("maxTimespan", "PT24H")),
+                    "rowCap": int(entry.get("rowCap", 100)),
+                    "columns": [],
+                    "rows": [],
+                    "rowCount": 0,
+                    "truncated": False,
+                    "planDraft": plan_draft,
+                }
+            ],
+            "logAnalyticsCap": {"prepaidBasicAuxGb": self.prepaid_basic_aux_gb, "analyticsDailyQuotaGb": 0.05},
+            "probes": [],
+            "snippets": [],
+        }
+        return self._wrap_artifact(
+            schema_version="evidence-console/v1",
+            artifact_id=f"art-metered-{_sha256_prefix(query_id)[:8]}",
+            layer=2,
+            payload=payload,
+            provenance=[{"source": "kql-metered-draft", "ref": query_id, "sha256Prefix": _sha256_prefix(query_id)}],
+            headline=f"Metered query {query_id} ({plan_type}): status={status}, est {scan_gb:.2f} GB (never executed inline).",
+        )
+
+    def _tool_status_get(self, _args: dict[str, Any]) -> dict[str, Any]:
+        pos = read_local_switch_position(self.switch_file)
+        triage_cfg = self._load_yaml("governance/assistant-triage.yml")
+        raw_status = self._read_vault_json("status/summary.json") or {}
+        inbox: list[dict[str, str]] = []
+        if pos != "run":
+            inbox.append({"kind": "switch-not-run", "title": f"Kill switch is {pos}", "detail": "Actions/agents restricted."})
+        holds_raw = exclude_ghost_traps(list(raw_status.get("activeL1Holds") or []))
+        for hold in holds_raw:
+            inbox.append({"kind": "findings-by-severity", "title": self.egress.scrub_string(str(hold))[:256], "detail": "Read-only L1 hold"})
+        # Keep deterministic order metadata reference cleanly loaded.
+        _ = triage_cfg.get("triage_order") or []
+        open_runs = [self.egress.scrub_string(str(r))[:128] for r in (raw_status.get("openSpendRuns") or [])]
+        overdue_runs = [self.egress.scrub_string(str(r))[:128] for r in (raw_status.get("overdueSpendRuns") or [])]
+        holds = [self.egress.scrub_string(str(h))[:128] for h in holds_raw]
+
+        payload = {
+            "killSwitchPosition": pos,
+            "callerProfile": "interactive-harness",
+            "isPerson": False,
+            "inbox": inbox,
+            "inboxCount": len(inbox),
+            "activeL1Holds": holds,
+            "openSpendRuns": open_runs,
+            "overdueSpendRuns": overdue_runs,
+        }
+        return self._wrap_artifact(
+            schema_version="status-summary/v1",
+            artifact_id="art-status-local",
+            layer=0,
+            payload=payload,
+            provenance=[{"source": "local-status", "ref": "status/summary.json", "sha256Prefix": _sha256_prefix(pos)}],
+            headline=f"Status: switch={pos}, caller=interactive-harness (isPerson=false), inbox={len(inbox)}, openRuns={len(open_runs)}.",
+        )
+
+    def _tool_budget_check(self, _args: dict[str, Any]) -> dict[str, Any]:
+        policy = self._load_yaml("governance/policy.yml")
+        gate = policy.get("budgetGate") or {}
+        per_run = float(gate.get("perRunCapUsd", 20.0))
+        monthly = float(gate.get("monthlyCapUsd", 150.0))
+        ledger = self._read_vault_json("spend/standing-cost-ledger.json")
+
+        if ledger is None:
+            payload = {
+                "status": "unknown",
+                "perRunCapUsd": per_run,
+                "monthlyCapUsd": monthly,
+                "allowUnpricedResources": bool(gate.get("allowUnpricedResources", False)),
+                "requireSingleOpenRun": bool(gate.get("requireSingleOpenRun", True)),
+                "monthToDateUsd": "unknown",
+                "pendingReservationsUsd": "unknown",
+                "remainingCapUsd": "unknown",
+                "standingCostIdleUsd": "unknown",
+            }
+        else:
+            mtd = float(ledger.get("monthToDateUsd", 0.0))
+            pending = float(ledger.get("pendingReservationsUsd", 0.0))
+            remaining = round(monthly - mtd - pending, 2)
+            status = "over-cap" if remaining < 0 else ("warning" if remaining < monthly * 0.2 else "ok")
+            payload = {
+                "status": status,
+                "perRunCapUsd": per_run,
+                "monthlyCapUsd": monthly,
+                "allowUnpricedResources": bool(gate.get("allowUnpricedResources", False)),
+                "requireSingleOpenRun": bool(gate.get("requireSingleOpenRun", True)),
+                "monthToDateUsd": mtd,
+                "pendingReservationsUsd": pending,
+                "remainingCapUsd": remaining,
+                "standingCostIdleUsd": ledger.get("standingCostIdleUsd", "unknown"),
+            }
+        return self._wrap_artifact(
+            schema_version="budget-summary/v1",
+            artifact_id="art-budget-local",
+            layer=0,
+            payload=payload,
+            provenance=[{"source": "policy-budget-gate", "ref": "governance/policy.yml", "sha256Prefix": _sha256_prefix(f"{per_run}:{monthly}")}],
+            headline=f"Budget: status={payload['status']}, perRunCap=${per_run:.2f}, monthlyCap=${monthly:.2f}.",
+        )

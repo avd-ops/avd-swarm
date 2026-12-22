@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/schemas/artifacts/evidence-console.v1.schema.json",
+  "title": "evidence-console/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["queries", "logAnalyticsCap", "probes", "snippets"],
+  "properties": {
+    "queries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kqlId",
+          "tablePlan",
+          "status",
+          "estimatedScanGb",
+          "maxTimespan",
+          "rowCap",
+          "columns",
+          "rows",
+          "rowCount",
+          "truncated"
+        ],
+        "properties": {
+          "kqlId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "tablePlan": { "type": "string", "enum": ["analytics", "basic", "aux"] },
+          "status": { "type": "string", "enum": ["executed", "draft-only", "refused", "dry-run"] },
+          "estimatedScanGb": { "type": "number", "minimum": 0 },
+          "maxTimespan": { "type": "string", "pattern": "^P(?:\\d+D|T\\d+H)$" },
+          "rowCap": { "type": "integer", "minimum": 1, "maximum": 1000 },
+          "columns": { "type": "array", "items": { "type": "string", "maxLength": 128 } },
+          "rows": { "type": "array", "items": { "type": "object" } },
+          "rowCount": { "type": "integer", "minimum": 0 },
+          "truncated": { "type": "boolean" },
+          "planDraft": { "type": ["object", "null"] }
+        }
+      }
+    },
+    "logAnalyticsCap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prepaidBasicAuxGb", "analyticsDailyQuotaGb"],
+      "properties": {
+        "prepaidBasicAuxGb": { "type": "number", "minimum": 0 },
+        "analyticsDailyQuotaGb": { "type": "number", "minimum": 0 }
+      }
+    },
+    "probes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "tier", "status"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "tier": { "type": "string", "enum": ["L0", "L2"] },
+          "status": { "type": "string", "maxLength": 64 }
+        }
+      }
+    },
+    "snippets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["templateSha256", "renderedSha256", "verified", "copyAllowed", "command"],
+        "properties": {
+          "templateSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "renderedSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "verified": { "type": "boolean" },
+          "copyAllowed": { "type": "boolean" },
+          "command": { "type": "string", "maxLength": 2048 }
+        }
+      }
+    }
+  }
+}

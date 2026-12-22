@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/schemas/artifacts/estate-posture.v1.schema.json",
+  "title": "estate-posture/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "planes",
+    "wafPillars",
+    "poolSummaries",
+    "poolCount",
+    "driftItems",
+    "openGaps",
+    "activeL1Quarantines",
+    "quarantineCount",
+    "logAnalyticsMeters",
+    "truncated"
+  ],
+  "properties": {
+    "planes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "gapCount"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "status": { "type": "string", "enum": ["ok", "warn", "drift", "unknown"] },
+          "gapCount": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "wafPillars": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pillar", "status", "openFindings"],
+        "properties": {
+          "pillar": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "status": { "type": "string", "enum": ["ok", "warn", "gap", "unknown"] },
+          "openFindings": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "poolSummaries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["poolRef", "hostCount", "healthyCount", "activeSessions", "status"],
+        "properties": {
+          "poolRef": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "hostCount": { "type": "integer", "minimum": 0 },
+          "healthyCount": { "type": "integer", "minimum": 0 },
+          "activeSessions": { "type": "integer", "minimum": 0 },
+          "status": { "type": "string", "enum": ["healthy", "degraded", "offline", "unknown"] }
+        }
+      }
+    },
+    "poolCount": { "type": "integer", "minimum": 0 },
+    "driftItems": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "severity", "summary"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "severity": { "type": "string", "enum": ["critical", "high", "medium", "low", "info"] },
+          "summary": { "type": "string", "maxLength": 512 }
+        }
+      }
+    },
+    "openGaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["factId", "status", "summary"],
+        "properties": {
+          "factId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "status": { "type": "string", "enum": ["open", "blocked", "unknown"] },
+          "summary": { "type": "string", "maxLength": 512 }
+        }
+      }
+    },
+    "activeL1Quarantines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["hostRef", "readOnly", "revertCountdownSeconds", "autoscaleDoubleBillingRisk", "l3ChecklistRef"],
+        "properties": {
+          "hostRef": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "readOnly": { "type": "boolean", "const": true },
+          "revertCountdownSeconds": { "type": "integer", "minimum": 0, "maximum": 900 },
+          "autoscaleDoubleBillingRisk": { "type": "boolean" },
+          "l3ChecklistRef": { "type": "string", "maxLength": 128 }
+        }
+      }
+    },
+    "quarantineCount": { "type": "integer", "minimum": 0 },
+    "logAnalyticsMeters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dailyQuotaGb",
+        "billingAccountPaygGb",
+        "estimatedBillableIngestionGb",
+        "paidScanGb",
+        "retentionCostUsd",
+        "exportCostUsd",
+        "alertCostUsd",
+        "overQuotaDetected"
+      ],
+      "properties": {
+        "dailyQuotaGb": { "type": "number", "minimum": 0 },
+        "billingAccountPaygGb": { "type": ["number", "string"] },
+        "estimatedBillableIngestionGb": { "type": "number", "minimum": 0 },
+        "paidScanGb": { "type": "number", "minimum": 0 },
+        "retentionCostUsd": { "type": ["number", "string"] },
+        "exportCostUsd": { "type": ["number", "string"] },
+        "alertCostUsd": { "type": ["number", "string"] },
+        "overQuotaDetected": { "type": "boolean" }
+      }
+    },
+    "truncated": { "type": "boolean" }
+  }
+}

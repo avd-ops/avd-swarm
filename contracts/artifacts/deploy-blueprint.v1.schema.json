@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/schemas/artifacts/deploy-blueprint.v1.schema.json",
+  "title": "deploy-blueprint/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "deployerContract",
+    "targetRepo",
+    "cloudEnvironment",
+    "parametersJson",
+    "parametersFilePath",
+    "pricingBasis",
+    "pricedAtUtc",
+    "priceTtlMinutes",
+    "writtenCostEstimateUsd",
+    "dailyBurnUsd",
+    "perRunCapUsd",
+    "monthlyCapUsd",
+    "unpricedLines",
+    "standingMetersWarning",
+    "cloudCapabilityStatus",
+    "exportModes",
+    "prBundle"
+  ],
+  "properties": {
+    "deployerContract": { "type": "string", "const": "federalavd-handoff/v1" },
+    "targetRepo": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "cloudEnvironment": { "type": "string", "enum": ["commercial", "usgov", "ussec", "usnat"] },
+    "parametersJson": { "type": "object" },
+    "parametersFilePath": { "type": "string", "pattern": "^parameters/[A-Za-z0-9._/-]+\\.parameters\\.json$" },
+    "pricingBasis": { "type": "string", "enum": ["retail-api-only", "pinned-rate-offline", "unknown"] },
+    "pricedAtUtc": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "priceTtlMinutes": { "type": "integer", "minimum": 1, "maximum": 60 },
+    "writtenCostEstimateUsd": { "type": "number", "minimum": 0 },
+    "dailyBurnUsd": { "type": "number", "minimum": 0 },
+    "perRunCapUsd": { "type": "number", "minimum": 0 },
+    "monthlyCapUsd": { "type": "number", "minimum": 0 },
+    "unpricedLines": { "type": "array", "items": { "type": "string", "maxLength": 128 } },
+    "standingMetersWarning": { "type": "array", "items": { "type": "string", "maxLength": 256 } },
+    "cloudCapabilityStatus": { "type": "string", "enum": ["supported", "unsupported", "unverified"] },
+    "exportModes": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["parameters-json", "draft-pr-inline"] }
+    },
+    "prBundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["draftOnly", "targetPath", "allowedPrefix", "contentSha256", "contentJson"],
+      "properties": {
+        "draftOnly": { "type": "boolean", "const": true },
+        "targetPath": { "type": "string", "pattern": "^parameters/[A-Za-z0-9._/-]+\\.parameters\\.json$" },
+        "allowedPrefix": { "type": "string", "const": "parameters/**/*.parameters.json" },
+        "contentSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "contentJson": { "type": "string", "maxLength": 32768 }
+      }
+    }
+  }
+}
