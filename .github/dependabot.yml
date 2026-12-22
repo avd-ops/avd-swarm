@@ -14,6 +14,8 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      - dependency-name: "avd-ops/*"
   - package-ecosystem: "pip"
     directory: "/spikes/s1a/agent_api"
     schedule:
