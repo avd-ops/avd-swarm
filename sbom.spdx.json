@@ -5,7 +5,7 @@
   "name": "avd-ops/avd-swarm",
   "documentNamespace": "https://github.com/avd-ops/avd-swarm/sbom/spdx-2.3",
   "creationInfo": {
-    "created": "2026-12-22T18:34:51Z",
+    "created": "2026-12-23T00:28:09Z",
     "creators": [
       "Organization: avd-ops",
       "Tool: avd-ops-sbom-generator-1.1.0"
@@ -99,9 +99,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-actions-upload-pages-artifact-v5.0.0--fc324d354710",
+      "SPDXID": "SPDXRef-Package-actions-upload-pages-artifact-v5.0.1--184611a94951",
       "name": "actions/upload-pages-artifact",
-      "versionInfo": "v5.0.0 (fc324d354710)",
+      "versionInfo": "v5.0.1 (184611a94951)",
       "downloadLocation": "https://github.com/actions/upload-pages-artifact",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -111,24 +111,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:github/actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-Package-avd-ops-avd-ops-main--3ab9fbb21183",
-      "name": "avd-ops/avd-ops",
-      "versionInfo": "main (3ab9fbb21183)",
-      "downloadLocation": "https://github.com/avd-ops/avd-ops",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:github/avd-ops/avd-ops@3ab9fbb21183a584bbc93edfc72a4cda5cc90077"
+          "referenceLocator": "pkg:github/actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf"
         }
       ]
     },
@@ -146,6 +129,23 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:github/avd-ops/avd-ops@636583d805976b950acbd2b28c88bcb159135a58"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-avd-ops-avd-ops-main--84a0630c4efa",
+      "name": "avd-ops/avd-ops",
+      "versionInfo": "main (84a0630c4efa)",
+      "downloadLocation": "https://github.com/avd-ops/avd-ops",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/avd-ops/avd-ops@84a0630c4efab5bca3fcb0606c8cb8efce3dfac9"
         }
       ]
     },
@@ -316,6 +316,23 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:pypi/anthropic@2.20.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-pypi-anthropic-2.23.0",
+      "name": "anthropic",
+      "versionInfo": "2.23.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:pypi/anthropic@2.23.0"
         }
       ]
     },
@@ -507,6 +524,23 @@
       ]
     },
     {
+      "SPDXID": "SPDXRef-Package-pypi-mcp-2.4.0",
+      "name": "mcp",
+      "versionInfo": "2.4.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:pypi/mcp@2.4.0"
+        }
+      ]
+    },
+    {
       "SPDXID": "SPDXRef-Package-pypi-openai-3.68.0",
       "name": "openai",
       "versionInfo": "3.68.0",
@@ -590,6 +624,23 @@
           "referenceLocator": "pkg:pypi/pyyaml@6.0.4"
         }
       ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-pypi-pyyaml-6.0.5",
+      "name": "pyyaml",
+      "versionInfo": "6.0.5",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:pypi/pyyaml@6.0.5"
+        }
+      ]
     }
   ],
   "relationships": [
@@ -619,17 +670,17 @@
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-actions-upload-pages-artifact-v5.0.0--fc324d354710",
-      "relationshipType": "BUILD_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--3ab9fbb21183",
+      "spdxElementId": "SPDXRef-Package-actions-upload-pages-artifact-v5.0.1--184611a94951",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
     {
       "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--636583d80597",
+      "relationshipType": "BUILD_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--84a0630c4efa",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
@@ -680,6 +731,11 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-pypi-anthropic-2.20.0",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-pypi-anthropic-2.23.0",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
@@ -739,6 +795,11 @@
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
     {
+      "spdxElementId": "SPDXRef-Package-pypi-mcp-2.4.0",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
+    },
+    {
       "spdxElementId": "SPDXRef-Package-pypi-openai-3.68.0",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
@@ -760,6 +821,11 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-pypi-pyyaml-6.0.4",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-pypi-pyyaml-6.0.5",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     }
