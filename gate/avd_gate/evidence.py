@@ -11,7 +11,9 @@ vocabulary, or a missing one, counts as not operator-started: the rule fails clo
 
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 
 OPERATOR = "avd-buddy"
 UNATTENDED = ("schedule", "manual", "alert")
@@ -152,71 +154,111 @@ def executor_evidence_refusals(evidence: object) -> list[str]:
 
 
 CLOUDS = ("commercial", "usgov")
-
-CLOUD_ENVIRONMENTS: dict[str, dict] = {
-    "commercial": {
-        "cloud": "commercial",
-        "azCloudName": "AzureCloud",
-        "mgGraphEnvironment": "Global",
-        "loginEndpoint": "https://login.microsoftonline.com",
-        "resourceManager": "https://management.azure.com",
-        "graphEndpoint": "https://graph.microsoft.com",
-        "logAnalyticsEndpoint": "https://api.loganalytics.io",
-        "storageEndpoint": "https://storage.azure.com",
-        "queueEndpointSuffix": "queue.core.windows.net",
-        "capabilities": {
-            "win365Supported": True,
-            "win365MicrosoftHostedNetwork": True,
-            "win365RequiresAnc": False,
-            "win365FrontlineSupported": True,
-        },
-    },
-    "usgov": {
-        "cloud": "usgov",
-        "azCloudName": "AzureUSGovernment",
-        "mgGraphEnvironment": "USGov",
-        "loginEndpoint": "https://login.microsoftonline.us",
-        "resourceManager": "https://management.usgovcloudapi.net",
-        "graphEndpoint": "https://graph.microsoft.us",
-        "logAnalyticsEndpoint": "https://api.loganalytics.us",
-        "storageEndpoint": "https://storage.azure.com",
-        "queueEndpointSuffix": "queue.core.usgovcloudapi.net",
-        "capabilities": {
-            "win365Supported": True,
-            "win365MicrosoftHostedNetwork": False,
-            "win365RequiresAnc": True,
-            "win365FrontlineSupported": False,
-        },
-    },
-}
+_DEFAULT_C26_PATH = Path(__file__).resolve().parents[2] / "contracts" / "cloud-environments.json"
+_STORAGE_ACCOUNT_RE = re.compile(r"^[a-z0-9]{3,24}$")
+_STORAGE_SERVICES = ("blob", "file", "queue", "table")
 
 
-def resolve_cloud_environment(cloud: str = "commercial") -> dict:
+def _normalize_c26_capability(value: object) -> bool | str:
+    """Preserves 3-state C26 capability values (True, False, or 'unknown'); never coerces unknown to bool."""
+    if isinstance(value, bool):
+        return value
+    if value == "unknown":
+        return "unknown"
+    return "unknown"
+
+
+def load_cloud_environments(path: Path | None = None) -> dict[str, dict]:
+    """Loads canonical C26 environments from vendored contracts/cloud-environments.json (pure stdlib)."""
+    c26_path = Path(path) if path is not None else _DEFAULT_C26_PATH
+    doc = json.loads(c26_path.read_text(encoding="utf-8"))
+    envs = doc.get("environments")
+    if not isinstance(envs, list) or not envs:
+        raise ValueError("C26: cloud-environments.json must contain a non-empty 'environments' list")
+    mapped: dict[str, dict] = {}
+    for env in envs:
+        if not isinstance(env, dict):
+            continue
+        cid = env.get("id")
+        if not isinstance(cid, str) or cid not in CLOUDS:
+            continue
+        suffix = str(env["storageEndpointSuffix"])
+        raw_caps = env.get("capabilities") if isinstance(env.get("capabilities"), dict) else {}
+        caps = {k: _normalize_c26_capability(v) for k, v in raw_caps.items()}
+        if "win365Frontline" in caps:
+            caps["win365FrontlineSupported"] = caps["win365Frontline"]
+        mapped[cid] = {
+            "cloud": cid,
+            "azCloudName": str(env["azCloudName"]),
+            "mgGraphEnvironment": str(env["entraEnvironment"]),
+            "loginEndpoint": str(env["loginEndpoint"]),
+            "resourceManager": str(env["armEndpoint"]),
+            "graphEndpoint": str(env["graphEndpoint"]),
+            "logAnalyticsEndpoint": "https://" + str(env["logAnalyticsApiHost"]).removeprefix("https://").rstrip("/"),
+            "storageEndpointSuffix": suffix,
+            "storageEndpoint": "https://storage.azure.com",
+            "queueEndpointSuffix": "queue." + suffix,
+            "capabilities": caps,
+        }
+    missing = [c for c in CLOUDS if c not in mapped]
+    if missing:
+        raise ValueError(f"C26: cloud-environments.json missing required clouds: {missing}")
+    return mapped
+
+
+CLOUD_ENVIRONMENTS: dict[str, dict] = load_cloud_environments()
+_VALID_STORAGE_SUFFIXES = frozenset(env["storageEndpointSuffix"] for env in CLOUD_ENVIRONMENTS.values())
+
+
+def build_storage_service_url(account: str, service: str, suffix: str) -> str:
+    """Constructs an https storage service URL from validated (account, service, C26 suffix)."""
+    if not isinstance(account, str) or not _STORAGE_ACCOUNT_RE.fullmatch(account):
+        raise ValueError(f"C26: invalid storage account name {account!r}")
+    if service not in _STORAGE_SERVICES:
+        raise ValueError(f"C26: invalid storage service {service!r}; expected one of {_STORAGE_SERVICES}")
+    if suffix not in _VALID_STORAGE_SUFFIXES:
+        raise ValueError(f"C26: unknown storageEndpointSuffix {suffix!r}")
+    return f"https://{account}.{service}.{suffix}"
+
+
+def _cap_is_true(caps: dict, key: str) -> bool:
+    return caps.get(key) is True
+
+
+def _cap_is_false(caps: dict, key: str) -> bool:
+    return caps.get(key) is False
+
+
+def resolve_cloud_environment(cloud: str) -> dict:
     """Returns the canonical C26 cloud environment mapping for 'commercial' or 'usgov', failing closed on unknown values."""
     if not isinstance(cloud, str) or cloud not in CLOUD_ENVIRONMENTS:
         raise ValueError(f"C26: cloud {cloud!r} isn't in {CLOUDS}")
     return CLOUD_ENVIRONMENTS[cloud]
 
 
-def cloud_refusals(plan: object, live_state: object = None, runner_env: dict | None = None) -> list[str]:
+def cloud_refusals(
+    plan: object,
+    live_state: object = None,
+    runner_env: dict | None = None,
+    cloud_envs: dict[str, dict] | None = None,
+) -> list[str]:
     """Why the gate refuses this plan under C26/C9/C10/C18 cloud boundary rules; empty when it passes.
-    Verifies that the C9 plan's `cloud`, the C18 lifecycle/environment record (`why.cloud` and live `state.cloud`),
-    any C10 outcome (`outcome.cloud`), and the runner's OIDC Azure/Graph cloud environment match before any token
-    or write is permitted (govcloud-support-spec.md section 3.10)."""
+    Verifies that the C9 plan's required `cloud`, the C18 lifecycle/environment record (`why.cloud` and live
+    `state.cloud`), any C10 outcome (`outcome.cloud`), the runner's OIDC Azure/Graph cloud environment, and
+    3-state C26 capability gates match before any token or write is permitted."""
     if not isinstance(plan, dict):
         return ["C26: a plan must be a mapping"]
     out: list[str] = []
+    catalog = cloud_envs if cloud_envs is not None else CLOUD_ENVIRONMENTS
 
     raw_plan_cloud = plan.get("cloud")
-    if raw_plan_cloud is None:
-        plan_cloud = "commercial"
-    elif not isinstance(raw_plan_cloud, str) or raw_plan_cloud not in CLOUDS:
-        out.append(f"C26: plan cloud {raw_plan_cloud!r} isn't in {CLOUDS}")
-        return out
-    else:
-        plan_cloud = raw_plan_cloud
+    if "cloud" not in plan or raw_plan_cloud is None or raw_plan_cloud == "":
+        return ["C26: plan is missing required 'cloud' field ('commercial' or 'usgov')"]
+    if not isinstance(raw_plan_cloud, str) or raw_plan_cloud not in CLOUDS or raw_plan_cloud not in catalog:
+        return [f"C26: plan cloud {raw_plan_cloud!r} isn't in {CLOUDS}"]
+    plan_cloud = raw_plan_cloud
 
-    expected = CLOUD_ENVIRONMENTS[plan_cloud]
+    expected = catalog[plan_cloud]
 
     why = plan.get("why")
     if isinstance(why, dict) and "cloud" in why and why.get("cloud") is not None:
@@ -286,15 +328,55 @@ def cloud_refusals(plan: object, live_state: object = None, runner_env: dict | N
                 f"C26: runner Graph endpoint {graph_url!r} does not match {expected['graphEndpoint']!r} for cloud {plan_cloud!r}"
             )
 
-    # C26 capability guard for Windows 365 in usgov
-    caps = expected["capabilities"]
+    # 3-state C26 capability gates: 'unknown' and False both fail closed on dependent writes.
+    caps = expected.get("capabilities") if isinstance(expected.get("capabilities"), dict) else {}
     if plan.get("targetSurface") == "win365":
+        if not _cap_is_true(caps, "win365Supported"):
+            out.append(
+                f"C26: Windows 365 is unsupported or unknown (win365Supported={caps.get('win365Supported', 'missing')!r}) "
+                f"in cloud {plan_cloud!r}"
+            )
         net_kind = str(plan.get("networkConnectionType") or state.get("networkConnectionType") or "").lower()
-        if net_kind == "mhn" and not caps.get("win365MicrosoftHostedNetwork", True):
-            out.append(f"C26: Windows 365 Microsoft Hosted Network (MHN) is unsupported in cloud {plan_cloud!r}; ANC is required")
+        if net_kind == "mhn":
+            if not _cap_is_true(caps, "win365MicrosoftHostedNetwork"):
+                out.append(
+                    f"C26: Windows 365 Microsoft Hosted Network (MHN) is unsupported or unknown in cloud {plan_cloud!r}; ANC is required"
+                )
+            if not _cap_is_false(caps, "win365RequiresAnc"):
+                out.append(
+                    f"C26: Windows 365 ANC requirement (win365RequiresAnc={caps.get('win365RequiresAnc', 'missing')!r}) "
+                    f"blocks MHN/ANC-free write in cloud {plan_cloud!r}"
+                )
+        elif net_kind == "anc" and not _cap_is_true(caps, "win365AzureNetworkConnection"):
+            out.append(
+                f"C26: Windows 365 Azure Network Connection (ANC) is unsupported or unknown "
+                f"(win365AzureNetworkConnection={caps.get('win365AzureNetworkConnection', 'missing')!r}) in cloud {plan_cloud!r}"
+            )
         prov_mode = str(plan.get("provisioningMode") or state.get("provisioningMode") or "").lower()
-        if prov_mode == "frontline" and not caps.get("win365FrontlineSupported", True):
-            out.append(f"C26: Windows 365 Frontline provisioning mode is unsupported in cloud {plan_cloud!r}")
+        if prov_mode == "frontline" and not _cap_is_true(caps, "win365FrontlineSupported"):
+            out.append(
+                f"C26: Windows 365 Frontline provisioning mode is unsupported or unknown "
+                f"(win365Frontline={caps.get('win365Frontline', 'missing')!r}) in cloud {plan_cloud!r}"
+            )
+
+    if (
+        plan.get("requiresEntraKerberosAzureFiles") is True
+        or state.get("requiresEntraKerberosAzureFiles") is True
+        or str(plan.get("authMode") or "").lower() == "entra-kerberos"
+    ) and not _cap_is_true(caps, "entraKerberosAzureFiles"):
+        out.append(
+            f"C26: Entra Kerberos for Azure Files is unsupported or unknown "
+            f"(entraKerberosAzureFiles={caps.get('entraKerberosAzureFiles', 'missing')!r}) in cloud {plan_cloud!r}"
+        )
+
+    req_caps = plan.get("requiredCapabilities")
+    if isinstance(req_caps, list):
+        for cap_name in req_caps:
+            if not isinstance(cap_name, str) or not _cap_is_true(caps, cap_name):
+                out.append(
+                    f"C26: required capability {cap_name!r} is unsupported or unknown "
+                    f"({caps.get(cap_name, 'missing')!r}) in cloud {plan_cloud!r}"
+                )
 
     return out
 

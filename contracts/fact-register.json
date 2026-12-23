@@ -962,6 +962,160 @@
       "evidences": []
     },
     {
+      "id": "c11.logAnalytics.dailyQuotaGb",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/dailyQuotaGb",
+      "grain": "subscription",
+      "unit": "GB",
+      "privacy": "measure",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.logAnalytics.uncappedWorkspaces",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/uncappedWorkspaces",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "count",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.logAnalytics.quotaQueryStatus",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/quotaQueryStatus",
+      "grain": "subscription",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.logAnalytics.quotaSaturatedEvents",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/quotaSaturatedEvents",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "count",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.logAnalytics.billingAccountHeadroomStatus",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/billingAccountHeadroomStatus",
+      "grain": "subscription",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.logAnalytics.sentinelEnabled",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/sentinelEnabled",
+      "grain": "subscription",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.logAnalytics.defenderPortalLinked",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/defenderPortalLinked",
+      "grain": "subscription",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.logAnalytics.sentinelDataLakeAttached",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/logAnalytics/sentinelDataLakeAttached",
+      "grain": "subscription",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.monitoring.activityLogAlerts",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/monitoring/activityLogAlerts",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "count",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.storageAccounts.sharedKeyAccess",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/storageAccounts/*/sharedKeyAccess",
+      "grain": "storageAccount",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.storageAccounts.trustedServicesBypass",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/storageAccounts/*/trustedServicesBypass",
+      "grain": "storageAccount",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.storageAccounts.selfTargetingDiagnostics",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/storageAccounts/*/selfTargetingDiagnostics",
+      "grain": "storageAccount",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.storageAccounts.hasLockedImmutability",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/storageAccounts/*/hasLockedImmutability",
+      "grain": "storageAccount",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.storageAccounts.isColdLake",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/storageAccounts/*/isColdLake",
+      "grain": "storageAccount",
+      "unit": "boolean",
+      "privacy": "boolean",
+      "status": "built",
+      "evidences": []
+    },
+    {
       "id": "c11.network.bastionHosts",
       "tier": "azure",
       "contract": "C11",
@@ -969,7 +1123,7 @@
       "grain": "subscription",
       "unit": "count",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
       "evidences": []
     },
     {
@@ -1275,6 +1429,17 @@
       "unit": "enum",
       "privacy": "public",
       "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.hostPool.enabledLogCategories",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/enabledLogCategories",
+      "grain": "hostPool",
+      "unit": "categories",
+      "privacy": "public",
+      "status": "specified",
       "evidences": []
     },
     {
@@ -2837,6 +3002,84 @@
       ]
     },
     {
+      "id": "c11.hostPool.graphicsDiagnosticsEnabled",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/graphicsDiagnosticsEnabled",
+      "grain": "hostPool",
+      "unit": "bool",
+      "privacy": "boolean",
+      "status": "built",
+      "evidences": [
+        "hostPool.vmSize"
+      ]
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.gpuHosts",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/gpuHosts",
+      "grain": "hostPool",
+      "unit": "hosts",
+      "privacy": "count",
+      "status": "built",
+      "evidences": [
+        "hostPool.vmSize"
+      ]
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.gpuComputeSkus",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/gpuComputeSkus",
+      "grain": "hostPool",
+      "unit": "hosts",
+      "privacy": "count",
+      "status": "built",
+      "evidences": [
+        "hostPool.vmSize"
+      ]
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.gpuRetiredSkus",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/gpuRetiredSkus",
+      "grain": "hostPool",
+      "unit": "hosts",
+      "privacy": "count",
+      "status": "built",
+      "evidences": [
+        "hostPool.vmSize"
+      ]
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.gpuDriverMissing",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/gpuDriverMissing",
+      "grain": "hostPool",
+      "unit": "hosts",
+      "privacy": "count",
+      "status": "built",
+      "evidences": [
+        "hostPool.vmSize"
+      ]
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.gpuMaxSessionOver25",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/gpuMaxSessionOver25",
+      "grain": "hostPool",
+      "unit": "hosts",
+      "privacy": "count",
+      "status": "built",
+      "evidences": [
+        "hostPool.maxSessions"
+      ]
+    },
+    {
       "id": "c11.hostPool.sessionHosts.notEncryptionAtHost",
       "tier": "azure",
       "contract": "C11",
@@ -2982,6 +3225,17 @@
       "tier": "azure",
       "contract": "C11",
       "path": "/intune/cloudPcFilterPresent",
+      "grain": "estate",
+      "unit": "bool",
+      "privacy": "boolean",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.intune.isolatedFilterPresent",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/intune/isolatedFilterPresent",
       "grain": "estate",
       "unit": "bool",
       "privacy": "boolean",
@@ -3230,6 +3484,28 @@
       ]
     },
     {
+      "id": "c11.advisor.commitmentRecommendations",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/advisor/commitmentRecommendations",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "count",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.insights.runningHostFloor",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/insights/runningHostFloor",
+      "grain": "hostPool",
+      "unit": "hosts",
+      "privacy": "count",
+      "status": "built",
+      "evidences": []
+    },
+    {
       "id": "intake.userLicense",
       "tier": "intake",
       "contract": "C19",
@@ -3249,6 +3525,366 @@
       "unit": "enum",
       "privacy": "public",
       "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.cloud",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/cloud",
+      "grain": "estate",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "built",
+      "evidences": [
+        "region"
+      ]
+    },
+    {
+      "id": "intake.cloud",
+      "tier": "intake",
+      "contract": "C19",
+      "path": "/cloud",
+      "grain": "estate",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "built",
+      "evidences": [
+        "region"
+      ]
+    },
+    {
+      "id": "intake.complianceProfile",
+      "tier": "intake",
+      "contract": "C19",
+      "path": "/complianceProfile",
+      "grain": "estate",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c12.group.perUser.steadyStateIopsP95",
+      "tier": "forensic",
+      "contract": "C12",
+      "path": "/groups/*/steadyStateIopsPerUser/p95",
+      "grain": "group",
+      "unit": "iops",
+      "privacy": "group-behavior",
+      "status": "specified",
+      "evidences": [
+        "hostPool.profileQuotaGiB"
+      ]
+    },
+    {
+      "id": "c12.group.profile.dailyChurnPercent",
+      "tier": "forensic",
+      "contract": "C12",
+      "path": "/groups/*/dailyProfileChurnPercent",
+      "grain": "group",
+      "unit": "%",
+      "privacy": "group-behavior",
+      "status": "specified",
+      "evidences": [
+        "hostPool.profileQuotaGiB"
+      ]
+    },
+    {
+      "id": "c12.group.perUser.gpuRequired",
+      "tier": "forensic",
+      "contract": "C12",
+      "path": "/groups/*/gpuRequired",
+      "grain": "group",
+      "unit": "bool",
+      "privacy": "boolean",
+      "status": "specified",
+      "evidences": [
+        "hostPool.vmSize",
+        "hostPool.type"
+      ]
+    },
+    {
+      "id": "c12.group.perUser.needsLocalAdmin",
+      "tier": "forensic",
+      "contract": "C12",
+      "path": "/groups/*/needsLocalAdmin",
+      "grain": "group",
+      "unit": "bool",
+      "privacy": "boolean",
+      "status": "specified",
+      "evidences": [
+        "hostPool.type",
+        "identity"
+      ]
+    },
+    {
+      "id": "c12.group.sharedBackendIds",
+      "tier": "forensic",
+      "contract": "C12",
+      "path": "/groups/*/sharedBackendIds",
+      "grain": "group",
+      "unit": "list",
+      "privacy": "pseudonym",
+      "status": "specified",
+      "evidences": [
+        "region",
+        "network"
+      ]
+    },
+    {
+      "id": "c11.hostPool.hostPlacement",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/hostPlacement",
+      "grain": "hostPool",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": [
+        "region",
+        "network"
+      ]
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.azureLocalHosts",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/azureLocalHosts",
+      "grain": "hostPool",
+      "unit": "hosts",
+      "privacy": "count",
+      "status": "specified",
+      "evidences": [
+        "region"
+      ]
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.arcConnected",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/arcConnected",
+      "grain": "hostPool",
+      "unit": "hosts",
+      "privacy": "count",
+      "status": "specified",
+      "evidences": [
+        "region"
+      ]
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.arcAgentDisconnected",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/arcAgentDisconnected",
+      "grain": "hostPool",
+      "unit": "hosts",
+      "privacy": "count",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.cloudDeviceExtensionFailed",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/cloudDeviceExtensionFailed",
+      "grain": "hostPool",
+      "unit": "hosts",
+      "privacy": "count",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.azureLocal.clusters",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/azureLocal/clusters",
+      "grain": "subscription",
+      "unit": "clusters",
+      "privacy": "count",
+      "status": "specified",
+      "evidences": [
+        "region"
+      ]
+    },
+    {
+      "id": "c11.azureLocal.clustersRegistered23h2Plus",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/azureLocal/clustersRegistered23h2Plus",
+      "grain": "subscription",
+      "unit": "clusters",
+      "privacy": "count",
+      "status": "specified",
+      "evidences": [
+        "region"
+      ]
+    },
+    {
+      "id": "intake.hostPlacement",
+      "tier": "intake",
+      "contract": "C19",
+      "path": "/hostPlacement",
+      "grain": "estate",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": [
+        "region"
+      ]
+    },
+    {
+      "id": "intake.profileStorageType",
+      "tier": "intake",
+      "contract": "C19",
+      "path": "/profileStorageType",
+      "grain": "estate",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.keyVaults.canaryCount",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/keyVaults/canaryCount",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.keyVaults.tenantRootServicePrincipalRoles",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/keyVaults/tenantRootServicePrincipalRoles",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.monitoring.canaryHostPoolCount",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/monitoring/canaryHostPoolCount",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.monitoring.ghostTrapCount",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/monitoring/ghostTrapCount",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.monitoring.automationAccounts",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/monitoring/automationAccounts",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.monitoring.automationLocalAuthEnabled",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/monitoring/automationLocalAuthEnabled",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.recoveryVaults.total",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/recoveryVaults/total",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.recoveryVaults.immutableVaults",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/recoveryVaults/immutableVaults",
+      "grain": "subscription",
+      "unit": "count",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.managedIdentityBroadRbac",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/managedIdentityBroadRbac",
+      "grain": "hostPool",
+      "unit": "count",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.network.sessionHostEastWestDenied",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/network/sessionHostEastWestDenied",
+      "grain": "subscription",
+      "unit": "boolean",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.network.sessionHostEgressRestricted",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/network/sessionHostEgressRestricted",
+      "grain": "subscription",
+      "unit": "boolean",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.monitoring.overQuotaAlertConfigured",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/monitoring/overQuotaAlertConfigured",
+      "grain": "subscription",
+      "unit": "boolean",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.monitoring.preauthorizedContainmentEnabled",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/monitoring/preauthorizedContainmentEnabled",
+      "grain": "subscription",
+      "unit": "boolean",
+      "privacy": "public",
+      "status": "specified",
       "evidences": []
     }
   ]

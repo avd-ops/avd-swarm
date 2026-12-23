@@ -1,11 +1,15 @@
 {
-  "description": "Vendored contracts, each byte-identical to its source at the pinned commit: C15 (the fact register) from avd-assess, which authors the foundation contracts (avd-second-brain decision 0021). Runbooks cite fact IDs from it (scripts/check_runbooks.py checks the hash and the IDs). To update: copy the file from avd-assess at a new commit, then update the commit and the hash in the same PR.",
+  "description": "Vendored contracts, each byte-identical to its source at the pinned commit from avd-assess, which authors the foundation contracts (avd-second-brain decision 0021). Runbooks cite fact IDs from fact-register.json (scripts/check_runbooks.py checks the hashes and IDs); scripts/claim_check.py and gate/avd_gate/evidence.py consume index.json, map.json, cloud-environments.json, and c26-bindings.json offline. To update: copy the files from avd-assess at a new commit, then update the commit and hashes in the same PR.",
   "sources": {
     "avd-assess": {
       "url": "https://github.com/avd-ops/avd-assess",
-      "commit": "66ce8ef7a3df35497b7213705af8ef19df844429",
+      "commit": "d773488f35f5b38e3f88d760459d82224519a345",
       "files": {
-        "fact-register.json": "2c418e1776421248f744b5de872f6ce28a0801c0e022316194b9cc8136e23938"
+        "fact-register.json": "67b2c37310b68799cafbc308ee3c52891577cf6fb6a2ea9b26d59467dc75cceb",
+        "index.json": "d3909cdd8e4ec9a209f3be332479206526d48dc58cc84439c0d4ee3b881ef8e0",
+        "map.json": "f197d3f3b02ab64673d60bba3d777bc03fbcf3894398b70e0b9f32e8411d439d",
+        "cloud-environments.json": "f1910eae622d2793c8d783a9d5a20aa7a4f184207e3d62468d6e0e44e612bc55",
+        "c26-bindings.json": "536bdd5c0b33360f40921e6183f74d38e5e7f2b4ef9fb14165e2deb4ac0d3197"
       }
     }
   }

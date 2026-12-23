@@ -18,6 +18,7 @@ def valid_plan() -> dict:
     return {
         "planId": "plan-20261108-mcp01",
         "action": "host.drain",
+        "cloud": "commercial",
         "targetSurface": "avd",
         "evidence": [{"threadStartedBy": "avd-buddy", "factId": "c11.sessionHosts.status@hp-3fa2c1d0"}],
         "why": {"kind": "fix", "decision": "dec-0001"},

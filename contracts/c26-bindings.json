@@ -1,0 +1,92 @@
+{
+  "$schema": "https://assess.avd-ops.dev/schemas/avd-c26-bindings/v1.json",
+  "schema": "avd-c26-bindings/v1",
+  "version": 1,
+  "bindings": {
+    "commercial": {
+      "bastionDeveloperSku": [
+        "ref:bastion#admin-path"
+      ],
+      "confidentialVms": [
+        "ref:avd-deploy-host-pool#trusted-launch-default",
+        "ref:avd-security-guide#trusted-launch"
+      ],
+      "entraKerberosAzureFiles": [
+        "ref:files-entra-kerberos#cloud-only-and-hybrid"
+      ],
+      "multimediaRedirection": [
+        "ref:avd-multimedia-redirection#mmr-browser-video",
+        "ref:multimedia-redirection#video-playback"
+      ],
+      "screenCaptureProtection": [
+        "ref:screen-capture-protection#host-policy"
+      ],
+      "udpShortpathPublicStun": [
+        "ref:configure-rdp-shortpath#turn-public-cloud-only",
+        "ref:rdp-shortpath#stun-before-turn"
+      ],
+      "watermarking": [
+        "ref:watermarking#needs-capture-protection"
+      ],
+      "win365AzureNetworkConnection": [
+        "ref:windows-365-intune#anc-health-checks"
+      ],
+      "win365CrossCloudAnc": [
+        "ref:win365-gov#cross-cloud-anc"
+      ],
+      "win365Frontline": [
+        "ref:windows-365-intune#provisioning-policy-sso"
+      ],
+      "win365MicrosoftHostedNetwork": [
+        "ref:windows-365-intune#anc-health-checks"
+      ],
+      "win365RequiresAnc": [
+        "ref:windows-365-intune#anc-health-checks"
+      ],
+      "win365Supported": [
+        "ref:windows-365-intune#provisioning-policy-sso"
+      ]
+    },
+    "usgov": {
+      "bastionDeveloperSku": [
+        "ref:azure-government-avd#usgov-feature-parity-gaps"
+      ],
+      "confidentialVms": [
+        "ref:azure-government-avd#usgov-feature-parity-gaps"
+      ],
+      "entraKerberosAzureFiles": [
+        "ref:entra-kerberos-usgov#usgov-kerberos-endpoints"
+      ],
+      "multimediaRedirection": [
+        "ref:multimedia-redirection#not-in-government"
+      ],
+      "screenCaptureProtection": [
+        "ref:screen-capture-protection#host-policy"
+      ],
+      "udpShortpathPublicStun": [
+        "ref:configure-rdp-shortpath#turn-public-cloud-only"
+      ],
+      "watermarking": [
+        "ref:watermarking#needs-capture-protection"
+      ],
+      "win365AzureNetworkConnection": [
+        "ref:win365-gov#anc-required-no-mhn"
+      ],
+      "win365CrossCloudAnc": [
+        "ref:win365-gov#cross-cloud-anc"
+      ],
+      "win365Frontline": [
+        "ref:win365-gov#anc-required-no-mhn"
+      ],
+      "win365MicrosoftHostedNetwork": [
+        "ref:win365-gov#anc-required-no-mhn"
+      ],
+      "win365RequiresAnc": [
+        "ref:win365-gov#anc-required-no-mhn"
+      ],
+      "win365Supported": [
+        "ref:win365-gov#anc-required-no-mhn"
+      ]
+    }
+  }
+}
