@@ -36,7 +36,7 @@ The write path never runs in this public repo: adopters run it from a private re
 | Intelligence | [avd-second-brain](https://github.com/avd-ops/avd-second-brain#readme) | Memory layer: pinned KB (`C6`), proposals (`C9`), insights (`C8`), outcomes (`C10`) |
 | Target | [avd-landing-zone](https://github.com/avd-ops/avd-landing-zone#readme) | Orchestrates AVD estate changes through approved plans |
 | Target | [avd-intune](https://github.com/avd-ops/avd-intune#readme) | Policy-as-code pull requests for Intune and Windows 365 |
-| Upstream | [avd-remediate](https://github.com/avd-ops/avd-remediate#readme) | Supplies `C24`/Path C plan handoffs and shares `catalog/actions/*.yml` |
+| Diagnostics | [`remediate/`](remediate/README.md) (folded from [avd-remediate](https://github.com/avd-ops/avd-remediate#readme), ADR 0056 Fold 3) | Read-only `C24`/Path C diagnosis probes, playbooks, and plan handoffs (distinct from gated `C9` execution) |
 | Optional ITSM | [avd-servicenow](https://github.com/avd-ops/avd-servicenow#readme) | Optional inbound incident triggers and Change-Gate co-signing |
 
 ## Try it in a lab

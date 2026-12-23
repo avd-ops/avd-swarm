@@ -247,7 +247,8 @@ class BuddyState:
         )
         sb_dir = second_brain_dir or Path(os.environ.get("AVD_SECOND_BRAIN_PATH") or (ROOT.parent / "avd-second-brain"))
         as_dir = assess_dir or Path(os.environ.get("AVD_ASSESS_PATH") or (ROOT.parent / "avd-assess"))
-        rem_dir = remediate_dir or Path(os.environ.get("AVD_REMEDIATE_PATH") or (ROOT.parent / "avd-remediate"))
+        default_rem = ROOT / "remediate" if (ROOT / "remediate").is_dir() else (ROOT.parent / "avd-remediate")
+        rem_dir = remediate_dir or Path(os.environ.get("AVD_REMEDIATE_PATH") or default_rem)
         indexed_docs = assistant_router.load_docs_from_sources(sb_dir, as_dir, rem_dir)
         baked_db = ROOT / "buddy" / "brain-index.sqlite"
         if indexed_docs:

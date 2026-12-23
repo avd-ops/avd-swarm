@@ -29,6 +29,7 @@ protected:
   - runner/**
   - adapters/**
   - gate/**
+  - remediate/**
 append_only:
   - evals/**
   - spikes/s1a/evals/**

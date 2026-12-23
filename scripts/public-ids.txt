@@ -91,3 +91,17 @@ ed1f0327-0914-49e8-9518-16acb0d6b8d6
 ef4b3561-c85f-47cf-8cb0-51fae9ddf929
 # ff916698-7507-4519-b545-c94dd81d73c5  APRL: Dedicate a separate FSLogix profile file share to each host
 ff916698-7507-4519-b545-c94dd81d73c5
+
+# Folded remediate/ (ADR 0056 Fold 3): public Microsoft AVD client ID and synthetic test placeholders
+# 9cdead84-a844-4324-93f2-b2e6bb768d07  first-party app: Microsoft Azure Virtual Desktop client
+9cdead84-a844-4324-93f2-b2e6bb768d07
+# 11111111-2222-3333-4444-555555555555  synthetic redaction/ticket test placeholder (remediate/tests/)
+11111111-2222-3333-4444-555555555555
+# 22222222-3333-4444-5555-666666666666  synthetic redaction test placeholder (remediate/tests/)
+22222222-3333-4444-5555-666666666666
+# 33333333-4444-5555-6666-777777777777  synthetic redaction test placeholder (remediate/tests/)
+33333333-4444-5555-6666-777777777777
+# aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee  synthetic redaction test placeholder (remediate/tests/)
+aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+# 99999999-aaaa-bbbb-cccc-dddddddddddd  synthetic security test placeholder (remediate/tests/)
+99999999-aaaa-bbbb-cccc-dddddddddddd

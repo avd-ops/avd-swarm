@@ -1,0 +1,42 @@
+name: remediate-validate
+
+# Static and offline tests for the folded avd-remediate portal and C24 read-only probes under remediate/
+# (ADR 0056 Fold 3). Strictly read-only: no Azure login, no write credentials, no PR creation.
+on:
+  pull_request:
+    paths:
+      - 'remediate/**'
+      - '.github/workflows/remediate-validate.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'remediate/**'
+      - '.github/workflows/remediate-validate.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Remediate tests and PowerShell checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: remediate
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Run lockfile, playbook, redaction, and security tests
+        run: node --test "tests/*.test.mjs"
+      - name: Run PowerShell ScriptAnalyzer and Pester probe/plan tests
+        shell: pwsh
+        run: |
+          Install-Module -Name Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
+          Install-Module -Name PSScriptAnalyzer -MinimumVersion 1.21.0 -Force -SkipPublisherCheck -Scope CurrentUser
+          Invoke-ScriptAnalyzer -Path ./scripts -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
+          Invoke-Pester -Path ./tests -CI
