@@ -69,6 +69,17 @@ jobs:
       - run: python3 -m pip install --quiet -r spikes/s1a/agent_api/requirements.txt
       - name: Verify S1a agent_api imports, routes, and /healthz against real pinned packages
         run: python3 -m unittest scripts/tests/test_agent_api_startup.py -v
+  mcp-stdio:
+    name: MCP Phase A stdio server against pinned requirements
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python3 -m pip install --quiet mcp==2.3.0 pyyaml==6.0.4
+      - name: Verify avd-swarm-mcp M-A conformance suite and SDK wiring
+        run: python3 -m unittest scripts/tests/test_avd_swarm_mcp.py -v
   agent-pr:
     name: Agent PRs stay out of protected paths
     if: github.event_name == 'pull_request'

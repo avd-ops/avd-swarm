@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/schemas/artifacts/budget-summary.v1.schema.json",
+  "title": "budget-summary/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "perRunCapUsd",
+    "monthlyCapUsd",
+    "allowUnpricedResources",
+    "requireSingleOpenRun",
+    "monthToDateUsd",
+    "pendingReservationsUsd",
+    "remainingCapUsd",
+    "standingCostIdleUsd"
+  ],
+  "properties": {
+    "status": { "type": "string", "enum": ["ok", "warning", "over-cap", "unknown"] },
+    "perRunCapUsd": { "type": "number", "minimum": 0 },
+    "monthlyCapUsd": { "type": "number", "minimum": 0 },
+    "allowUnpricedResources": { "type": "boolean" },
+    "requireSingleOpenRun": { "type": "boolean" },
+    "monthToDateUsd": { "type": ["number", "string"] },
+    "pendingReservationsUsd": { "type": ["number", "string"] },
+    "remainingCapUsd": { "type": ["number", "string"] },
+    "standingCostIdleUsd": { "type": ["number", "string"] }
+  }
+}

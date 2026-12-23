@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/schemas/artifacts/status-summary.v1.schema.json",
+  "title": "status-summary/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "killSwitchPosition",
+    "callerProfile",
+    "isPerson",
+    "inbox",
+    "inboxCount",
+    "activeL1Holds",
+    "openSpendRuns",
+    "overdueSpendRuns"
+  ],
+  "properties": {
+    "killSwitchPosition": { "type": "string", "enum": ["run", "halt-actions", "halt-agents", "halt-all", "unreadable"] },
+    "callerProfile": { "type": "string", "const": "interactive-harness" },
+    "isPerson": { "type": "boolean", "const": false },
+    "inbox": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "title", "detail"],
+        "properties": {
+          "kind": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "title": { "type": "string", "maxLength": 256 },
+          "detail": { "type": "string", "maxLength": 512 }
+        }
+      }
+    },
+    "inboxCount": { "type": "integer", "minimum": 0 },
+    "activeL1Holds": { "type": "array", "items": { "type": "string", "maxLength": 128 } },
+    "openSpendRuns": { "type": "array", "items": { "type": "string", "maxLength": 128 } },
+    "overdueSpendRuns": { "type": "array", "items": { "type": "string", "maxLength": 128 } }
+  }
+}

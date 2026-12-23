@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/schemas/artifacts/second-brain-lineage.v1.schema.json",
+  "title": "second-brain-lineage/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["query", "pinnedSha", "totalMatches", "returnedCount", "truncated", "results"],
+  "properties": {
+    "query": { "type": "string", "maxLength": 256 },
+    "pinnedSha": { "type": "string", "pattern": "^[0-9a-fA-F]{7,40}$" },
+    "totalMatches": { "type": "integer", "minimum": 0 },
+    "returnedCount": { "type": "integer", "minimum": 0 },
+    "truncated": { "type": "boolean" },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["docId", "title", "source", "summary", "learnUrl"],
+        "properties": {
+          "docId": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "title": { "type": "string", "maxLength": 256 },
+          "source": { "type": "string", "maxLength": 64 },
+          "summary": { "type": "string", "maxLength": 2048 },
+          "learnUrl": { "type": "string", "maxLength": 512 }
+        }
+      }
+    }
+  }
+}

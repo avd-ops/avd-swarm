@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "avd-swarm-mcp"
+version = "0.1.0"
+description = "Local stdio MCP server for avd-swarm (Phase A): 11 frozen-allowlist tools, zero Azure writes, redacted-by-default egress."
+readme = "docs/mcp-server-spec.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "mcp==2.3.0",
+    "pyyaml>=6.0.2",
+]
+
+[project.scripts]
+avd-swarm-mcp = "avd_swarm_mcp.__main__:main"
+
+[project.optional-dependencies]
+dev = [
+    "jsonschema>=4.23.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = [
+    "mcp_server/avd_swarm_mcp",
+    "gate/avd_gate",
+]
+
+[tool.hatch.build.targets.wheel.sources]
+"mcp_server/avd_swarm_mcp" = "avd_swarm_mcp"
+"gate/avd_gate" = "avd_gate"
+
+[tool.hatch.build.targets.wheel.force-include]
+"contracts/artifacts" = "avd_swarm_mcp/_data/contracts/artifacts"
+"catalog/kql" = "avd_swarm_mcp/_data/catalog/kql"
+"catalog/actions" = "avd_swarm_mcp/_data/catalog/actions"
+"catalog/snippets/allowlist.yml" = "avd_swarm_mcp/_data/catalog/snippets/allowlist.yml"
+"governance/buddy-voice.yml" = "avd_swarm_mcp/_data/governance/buddy-voice.yml"
+"governance/policy.yml" = "avd_swarm_mcp/_data/governance/policy.yml"
+"governance/compliance.yml" = "avd_swarm_mcp/_data/governance/compliance.yml"
+"governance/assistant-triage.yml" = "avd_swarm_mcp/_data/governance/assistant-triage.yml"
+"buddy/brain-index.sqlite" = "avd_swarm_mcp/_data/buddy/brain-index.sqlite"

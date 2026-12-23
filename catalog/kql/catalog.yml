@@ -7,53 +7,113 @@ queries:
   - id: wvd-agent-health-latest-7d
     file: wvd-agent-health-latest-7d.kql
     tables: [WVDAgentHealthStatus]
+    tablePlan: analytics
+    maxTimespan: P7D
+    rowCap: 200
+    maxScanGb: 0.5
     returns: each session host's latest report in seven days, its status, failed health checks and a Problem flag (unhealthy or silent)
   - id: wvd-connection-errors-last-24h
     file: wvd-connection-errors-last-24h.kql
     tables: [WVDErrors]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
     returns: counts per error code and source, no user names
   - id: wvd-hosts-without-connections-7d
     file: wvd-hosts-without-connections-7d.kql
     tables: [WVDAgentHealthStatus, WVDConnections]
+    tablePlan: analytics
+    maxTimespan: P7D
+    rowCap: 200
+    maxScanGb: 0.5
     returns: session host names that reported in the last day with no connection in seven days
   - id: wvd-connection-transport-rtt-24h
     file: wvd-connection-transport-rtt-24h.kql
     tables: [WVDConnections, WVDConnectionNetworkData]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
     returns: connection count, UDP Shortpath count, and p50/p95 round-trip latency per session host over 24 hours, no user names or IP addresses
   - id: wvd-logon-checkpoints-p95-24h
     file: wvd-logon-checkpoints-p95-24h.kql
     tables: [WVDCheckpoints]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
     returns: sample count and p50/p95 elapsed milliseconds from connection start per checkpoint name and session host over 24 hours, no user names
   - id: wvd-signins-without-ca-24h
     file: wvd-signins-without-ca-24h.kql
     tables: [SigninLogs]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
     returns: AVD sign-in counts where Conditional Access was not applied or legacy client auth was used over 24 hours, no user names or IP addresses
   - id: wvd-connection-ip-mismatch-24h
     file: wvd-connection-ip-mismatch-24h.kql
     tables: [WVDConnections, SigninLogs]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
     returns: connection counts per session host where the client IP did not match an AVD sign-in IP for the same user over 24 hours, no user names or IP addresses
   - id: wvd-transport-summary-by-pool-24h
     file: wvd-transport-summary-by-pool-24h.kql
     tables: [WVDConnections]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
     returns: connection and session host counts per host pool and effective RDP transport (Shortpath, TURN, WebSocket, TCPOrRelay) over 24 hours, no user names or IP addresses
   - id: wvd-unrecognized-session-hosts-7d
     file: wvd-unrecognized-session-hosts-7d.kql
     tables: [WVDAgentHealthStatus, WVDConnections]
+    tablePlan: analytics
+    maxTimespan: P7D
+    rowCap: 200
+    maxScanGb: 0.5
     returns: session host names seen in agent health or connections over 7 days that fall outside the landing zone naming pattern or lack health reports
   - id: wvd-control-plane-changes-7d
     file: wvd-control-plane-changes-7d.kql
     tables: [AzureActivity]
+    tablePlan: analytics
+    maxTimespan: P7D
+    rowCap: 200
+    maxScanGb: 0.5
     returns: event counts per AVD control-plane write, registration token retrieval, or role assignment operation over 7 days, no caller UPNs or IP addresses
   - id: wvd-direct-rdp-exposure-24h
     file: wvd-direct-rdp-exposure-24h.kql
     tables: [AzureActivity, SecurityEvent]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
     returns: NSG rule write counts and remote-interactive logon (EventID 4624 type 10) counts by source network class over 24 hours, no user names or raw IP addresses
   - id: wvd-fslogix-external-access-24h
     file: wvd-fslogix-external-access-24h.kql
     tables: [StorageFileLogs]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
     returns: Azure Files operation counts by account, authentication type, and caller network class for non-private or key/SAS/failed access over 24 hours, no raw IP addresses
   - id: wvd-cua-cross-lane-signins-24h
     file: wvd-cua-cross-lane-signins-24h.kql
     tables: [WVDConnections, SigninLogs]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
     returns: connected session and distinct host counts by host pool, client type, and Entra Agent ID signal over 24 hours, no user names or IP addresses
+  - id: wvd-session-diagnostics-basic-24h
+    file: wvd-session-diagnostics-basic-24h.kql
+    tables: [ContainerLogV2]
+    tablePlan: basic
+    maxTimespan: PT24H
+    rowCap: 100
+    maxScanGb: 5.0
+    returns: metered Basic-plan diagnostic log counts summarized by level over 24 hours (L2 proposal-only, default 0 GB allowance; no user names or IP addresses)
 

@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/schemas/artifacts/plan-gate-inspector.v1.schema.json",
+  "title": "plan-gate-inspector/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "planId",
+    "fullPlanHash64",
+    "actionId",
+    "actionKind",
+    "autonomyTier",
+    "gateStatus",
+    "approvable",
+    "previewOnly",
+    "persisted",
+    "passedCount",
+    "failedCount",
+    "reasons",
+    "preconditions",
+    "blastRadius",
+    "writtenCostEstimateUsd",
+    "pricedAtUtc",
+    "priceTtlMinutes",
+    "approvalRoute",
+    "rollback",
+    "why"
+  ],
+  "properties": {
+    "planId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "fullPlanHash64": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "actionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "actionKind": { "type": "string", "enum": ["host-action", "playbook-run", "metered-query", "change-proposal"] },
+    "autonomyTier": { "type": "string", "enum": ["L0", "L2", "L3"] },
+    "gateStatus": { "type": "string", "enum": ["ready", "refused", "preview"] },
+    "approvable": { "type": "boolean" },
+    "previewOnly": { "type": "boolean" },
+    "persisted": { "type": "boolean" },
+    "passedCount": { "type": "integer", "minimum": 0 },
+    "failedCount": { "type": "integer", "minimum": 0 },
+    "reasons": { "type": "array", "items": { "type": "string", "maxLength": 512 } },
+    "preconditions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "status", "blocking"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "status": { "type": "string", "enum": ["pass", "fail", "unknown"] },
+          "blocking": { "type": "boolean" }
+        }
+      }
+    },
+    "blastRadius": { "type": "string", "maxLength": 128 },
+    "writtenCostEstimateUsd": { "type": ["number", "string"] },
+    "pricedAtUtc": { "type": ["string", "null"] },
+    "priceTtlMinutes": { "type": ["integer", "null"] },
+    "approvalRoute": { "type": "string", "maxLength": 512 },
+    "rollback": { "type": "string", "maxLength": 512 },
+    "why": { "type": "object" },
+    "bundlePath": { "type": ["string", "null"] }
+  }
+}
