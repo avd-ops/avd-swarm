@@ -17,15 +17,17 @@ Enforces:
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sys
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -40,6 +42,10 @@ MAX_EXEMPLARS_PER_REASON_PER_DAY = 10
 HARNESS_READ_SCOPE = "Mcp.Tools.Harness.Read"
 HARNESS_PROPOSE_SCOPE = "Mcp.Tools.Harness.Propose"
 HUMAN_RW_SCOPE = "Mcp.Tools.ReadWrite"
+_API_GUID_AUD_RE = re.compile(
+    r"^api://([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+)
+_VALID_SWITCH_POSITIONS = frozenset({"run", "halt-actions", "halt-agents", "halt-all"})
 
 
 @dataclass(frozen=True)
@@ -77,7 +83,11 @@ def validate_bearer_claims(
     if claims is None:
         raise AuthError(401, "missing-bearer", "Bearer token required.")
     now = float(now_ts if now_ts is not None else time.time())
-    if claims.aud != expected_aud:
+    allowed_auds = {expected_aud}
+    guid_match = _API_GUID_AUD_RE.match(expected_aud)
+    if guid_match:
+        allowed_auds.add(guid_match.group(1))
+    if claims.aud not in allowed_auds:
         raise AuthError(401, "bad-audience", "Token audience does not match RFC 8707 MCP resource.")
     if claims.iss != expected_iss:
         raise AuthError(401, "bad-issuer", "Token issuer mismatch.")
@@ -111,6 +121,88 @@ def validate_bearer_claims(
         "isHarness": is_harness,
         "callerProfile": caller_profile,
     }
+
+
+def parse_easy_auth_principal(
+    headers: Mapping[str, str],
+    *,
+    now_ts: float | None = None,
+) -> TokenClaims | None:
+    """Parse Container Apps Easy Auth `X-MS-CLIENT-PRINCIPAL` claims payload.
+
+    Ignores bare `X-MS-CLIENT-PRINCIPAL-ID` without a valid claims payload.
+    Callers must gate invocation behind `HttpMcpConfig.trust_easy_auth=True`.
+    """
+    encoded = ""
+    for k, v in headers.items():
+        if k.lower() == "x-ms-client-principal":
+            encoded = str(v).strip()
+            break
+    if not encoded:
+        return None
+    try:
+        raw = base64.b64decode(encoded, validate=True).decode("utf-8")
+        payload = json.loads(raw)
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    by_typ: dict[str, list[str]] = {}
+    for entry in payload.get("claims") or []:
+        if not isinstance(entry, dict):
+            continue
+        typ = entry.get("typ")
+        val = entry.get("val")
+        if isinstance(typ, str) and val is not None:
+            by_typ.setdefault(typ, []).append(str(val))
+
+    def _first(*types: str) -> str:
+        for t in types:
+            vals = by_typ.get(t)
+            if vals and vals[0].strip():
+                return vals[0].strip()
+        return ""
+
+    oid = _first("http://schemas.microsoft.com/identity/claims/objectidentifier", "oid")
+    if not oid:
+        return None
+    aud = _first("aud")
+    iss = _first("iss")
+    tid = _first("http://schemas.microsoft.com/identity/claims/tenantid", "tid")
+    azp = _first("azp", "appid")
+    scopes: set[str] = set()
+    for t in ("http://schemas.microsoft.com/identity/claims/scope", "scp"):
+        for val in by_typ.get(t, []):
+            scopes.update(tok for tok in val.split() if tok)
+    for t in ("http://schemas.microsoft.com/ws/2008/06/identity/claims/role", "roles"):
+        for val in by_typ.get(t, []):
+            tok = val.strip()
+            if tok:
+                scopes.add(tok)
+
+    now = float(now_ts if now_ts is not None else time.time())
+    exp_raw = _first("exp")
+    try:
+        exp = float(exp_raw) if exp_raw else now + 300.0
+    except ValueError:
+        return None
+    nbf_raw = _first("nbf")
+    try:
+        nbf = float(nbf_raw) if nbf_raw else 0.0
+    except ValueError:
+        return None
+
+    return TokenClaims(
+        aud=aud,
+        iss=iss,
+        tid=tid,
+        oid=oid,
+        azp=azp,
+        scopes=frozenset(scopes),
+        exp=exp,
+        nbf=nbf,
+        is_harness=False,
+    )
 
 
 class SessionManager:
@@ -185,6 +277,7 @@ class HttpMcpConfig:
     pre_auth_rpm: int = 60
     switch_position: str = "run"
     switch_unreadable: bool = False
+    trust_easy_auth: bool = False
 
 
 class HttpMcpState:
@@ -275,8 +368,12 @@ def make_http_handler(state: HttpMcpState):
 
             auth_hdr = (self.headers.get("Authorization") or "").strip()
             token = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+            claims: TokenClaims | None = None
             try:
-                claims = state.token_verifier(token) if token else None
+                if token:
+                    claims = state.token_verifier(token)
+                if claims is None and state.config.trust_easy_auth:
+                    claims = parse_easy_auth_principal(self.headers, now_ts=state.clock())
                 principal = validate_bearer_claims(
                     claims,
                     expected_aud=state.config.expected_aud,
@@ -287,7 +384,7 @@ def make_http_handler(state: HttpMcpState):
                 )
             except AuthError as err:
                 self._drain_small_body()
-                oid_for_log = claims.oid if token and claims and err.status != 401 else None
+                oid_for_log = claims.oid if claims and err.status != 401 else None
                 state.rejections.record(tool=tool_name, status=err.status, reason_code=err.reason_code, oid=oid_for_log)
                 self._send_json(err.status, {"error": err.reason_code, "message": err.detail})
                 return None
@@ -410,6 +507,10 @@ def make_http_handler(state: HttpMcpState):
             if not allowed:
                 return
 
+            if method == "tools/list":
+                self._send_json(200, {"jsonrpc": "2.0", "id": rpc_id, "result": {"tools": state.core.list_tools()}}, extra_headers=extra)
+                return
+
             if method == "tools/call":
                 tool_name = str(params.get("name") or "")
                 args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
@@ -473,12 +574,26 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     repo_root = resolve_repo_root()
     core = AvdSwarmMcpCore(repo_root=repo_root, egress_mode="redacted")
+    trust_easy_auth = os.environ.get("SWARM_MCP_TRUST_EASY_AUTH", "false").strip().lower() == "true"
+    harness_app_ids = frozenset(
+        item.strip() for item in os.environ.get("SWARM_MCP_HARNESS_APP_IDS", "").split(",") if item.strip()
+    )
+    allowed_origins = frozenset(
+        item.strip() for item in os.environ.get("SWARM_MCP_ALLOWED_ORIGINS", "").split(",") if item.strip()
+    )
+    raw_switch = os.environ.get("KILL_SWITCH_POSITION", "run").strip().lower()
+    switch_unreadable = raw_switch not in _VALID_SWITCH_POSITIONS
     cfg = HttpMcpConfig(
         expected_aud=os.environ.get("SWARM_MCP_AUD", "api://avd-swarm-mcp"),
         expected_iss=os.environ.get("SWARM_MCP_ISS", "https://login.microsoftonline.com/<tenant-id>/v2.0"),
         expected_tid=os.environ.get("SWARM_MCP_TID", "contoso-tid"),
         mcp_hostname=os.environ.get("SWARM_MCP_HOSTNAME", "mcp.contoso.example"),
+        harness_app_ids=harness_app_ids,
+        allowed_origins=allowed_origins,
         egress_mode="redacted",
+        switch_position=raw_switch if not switch_unreadable else "halt-all",
+        switch_unreadable=switch_unreadable,
+        trust_easy_auth=trust_easy_auth,
     )
     state = HttpMcpState(core=core, config=cfg)
     httpd = ThreadingHTTPServer(("0.0.0.0", args.port), make_http_handler(state))

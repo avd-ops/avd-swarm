@@ -23,6 +23,16 @@ param tenantId string = tenant().tenantId
 @description('Public hostname of avd-swarm-mcp (used to compute exact M365 widget origin).')
 param mcpHostname string = 'mcp.contoso.example'
 
+@description('Comma-separated Entra client app IDs treated as interactive-harness (isPerson: false).')
+param harnessAppIds string = ''
+
+@description('Comma-separated exact allowed CORS origins in addition to the computed M365 widget origin.')
+param allowedOrigins string = ''
+
+@description('Kill-switch position (run, halt-actions, halt-agents, halt-all).')
+@allowed(['run', 'halt-actions', 'halt-agents', 'halt-all'])
+param switchPosition string = 'run'
+
 @description('Short unique suffix.')
 param suffix string = take(uniqueString(resourceGroup().id), 6)
 
@@ -70,6 +80,10 @@ resource mcpApp 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'SWARM_MCP_ISS', value: openIdIssuer }
             { name: 'SWARM_MCP_TID', value: tenantId }
             { name: 'SWARM_MCP_HOSTNAME', value: mcpHostname }
+            { name: 'SWARM_MCP_TRUST_EASY_AUTH', value: 'true' }
+            { name: 'SWARM_MCP_HARNESS_APP_IDS', value: harnessAppIds }
+            { name: 'SWARM_MCP_ALLOWED_ORIGINS', value: allowedOrigins }
+            { name: 'KILL_SWITCH_POSITION', value: switchPosition }
             { name: 'APPINSIGHTS_DISABLED', value: 'true' }
           ]
           probes: [
@@ -110,5 +124,44 @@ resource mcpApp 'Microsoft.App/containerApps@2024-03-01' = {
   }
 }
 
+resource mcpAuth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = {
+  parent: mcpApp
+  name: 'current'
+  properties: {
+    platform: {
+      enabled: true
+    }
+    globalValidation: {
+      unauthenticatedClientAction: 'Return401'
+      excludedPaths: [
+        '/healthz'
+        '/.well-known/oauth-authorization-server'
+      ]
+    }
+    identityProviders: {
+      azureActiveDirectory: {
+        enabled: true
+        registration: {
+          openIdIssuer: openIdIssuer
+          clientId: swarmMcpAppId
+        }
+        validation: {
+          allowedAudiences: [
+            'api://${swarmMcpAppId}'
+            swarmMcpAppId
+          ]
+        }
+      }
+    }
+    login: {
+      tokenStore: {
+        enabled: false
+      }
+    }
+  }
+}
+
 output mcpUrl string = 'https://${mcpApp.properties.configuration.ingress.fqdn}'
+output mcpAppName string = mcpApp.name
+output mcpIdentityClientId string = mcpIdentity.properties.clientId
 output mcpIdentityPrincipalId string = mcpIdentity.properties.principalId
