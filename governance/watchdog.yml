@@ -17,6 +17,7 @@ switch:
     - sre-agent
     - foundry
     - claude-code
+    - interactive-harness
 
 thresholds:
   maxPlansProposedPerHour: 6

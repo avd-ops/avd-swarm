@@ -1,0 +1,53 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/copilot/plugin/v2.2/schema.json",
+  "schema_version": "v2.2",
+  "name_for_human": "AVD Workbench MCP",
+  "description_for_human": "Zero-write AVD posture, plan inspection, benchmark, brain, and evidence tools via hosted avd-swarm-mcp.",
+  "dynamic_discovery": false,
+  "functions": [
+    { "name": "avd_posture_get", "description": "Read post-exclusion estate posture and LA meters." },
+    { "name": "avd_blueprint_draft", "description": "Validate inert ARM .parameters.json and return draft PR bundle." },
+    { "name": "avd_plan_inspect", "description": "Evaluate change plan through governance gate checks." },
+    { "name": "avd_benchmark_compare", "description": "Compare paired A/B or ramp-to-knee benchmarks." },
+    { "name": "avd_brain_query", "description": "Query pinned read-only SQLite FTS5 Second Brain index." },
+    { "name": "avd_evidence_query", "description": "Inspect or run catalog Analytics-tier KQL query by ID." },
+    { "name": "avd_evidence_query_metered", "description": "Draft-only L2 proposal for Basic/Aux LA queries (0 GB default)." },
+    { "name": "avd_propose_change", "description": "Draft non-approvable change plan bundle." },
+    { "name": "avd_propose_playbook_run", "description": "Draft non-approvable playbook run proposal." },
+    { "name": "avd_status_get", "description": "Read kill-switch position, triage queue, and read-only L1 holds." },
+    { "name": "avd_budget_check", "description": "Read policy.yml budgetGate caps and local ledger summary." }
+  ],
+  "runtimes": [
+    {
+      "type": "RemoteMCPServer",
+      "spec": {
+        "url": "https://<swarm-mcp-host>/mcp",
+        "resource": "api://<swarm-mcp-app-id>",
+        "dcr_enabled": false,
+        "auth": {
+          "type": "OAuthPluginVault",
+          "reference_id": "avd-swarm-mcp-oauth",
+          "flow": "authorization_code",
+          "pkce": "S256",
+          "scopes": [
+            "api://<swarm-mcp-app-id>/Mcp.Tools.Harness.Read",
+            "api://<swarm-mcp-app-id>/Mcp.Tools.Harness.Propose"
+          ]
+        }
+      },
+      "run_for_functions": [
+        "avd_posture_get",
+        "avd_blueprint_draft",
+        "avd_plan_inspect",
+        "avd_benchmark_compare",
+        "avd_brain_query",
+        "avd_evidence_query",
+        "avd_evidence_query_metered",
+        "avd_propose_change",
+        "avd_propose_playbook_run",
+        "avd_status_get",
+        "avd_budget_check"
+      ]
+    }
+  ]
+}
