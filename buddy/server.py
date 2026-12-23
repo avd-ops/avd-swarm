@@ -13,9 +13,12 @@ Serves:
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import mimetypes
 import os
+import secrets
 import sys
 import urllib.error
 import urllib.parse
@@ -28,13 +31,13 @@ from typing import Any, Callable
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-if str(ROOT / "scripts") not in sys.path:
-    sys.path.insert(0, str(ROOT / "scripts"))
+for _p in (ROOT, ROOT / "scripts", ROOT / "mcp_server", ROOT / "gate"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 import build_buddy_icons  # noqa: E402
 import voice_check  # noqa: E402
+from avd_swarm_mcp import tools as mcp_tools  # noqa: E402
 from buddy import assistant_router  # noqa: E402
 from buddy import transcript_store  # noqa: E402
 
@@ -44,16 +47,37 @@ VOICE_SETTINGS_PATH = ROOT / "governance/buddy-voice.yml"
 CSP_HEADER = (
     "default-src 'self'; "
     "connect-src 'self'; "
-    "img-src 'self' data:; "
+    "img-src 'self'; "
     "style-src 'self'; "
     "script-src 'self'; "
     "font-src 'self'; "
+    "worker-src 'self'; "
+    "manifest-src 'self'; "
+    "object-src 'none'; "
     "frame-ancestors 'none'; "
     "base-uri 'none'; "
-    "form-action 'self'"
+    "form-action 'self'; "
+    "require-trusted-types-for 'script'; "
+    "trusted-types default"
 )
 REFERRER_POLICY = "no-referrer"
-PERMISSIONS_POLICY = "camera=(), microphone=(self), geolocation=()"
+PERMISSIONS_POLICY = (
+    "camera=(), microphone=(self), geolocation=()"
+    if os.environ.get("BUDDY_ALLOW_VOICE", "false").lower() == "true"
+    else "camera=(), microphone=(), geolocation=()"
+)
+
+SLASH_COMMAND_TABS = {
+    "/assess": "posture",
+    "/deploy": "posture",
+    "/triage": "posture",
+    "/benchmark": "posture",
+    "/optimize": "posture",
+    "/redteam": "plan",
+    "/cost": "posture",
+    "/why": "evidence",
+    "/halt": "plan",
+}
 
 VALID_HALT_POSITIONS = ("halt-actions", "halt-agents", "halt-all")
 SWITCH_MEANINGS = {
@@ -182,9 +206,16 @@ class BuddyState:
         remediate_dir: Path | None = None,
         learn_search: bool | None = None,
         learn_opener: Callable[..., Any] | None = None,
+        enforce_csrf: bool = False,
+        vault_dir: Path | None = None,
+        switch_file: Path | None = None,
+        runtime_tier: str = "demo",
     ) -> None:
         self.require_easy_auth = require_easy_auth
         self.sim_mode = sim_mode
+        self.enforce_csrf = enforce_csrf
+        self.runtime_tier = runtime_tier
+        self._csrf_secret = secrets.token_bytes(32)
         self.switch_position = switch_position
         self.token_spend_usd = token_spend_usd
         self.token_cap_usd = token_cap_usd
@@ -198,7 +229,14 @@ class BuddyState:
         self.triage_cfg = assistant_router.load_yaml_safe(ROOT / "governance/assistant-triage.yml")
         self.prices_cfg = assistant_router.load_yaml_safe(ROOT / "governance/model-prices.yml")
         self.index_cfg = assistant_router.load_yaml_safe(ROOT / "governance/assistant-index.yml")
+        self.policy_cfg = assistant_router.load_yaml_safe(ROOT / "governance/policy.yml")
         self.snippet_allowlist = assistant_router.load_snippet_allowlist(ROOT)
+        self.mcp_core = mcp_tools.AvdSwarmMcpCore(
+            repo_root=ROOT,
+            vault_dir=vault_dir,
+            switch_file=switch_file,
+            egress_mode="redacted",
+        )
         brain_sha = str(
             (self.index_cfg.get("sources") or {}).get("avd-second-brain", {}).get("pinned_sha", "0000000")
         )
@@ -270,6 +308,109 @@ class BuddyState:
                 }
             ],
         }
+
+    def issue_csrf_token(self, principal_oid: str) -> str:
+        msg = f"avd-csrf:{principal_oid or 'anonymous'}".encode("utf-8")
+        return hmac.new(self._csrf_secret, msg, hashlib.sha256).hexdigest()
+
+    def verify_csrf_token(self, principal_oid: str, token: str) -> bool:
+        if not token:
+            return False
+        expected = self.issue_csrf_token(principal_oid)
+        return hmac.compare_digest(expected, str(token).strip())
+
+    def binding_cap_summary(self, mode: str = "chief_of_staff") -> dict[str, Any]:
+        mode_cfg = assistant_router.resolve_mode_model_config(mode, self.prices_cfg) or {}
+        mode_cap = float(mode_cfg.get("daily_cap_usd", 0.25))
+        spent_mode = round(sum(v for k, v in self.assistant_daily_spend_usd.items() if k.endswith(f":{mode}")), 2)
+        pending_res = 0.0
+        remaining_mode = round(max(0.0, mode_cap - spent_mode - pending_res), 2)
+        budget_gate = self.policy_cfg.get("budgetGate") or {}
+        return {
+            "mode": mode,
+            "modeDailyCapUsd": mode_cap,
+            "modeSpentUsd": spent_mode,
+            "pendingReservationsUsd": pending_res,
+            "bindingRemainingUsd": remaining_mode,
+            "azurePerRunCapUsd": float(budget_gate.get("perRunCapUsd", 20.0)),
+            "azureMonthlyCapUsd": float(budget_gate.get("monthlyCapUsd", 150.0)),
+        }
+
+    def build_artifact(self, kind: str) -> dict[str, Any]:
+        """Build a schema-validated, Ghost-Trap-excluded 0-token artifact via shared avd_swarm_mcp core."""
+        if kind == "posture":
+            res = self.mcp_core.call_tool("avd_posture_get", {"maxRows": 200})
+            env = res["structuredContent"]
+            if self.mcp_core.vault_dir is None:
+                # Populate demo posture rows using existing Contoso estate status when no vault is attached.
+                payload = env["payload"]
+                payload["planes"] = [
+                    {
+                        "id": str(p.get("id", "azure")),
+                        "status": "ok" if p.get("status") == "pass" else "warn",
+                        "gapCount": int(p.get("warn", 0)) + int(p.get("fail", 0)),
+                    }
+                    for p in (self.estate_status.get("planes") or [])
+                ]
+                payload["poolSummaries"] = [
+                    {
+                        "poolRef": str(hp.get("id", "hp-pooled-01")),
+                        "hostCount": int(hp.get("hostsTotal", 0)),
+                        "healthyCount": int(hp.get("hostsAvailable", 0)),
+                        "activeSessions": int(hp.get("activeSessions", 0)),
+                        "status": "healthy",
+                    }
+                    for hp in (self.estate_status.get("hostPools") or [])
+                ]
+                payload["poolCount"] = len(payload["poolSummaries"])
+                payload["activeL1Quarantines"] = [
+                    {
+                        "hostRef": "sh-pooled-05",
+                        "readOnly": True,
+                        "revertCountdownSeconds": 720,
+                        "autoscaleDoubleBillingRisk": True,
+                        "l3ChecklistRef": "l3-sec-hold-01",
+                    }
+                ]
+                payload["quarantineCount"] = 1
+                self.mcp_core.schemas.validate_envelope(env)
+            return env
+        if kind == "plan":
+            plan_doc = {
+                "planId": DEFAULT_FIXTURE_PLAN["planId"],
+                "action": "host.restart-agent",
+                "cloud": "commercial",
+                "targetSurface": "avd",
+                "evidence": [{"factId": "c11.sessionHosts.status@hp-3fa2c1d0"}],
+                "why": {"kind": "fix", "decision": "dec-0047"},
+                "rollback": {"restoreAllowNewSession": True},
+                "preconditionState": {
+                    "targetDigest": "sh-pooled-03-digest",
+                    "allowNewSession": True,
+                    "heartbeatFresh": True,
+                    "activeSessions": 0,
+                    "recentConnectionsInWindow": False,
+                    "powerLocked": False,
+                    "scalingExcluded": False,
+                    "powerState": "running",
+                    "availableHostsAfterAction": 3,
+                    "requiredAvailableHostsFloor": 2,
+                    "inFlightPlanOnPool": None,
+                    "serviceHealthClear": True,
+                },
+            }
+            return self.mcp_core.call_tool("avd_plan_inspect", {"plan": plan_doc})["structuredContent"]
+        if kind == "evidence":
+            res = self.mcp_core.call_tool("avd_evidence_query", {"queryId": "wvd-agent-health-latest-7d"})
+            env = res["structuredContent"]
+            met = self.mcp_core.call_tool(
+                "avd_evidence_query_metered",
+                {"queryId": "wvd-session-diagnostics-basic-24h"},
+            )["structuredContent"]["payload"]["queries"][0]
+            env["payload"]["queries"].append(met)
+            self.mcp_core.schemas.validate_envelope(env)
+            return env
+        raise ValueError(f"Unknown artifact kind: {kind!r}")
 
     def _get_agent_token(self) -> str:
         if self.token_provider is not None:
@@ -695,7 +836,9 @@ class BuddyState:
         *,
         assistant_mode: str = "buddy",
     ) -> dict[str, Any]:
-        q_lower = question.lower()
+        q_lower = question.lower().strip()
+        cmd_token = q_lower.split(" ", 1)[0]
+        artifact_tab = SLASH_COMMAND_TABS.get(cmd_token)
         events: set[str] = set()
         server_events = self._server_events()
         plan: dict[str, Any] | None = None
@@ -703,7 +846,40 @@ class BuddyState:
         mode_block: dict[str, Any] | None = None
         source_badge = "0 tokens · rule-based"
 
-        if assistant_mode == "chief_of_staff":
+        if cmd_token in SLASH_COMMAND_TABS:
+            trace = [
+                "Stage 0: deterministic slash router (0 tokens)",
+                f"Artifact pane: {artifact_tab}",
+                "Prompt Shields: skipped (no Stage 3 call)",
+            ]
+            if cmd_token == "/halt":
+                answer = (
+                    "Emergency halt stays person-initiated: open Status & kill switch to trip `halt-actions`, "
+                    "`halt-agents`, or `halt-all` with re-typed confirmation. No reset button exists in the UI."
+                )
+                events.add("kill-switch")
+            elif cmd_token == "/redteam":
+                plan = DEFAULT_FIXTURE_PLAN
+                events.update({"plan-shown", "approval-pending"})
+                audit = assistant_router.audit_plan_static(plan)
+                answer = audit["footer"]
+                mode_block = {"kind": "red_team", **audit}
+            elif cmd_token == "/cost":
+                cap = self.binding_cap_summary(assistant_mode)
+                answer = (
+                    f"Binding mode cap remaining: ${cap['bindingRemainingUsd']:.2f} of ${cap['modeDailyCapUsd']:.2f}/day "
+                    f"(Azure budgetGate: ${cap['azurePerRunCapUsd']:.0f}/run, ${cap['azureMonthlyCapUsd']:.0f}/mo)."
+                )
+            elif cmd_token == "/why":
+                hits = self.brain_index.search(q_lower[len("/why"):].strip() or "0047")
+                top = hits[0] if hits else None
+                answer = f"{top['title']}: {top['summary']}" if top else "Open the Evidence tab to inspect pinned decision lineage."
+            else:
+                answer = f"Opened {artifact_tab} artifact view for `{cmd_token}` at 0 tokens (deterministic Layer 0 read)."
+            citations = [{"id": f"slash-{cmd_token[1:]}", "label": f"Deterministic handler {cmd_token} (0 tokens)"}]
+            learn_links: list[dict[str, str]] = []
+            raw_aside = None
+        elif assistant_mode == "chief_of_staff":
             status_snapshot = {
                 "switchPosition": self.switch_position,
                 "switchMeaning": SWITCH_MEANINGS.get(self.switch_position, ""),
@@ -872,6 +1048,8 @@ class BuddyState:
             "aside": final_aside,
             "plan": plan,
             "modeBlock": mode_block,
+            "artifactTab": artifact_tab,
+            "trace": locals().get("trace") or ["Stage 0: scope gate passed (0 tokens)", "Stage 1: deterministic handler (0 tokens)"],
             "status": "completed",
         }
         self.turns[turn_id] = turn_obj
@@ -908,13 +1086,55 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
             if principal:
                 return principal
             if state.require_easy_auth:
+                if self.command == "POST":
+                    self._drain_small_body()
                 self._send_json(401, {"error": "unauthenticated", "loginUrl": "/.auth/login/aad"})
                 return None
             return {"oid": "sim-operator", "name": "operator@contoso.com"}
 
+        def _drain_small_body(self) -> None:
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except ValueError:
+                return
+            if 0 < length <= 65536:
+                self.rfile.read(length)
+
+        def _check_origin_and_csrf(self, principal: dict[str, str], *, require_csrf: bool) -> bool:
+            origin = self.headers.get("Origin")
+            host = (self.headers.get("Host") or "").strip()
+            if origin is not None:
+                origin_val = origin.strip()
+                if not origin_val or origin_val.lower() == "null":
+                    self._drain_small_body()
+                    self._send_json(403, {"error": "origin-rejected"})
+                    return False
+                parsed_orig = urllib.parse.urlsplit(origin_val)
+                if parsed_orig.scheme not in ("http", "https") or not parsed_orig.netloc or parsed_orig.netloc.lower() != host.lower():
+                    self._drain_small_body()
+                    self._send_json(403, {"error": "origin-mismatch"})
+                    return False
+            elif require_csrf:
+                self._drain_small_body()
+                self._send_json(403, {"error": "origin-required"})
+                return False
+
+            if require_csrf:
+                csrf_hdr = (self.headers.get("X-AVD-CSRF") or "").strip()
+                if not state.verify_csrf_token(principal.get("oid", ""), csrf_hdr):
+                    self._drain_small_body()
+                    self._send_json(403, {"error": "csrf-invalid"})
+                    return False
+            return True
+
         def do_GET(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)
             path = parsed.path
+
+            # Explicitly block /.auth/me exposure (workbench-spec.md section 6, tokenStore: false).
+            if path == "/.auth/me" or path.startswith("/.auth/me/"):
+                self._send_json(403, {"error": "auth-me-blocked"})
+                return
 
             if path == "/api/status":
                 if state.switch_position == "halt-all":
@@ -931,6 +1151,9 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                         "switchMeaning": SWITCH_MEANINGS.get(state.switch_position, ""),
                         "tokenSpendUsd": state.token_spend_usd,
                         "tokenCapUsd": state.token_cap_usd,
+                        "bindingCap": state.binding_cap_summary("chief_of_staff"),
+                        "csrfToken": state.issue_csrf_token(principal.get("oid", "")),
+                        "runtimeTier": state.runtime_tier,
                         "operator": principal["name"],
                         "simMode": state.sim_mode,
                         "waitingItems": [
@@ -944,6 +1167,20 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                         "estate": state.estate_status,
                     },
                 )
+                return
+
+            if path.startswith("/api/artifacts/"):
+                if state.switch_position == "halt-all":
+                    self._send_json(503, {"error": "halt-all"})
+                    return
+                principal = self._require_principal()
+                if principal is None:
+                    return
+                art_kind = path.split("/api/artifacts/", 1)[1].strip("/")
+                if art_kind not in ("posture", "plan", "evidence"):
+                    self._send_json(404, {"error": "artifact-not-found"})
+                    return
+                self._send_json(200, state.build_artifact(art_kind), no_store=True)
                 return
 
             if path == "/api/history":
@@ -991,7 +1228,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(200, {"turnId": turn_id, "done": done, "nextAfter": after + 1, "turn": turn_obj})
                 return
 
-            if path in ("/api/switch/trip", "/trip", "/switch/trip"):
+            if path in ("/api/switch/trip", "/trip", "/switch/trip", "/api/logout", "/api/feedback"):
                 body = json.dumps({"error": "method-not-allowed", "allowed": ["POST"]}).encode("utf-8")
                 self.send_response(405)
                 self._send_security_headers()
@@ -1045,12 +1282,35 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
             parsed = urllib.parse.urlsplit(self.path)
             path = parsed.path
 
+            if path == "/.auth/me" or path.startswith("/.auth/me/"):
+                self._drain_small_body()
+                self._send_json(403, {"error": "auth-me-blocked"})
+                return
+
             if state.switch_position == "halt-all":
+                self._drain_small_body()
                 self._send_json(503, {"error": "halt-all", "message": "avd-buddy can't reach its service."})
                 return
 
             principal = self._require_principal()
             if principal is None:
+                return
+
+            if not self._check_origin_and_csrf(principal, require_csrf=state.enforce_csrf):
+                return
+
+            if path == "/api/logout":
+                self._drain_small_body()
+                body = json.dumps({"loggedOut": True}).encode("utf-8")
+                self.send_response(200)
+                self._send_security_headers()
+                self.send_header("Clear-Site-Data", '"cache", "storage"')
+                self.send_header("Set-Cookie", "avd_wb_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
                 return
 
             length = int(self.headers.get("Content-Length", "0") or "0")
@@ -1144,6 +1404,8 @@ def main(argv: list[str]) -> int:
     state = BuddyState(
         require_easy_auth=require_auth,
         sim_mode=sim_mode,
+        enforce_csrf=os.environ.get("BUDDY_ENFORCE_CSRF", "true").lower() == "true",
+        runtime_tier="hosted" if require_auth else "demo",
         switch_position=switch_pos,
         token_cap_usd=cap_usd,
         agent_api_url=os.environ.get("AGENT_API_URL", ""),

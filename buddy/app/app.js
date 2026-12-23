@@ -1268,7 +1268,7 @@
     }
     const startersEl = document.getElementById("starter-prompts");
     if (startersEl && Array.isArray(meta.starters)) {
-      startersEl.innerHTML = "";
+      startersEl.replaceChildren();
       for (const promptText of meta.starters) {
         const b = document.createElement("button");
         b.type = "button";
@@ -1381,9 +1381,13 @@
     }
 
     try {
+      const postHeaders = { "Content-Type": "application/json" };
+      if (state.status && state.status.csrfToken) {
+        postHeaders["X-AVD-CSRF"] = state.status.csrfToken;
+      }
       const startRes = await fetch("/api/turns", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: postHeaders,
         body: JSON.stringify({
           question: trimmed,
           mode: currentMode,
@@ -1468,9 +1472,13 @@
     }
 
     try {
+      const tripHeaders = { "Content-Type": "application/json" };
+      if (state.status && state.status.csrfToken) {
+        tripHeaders["X-AVD-CSRF"] = state.status.csrfToken;
+      }
       const res = await fetch("/api/switch/trip", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: tripHeaders,
         body: JSON.stringify({
           position: targetPosition,
           confirm: confirmationText.trim()
@@ -1525,6 +1533,15 @@
       }
     }
     if (!state.simMode) {
+      const loHeaders = { "Content-Type": "application/json" };
+      if (state.status && state.status.csrfToken) {
+        loHeaders["X-AVD-CSRF"] = state.status.csrfToken;
+      }
+      try {
+        await fetch("/api/logout", { method: "POST", headers: loHeaders });
+      } catch (_err) {
+        // Ignore network error during logout cleanup
+      }
       window.location.assign("/.auth/logout");
       return;
     }
@@ -1629,8 +1646,19 @@
     if (!("serviceWorker" in navigator) || window.location.protocol === "file:") {
       return;
     }
+    let swUrl = "sw.js";
+    if (window.trustedTypes && typeof window.trustedTypes.createPolicy === "function") {
+      try {
+        const policy = window.trustedTypes.defaultPolicy || window.trustedTypes.createPolicy("default", {
+          createScriptURL: (url) => (url === "sw.js" ? url : "")
+        });
+        swUrl = policy.createScriptURL("sw.js");
+      } catch (_err) {
+        return;
+      }
+    }
     navigator.serviceWorker
-      .register("sw.js")
+      .register(swUrl)
       .then((reg) => {
         if (reg.waiting) {
           state.waitingServiceWorker = reg.waiting;
