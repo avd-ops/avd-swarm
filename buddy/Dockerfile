@@ -13,7 +13,12 @@ COPY governance/buddy-voice.yml /app/governance/buddy-voice.yml
 COPY governance/assistant-triage.yml /app/governance/assistant-triage.yml
 COPY governance/model-prices.yml /app/governance/model-prices.yml
 COPY governance/assistant-index.yml /app/governance/assistant-index.yml
+COPY governance/policy.yml /app/governance/policy.yml
+COPY governance/compliance.yml /app/governance/compliance.yml
 COPY catalog/ /app/catalog/
+COPY contracts/ /app/contracts/
+COPY gate/ /app/gate/
+COPY mcp_server/ /app/mcp_server/
 COPY scripts/voice_check.py /app/scripts/voice_check.py
 COPY scripts/build_buddy_icons.py /app/scripts/build_buddy_icons.py
 COPY buddy/ /app/buddy/

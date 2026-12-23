@@ -1401,10 +1401,11 @@ def main(argv: list[str]) -> int:
     sim_mode = os.environ.get("BUDDY_SIM_MODE", "true").lower() == "true"
     switch_pos = os.environ.get("KILL_SWITCH_POSITION", "run")
     cap_usd = float(os.environ.get("TOKEN_SPEND_CAP_USD", "15.0"))
+    default_enforce_csrf = "true" if require_auth else "false"
     state = BuddyState(
         require_easy_auth=require_auth,
         sim_mode=sim_mode,
-        enforce_csrf=os.environ.get("BUDDY_ENFORCE_CSRF", "true").lower() == "true",
+        enforce_csrf=os.environ.get("BUDDY_ENFORCE_CSRF", default_enforce_csrf).lower() == "true",
         runtime_tier="hosted" if require_auth else "demo",
         switch_position=switch_pos,
         token_cap_usd=cap_usd,

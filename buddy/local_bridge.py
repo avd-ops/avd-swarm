@@ -181,14 +181,34 @@ def make_local_handler(bridge: LocalBridgeState):
                         return
                     rel = urllib.parse.unquote(path[len("/api/local/vault/"):])
                     try:
-                        data = confinement.read_confined_text(bridge.vault_dir, rel)
+                        parts = confinement.validate_relative_path(rel)
+                        matched_parts: list[str] = []
+                        cur_dir = bridge.vault_dir
+                        for idx, part in enumerate(parts):
+                            matched_name: str | None = None
+                            is_last = idx == len(parts) - 1
+                            with os.scandir(cur_dir) as entries:
+                                for entry in entries:
+                                    if entry.name == part:
+                                        if entry.is_symlink():
+                                            raise confinement.PathConfinementError(f"Symlink refused: {entry.name!r}")
+                                        if not is_last and not entry.is_dir(follow_symlinks=False):
+                                            raise FileNotFoundError(entry.name)
+                                        matched_name = entry.name
+                                        break
+                            if matched_name is None:
+                                raise FileNotFoundError(part)
+                            matched_parts.append(matched_name)
+                            cur_dir = cur_dir / matched_name
+                        safe_rel = "/".join(matched_parts)
+                        data = confinement.read_confined_text(bridge.vault_dir, safe_rel)
                     except FileNotFoundError:
                         self._send_local_json(404, {"error": "not-found"})
                         return
                     except confinement.PathConfinementError as exc:
                         self._send_local_json(403, {"error": "path-confined", "detail": str(exc)})
                         return
-                    self._send_local_json(200, {"path": rel, "content": data})
+                    self._send_local_json(200, {"path": safe_rel, "content": data})
                     return
             super().do_GET()
 
