@@ -257,6 +257,8 @@ def _posix_walk_dir_fd(root_fd: int, dir_parts: tuple[str, ...], *, create: bool
         return cur_fd
     except Exception as exc:
         os.close(cur_fd)
+        if isinstance(exc, FileNotFoundError):
+            raise
         if isinstance(exc, OSError):
             raise PathConfinementError(f"Unsafe directory traversal refused: {exc}") from exc
         raise

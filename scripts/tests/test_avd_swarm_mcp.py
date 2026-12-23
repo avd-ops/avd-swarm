@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import importlib.util
 import io
@@ -395,6 +396,24 @@ class AvdSwarmMcpPhaseATests(unittest.TestCase):
         self.assertEqual(confinement._strip_win_extended_prefix("\\\\?\\C:\\vault\\a.json"), "C:\\vault\\a.json")
         with self.assertRaises(confinement.PathConfinementError):
             confinement._strip_win_extended_prefix("\\\\?\\UNC\\server\\share\\a.json")
+
+        # POSIX dir walk preserves FileNotFoundError for optional missing subdirs
+        # while converting symlink/loop/access OSError into PathConfinementError.
+        with mock.patch.object(os, "dup", return_value=99), mock.patch.object(os, "close") as mock_close:
+            with (
+                mock.patch.object(os, "open", side_effect=FileNotFoundError(errno.ENOENT, "No such file or directory", "estate")),
+                self.assertRaises(FileNotFoundError),
+            ):
+                confinement._posix_walk_dir_fd(10, ("estate",), create=False)
+            mock_close.assert_called_with(99)
+
+            mock_close.reset_mock()
+            with (
+                mock.patch.object(os, "open", side_effect=OSError(errno.ELOOP, "Too many levels of symbolic links", "estate")),
+                self.assertRaises(confinement.PathConfinementError),
+            ):
+                confinement._posix_walk_dir_fd(10, ("estate",), create=False)
+            mock_close.assert_called_with(99)
 
         # Hardlink escape rejected on confined read.
         orig = self.vault / "orig.json"
