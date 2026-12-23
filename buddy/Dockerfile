@@ -17,6 +17,7 @@ COPY governance/buddy-voice.yml /app/governance/buddy-voice.yml
 COPY governance/assistant-triage.yml /app/governance/assistant-triage.yml
 COPY governance/model-prices.yml /app/governance/model-prices.yml
 COPY governance/assistant-index.yml /app/governance/assistant-index.yml
+COPY governance/answers.yml /app/governance/answers.yml
 COPY governance/policy.yml /app/governance/policy.yml
 COPY governance/compliance.yml /app/governance/compliance.yml
 COPY catalog/ /app/catalog/

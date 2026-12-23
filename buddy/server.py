@@ -20,6 +20,7 @@ import mimetypes
 import os
 import secrets
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -230,6 +231,10 @@ class BuddyState:
         self.prices_cfg = assistant_router.load_yaml_safe(ROOT / "governance/model-prices.yml")
         self.index_cfg = assistant_router.load_yaml_safe(ROOT / "governance/assistant-index.yml")
         self.policy_cfg = assistant_router.load_yaml_safe(ROOT / "governance/policy.yml")
+        self.answers_cfg = assistant_router.load_yaml_safe(ROOT / "governance/answers.yml")
+        self._trip_timestamps: dict[str, list[float]] = {}
+        self.pending_reservations_usd = 0.0
+        self.trip_audit_log: list[dict[str, str]] = []
         self.snippet_allowlist = assistant_router.load_snippet_allowlist(ROOT)
         self.mcp_core = mcp_tools.AvdSwarmMcpCore(
             repo_root=ROOT,
@@ -323,12 +328,14 @@ class BuddyState:
         mode_cfg = assistant_router.resolve_mode_model_config(mode, self.prices_cfg) or {}
         mode_cap = float(mode_cfg.get("daily_cap_usd", 0.25))
         spent_mode = round(sum(v for k, v in self.assistant_daily_spend_usd.items() if k.endswith(f":{mode}")), 2)
-        pending_res = 0.0
+        pending_res = round(max(0.0, float(self.pending_reservations_usd)), 4)
+        operator_total_cap = float((self.answers_cfg or {}).get("operator_daily_total_cap_usd", 1.40))
         remaining_mode = round(max(0.0, mode_cap - spent_mode - pending_res), 2)
         budget_gate = self.policy_cfg.get("budgetGate") or {}
         return {
             "mode": mode,
             "modeDailyCapUsd": mode_cap,
+            "operatorTotalCapUsd": operator_total_cap,
             "modeSpentUsd": spent_mode,
             "pendingReservationsUsd": pending_res,
             "bindingRemainingUsd": remaining_mode,
@@ -410,6 +417,45 @@ class BuddyState:
             env["payload"]["queries"].append(met)
             self.mcp_core.schemas.validate_envelope(env)
             return env
+        if kind == "deploy":
+            res = self.mcp_core.call_tool(
+                "avd_blueprint_draft",
+                {
+                    "parametersFilePath": "parameters/demo-eus2.parameters.json",
+                    "parameters": {
+                        "location": {"value": "eastus2"},
+                        "hostPoolName": {"value": "hp-demo-eus2"},
+                        "vmCount": {"value": 2},
+                    },
+                    "cloudEnvironment": "commercial",
+                    "skuName": "Standard_D4s_v5",
+                    "region": "eastus2",
+                    "hoursPerDay": 10,
+                    "vmCount": 2,
+                },
+            )
+            return res["structuredContent"]
+        if kind == "benchmark":
+            res = self.mcp_core.call_tool(
+                "avd_benchmark_compare",
+                {
+                    "curveMode": "paired-ab",
+                    "source": "synthetic",
+                    "environment": "lab",
+                    "attemptedSteps": 20,
+                    "completedSteps": 20,
+                    "timeoutCount": 0,
+                    "maxRetries": 0,
+                    "costSettled": True,
+                    "pilotDiffs": [-120.0, -95.0, -110.0, -105.0, -115.0],
+                    "confirmatoryDiffs": [-100.0, -108.0, -102.0, -98.0, -112.0],
+                    "mde": 50.0,
+                    "alpha": 0.05,
+                    "comparisonCount": 1,
+                    "budgetMaxPairs": 10,
+                },
+            )
+            return res["structuredContent"]
         raise ValueError(f"Unknown artifact kind: {kind!r}")
 
     def _get_agent_token(self) -> str:
@@ -1082,15 +1128,16 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
             self.wfile.write(body)
 
         def _require_principal(self) -> dict[str, str] | None:
+            if not state.require_easy_auth:
+                # Ignore client-supplied X-MS-* headers when Easy Auth is not enforcing them.
+                return {"oid": "sim-operator", "name": "operator@contoso.com"}
             principal = parse_client_principal(dict(self.headers))
             if principal:
                 return principal
-            if state.require_easy_auth:
-                if self.command == "POST":
-                    self._drain_small_body()
-                self._send_json(401, {"error": "unauthenticated", "loginUrl": "/.auth/login/aad"})
-                return None
-            return {"oid": "sim-operator", "name": "operator@contoso.com"}
+            if self.command == "POST":
+                self._drain_small_body()
+            self._send_json(401, {"error": "unauthenticated", "loginUrl": "/.auth/login/aad"})
+            return None
 
         def _drain_small_body(self) -> None:
             try:
@@ -1181,7 +1228,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 if principal is None:
                     return
                 art_kind = path.split("/api/artifacts/", 1)[1].strip("/")
-                if art_kind not in ("posture", "plan", "evidence"):
+                if art_kind not in ("posture", "plan", "evidence", "deploy", "benchmark"):
                     self._send_json(404, {"error": "artifact-not-found"})
                     return
                 self._send_json(200, state.build_artifact(art_kind), no_store=True)
@@ -1374,6 +1421,12 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
             if path == "/api/switch/trip":
                 position = str(body.get("position", "")).strip()
                 confirm = str(body.get("confirm", "")).strip()
+                op_oid = principal.get("oid", "anonymous")
+                now_ts = time.monotonic()
+                recent = [ts for ts in state._trip_timestamps.get(op_oid, []) if now_ts - ts < 60.0]
+                if len(recent) >= 5:
+                    self._send_json(429, {"error": "trip-rate-limited"})
+                    return
                 # Governance section 2.3 & buddy-app.md section 3: can trip to halt positions only, never reset to 'run'.
                 if position not in VALID_HALT_POSITIONS:
                     self._send_json(400, {"error": "invalid-halt-position", "allowed": list(VALID_HALT_POSITIONS)})
@@ -1381,7 +1434,12 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 if confirm != position:
                     self._send_json(400, {"error": "confirmation-mismatch"})
                     return
+                recent.append(now_ts)
+                state._trip_timestamps[op_oid] = recent
                 state.switch_position = position
+                state.trip_audit_log.append(
+                    {"requestedBy": principal["name"], "oid": op_oid, "position": position}
+                )
                 state.trip_agent_api_stop(position, principal)
                 self._send_json(
                     200,
@@ -1389,6 +1447,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                         "switchPosition": state.switch_position,
                         "switchMeaning": SWITCH_MEANINGS[position],
                         "trippedBy": principal["name"],
+                        "requestedBy": principal["name"],
                     },
                 )
                 return
