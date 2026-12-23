@@ -3517,6 +3517,50 @@
       "evidences": []
     },
     {
+      "id": "intake.licenseTier",
+      "tier": "intake",
+      "contract": "C19",
+      "path": "/licenseTier",
+      "grain": "estate",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "intake.licenseSku",
+      "tier": "intake",
+      "contract": "C19",
+      "path": "/licenseSku",
+      "grain": "estate",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "intake.infraPosture",
+      "tier": "intake",
+      "contract": "C19",
+      "path": "/infraPosture",
+      "grain": "estate",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "intake.thirdPartySubstitutes",
+      "tier": "intake",
+      "contract": "C19",
+      "path": "/thirdPartySubstitutes",
+      "grain": "estate",
+      "unit": "list",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
       "id": "intake.computeCommitments",
       "tier": "intake",
       "contract": "C19",
