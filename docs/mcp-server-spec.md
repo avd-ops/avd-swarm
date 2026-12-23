@@ -11,12 +11,12 @@
 
 ## 1. Purpose & Relationship to Existing Specs
 
-**`avd-swarm-mcp`** lets an operator run the AVD Workbench lifecycle—Assess -> Deploy (inert `.parameters.json` / inline draft PR bundles) -> Operate/Triage -> Benchmark & Optimize -> Second Brain—from inside their **MCP harness of choice** (**Antigravity, Claude Desktop, Claude Code, Codex, OpenCode, VS Code, Cursor**).
+**`avd-swarm-mcp`** lets an operator run the AVD Workbench lifecycle—Assess -> Deploy (inert `.parameters.json` / inline draft PR bundles) -> Operate/Triage -> Benchmark & Optimize -> Second Brain—from inside their **MCP harness of choice** (**Antigravity, Claude Desktop, Claude Code, Codex, OpenCode, VS Code, Cursor, GitHub Copilot, Microsoft 365 Copilot**).
 
 - **Exact mutation invariant:** **Zero Azure control- or data-plane mutations and zero L1 containment triggers on either transport.** Bounded state writes occur *only* for proposal records: immutable Plan Store writes (Hosted, performed exclusively by `agent_api` `propose_change` — **never** by the MCP server Managed Identity) or non-approvable local L2 bundles (`stdio`, confined output dir or in-memory return).
 - **Server enforces; MCP annotations are advisory.** Some harnesses ignore `structuredContent`, annotations, or warnings; every boundary below is enforced server-side.
 - **Companion UI spec:** [`workbench-spec.md`](workbench-spec.md) (shared executable JSON Schemas, L0–L3 oversight, out-of-band L2 gates).
-- **Platform ADR:** [`avd-ops` Decision 0055](https://github.com/avd-ops/avd-ops/blob/main/docs/knowledge/decisions/0055-avd-workbench-single-pane-of-glass.md) (proposed).
+- **Platform ADRs:** [`avd-ops` Decision 0055](https://github.com/avd-ops/avd-ops/blob/main/docs/knowledge/decisions/0055-avd-workbench-single-pane-of-glass.md) (proposed) and [`avd-ops` Decision 0057](https://github.com/avd-ops/avd-ops/blob/main/docs/knowledge/decisions/0057-m365-copilot-tier1-integration.md) (proposed; companion spec [`m365-copilot-integration-spec.md`](https://github.com/avd-ops/avd-ops/blob/main/docs/m365-copilot-integration-spec.md)).
 - **Existing foundation:** [`core-and-adapters.md`](core-and-adapters.md) §3.5 (`WP4`), [`spikes/s1a/agent_api/mcp_tool_server.py`](../spikes/s1a/agent_api/mcp_tool_server.py), [`governance/mcp-callers.yml`](../governance/mcp-callers.yml), [`governance.md`](governance.md) §2.3 layer 5 (`V1-3`), and [`spec.md`](spec.md) §3 (`SQ5`).
 - **Prompt Shields boundary:** External harnesses run their own host LLM **outside `gateway/` Prompt Shields**. Prompt Shields protection is **absent** on external host LLMs; compensating controls are allowlist egress, nonce-delimited untrusted-data framing, zero Azure writes, strict `sideEffects` allowlisting, `approvable: false` local bundles, kill-switch enforcement, and out-of-band L2 approval.
 
@@ -25,7 +25,7 @@
 ## 2. Dual-Mode Transport Architecture
 
 ```text
-  Supported Harnesses: Antigravity · Claude Desktop · Claude Code · Codex · OpenCode · VS Code · Cursor
+  Supported Harnesses: Antigravity · Claude Desktop · Claude Code · Codex · OpenCode · VS Code · Cursor · GitHub Copilot · M365 Copilot (Mode B)
             │                                                  │
             │ Mode A: Local stdio ($0 Azure hosting)           │ Mode B: Streamable HTTP (MCP Phase B)
             │ uvx --require-hashes avd-swarm-mcp               │ Entra OAuth 2.1 + PKCE S256, RFC 8707 aud
@@ -63,7 +63,7 @@ Hosted Mode B uses a **distinct Entra App Registration / resource URI (`aud: api
 
 | Caller ID | `isPerson` | Auth & Client Binding | `allowlists` | `allowPropose` | Allowed Positions | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`interactive-harness`** *(new)* | **`false`** | Delegated OAuth 2.1 + PKCE **`S256`-only** + `state`; **`azp`/`appid` mapped exclusively** from preregistered client IDs; scopes split into **`Mcp.Tools.Harness.Read`** and **`Mcp.Tools.Harness.Propose`** | `hosts`, `cost`, `intune` *(per-`oid` RG/env narrowed)* | `true` *(only with `.Propose` scope)* | `run`, `halt-actions` *(preview only)* | Harness-agnostic profile for **Antigravity, Claude Desktop, Claude Code, Codex, OpenCode, VS Code, Cursor**. `resolve_mcp_caller()` **must check harness `azp`/`appid` before `person`**, so a harness client presenting `Mcp.Tools.ReadWrite` gets **`403`** (never escalating to `isPerson: true`). `requestedBy := token.oid` (rejecting nested/top-level provenance fields). |
+| **`interactive-harness`** *(new)* | **`false`** | Delegated OAuth 2.1 + PKCE **`S256`-only** + `state`; **`azp`/`appid` mapped exclusively** from preregistered client IDs; scopes split into **`Mcp.Tools.Harness.Read`** and **`Mcp.Tools.Harness.Propose`** | `hosts`, `cost`, `intune` *(per-`oid` RG/env narrowed)* | `true` *(only with `.Propose` scope)* | `run`, `halt-actions` *(preview only)* | Harness-agnostic profile for **Antigravity, Claude Desktop, Claude Code, Codex, OpenCode, VS Code, Cursor, GitHub Copilot (VS Code / Copilot CLI), and Microsoft 365 Copilot**. `resolve_mcp_caller()` **must check harness `azp`/`appid` before `person`**, so a harness client presenting `Mcp.Tools.ReadWrite` gets **`403`** (never escalating to `isPerson: true`). `requestedBy := token.oid` (rejecting nested/top-level provenance fields). |
 | `runner` | `false` | App role `mcp.runner` | `hosts`, `cost`, `intune` | `false` | `run`, `halt-actions` | Scheduled / alert check runner (`propose_*` denied). |
 | `claude-code` *(headless/CI)* | `false` | App role `mcp.claude-code` | `hosts`, `cost`, `intune` | `true` | `run`, `halt-actions` | Unattended/service-principal workflows. |
 | `sre-agent` | `false` | Adapter app role | `hosts` | `true` | `run`, `halt-actions` | **Barred from `avd_propose_playbook_run`** (`spec.md:124`). |
@@ -83,6 +83,7 @@ Hosted Mode B uses a **distinct Entra App Registration / resource URI (`aud: api
 
 - **No token passthrough & separate Plan Store writer:** Mode B never forwards inbound bearer tokens downstream and holds **zero Plan Store write role** (`identities.md:13`, `workbench-spec.md:113`); it forwards validated proposal requests to `agent_api` `propose_change`.
 - **OAuth 2.1 hardening:** Entra `v2.0` `iss`/`tid` allowlist, exact RFC 8707 `aud`, `azp`/`appid`, `exp`/`nbf`, `scp`/`roles`, **assignment required**. **DCR disabled.** Redirect URIs pinned per client ID in protected `governance/mcp-callers.yml` (PKCE `S256`-only + `state`, access token `<= 60m`, refresh token `<= 1 shift`; optional DPoP).
+- **Microsoft 365 Copilot client rules (`avd-ops` Decision 0057):** Use **Microsoft Entra SSO** (`https://teams.microsoft.com/api/platform/v1.0/oAuthConsentRedirect`, preferred) or static OAuth 2.1 + PKCE `S256` (`https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect`, plus `https://vscode.dev/redirect` for dev-time tool fetch only). Pin all 11 tools in `ai-plugin.json` (dynamic tool discovery OFF) and omit tenant SharePoint/Graph/Dataverse knowledge sources from `declarativeAgent.json` so Phase A1 remains on `$0` incremental Copilot Chat (no usage-based billing).
 
 ---
 
@@ -124,6 +125,7 @@ All resource IDs strictly validated (`planId` = `^[0-9a-f]{64}$`; `id` = `^[A-Za
    - Exact CSP Level 3: `default-src 'none'; connect-src 'none'; img-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types default` (inline-hashed assets if host iframe `'self'` varies).
    - Strict iframe `sandbox` (never `allow-same-origin` + `allow-scripts`), zero unprompted top navigation, `postMessage` isolation.
    - Renders `approvalRoute` as **copyable text** (or server-templated `https:` link with exact parsed path-segment equality, rejecting userinfo/ports/IDNA/encoded `/`, `rel="noopener noreferrer"`) with **full 64-hex hash** and zero approve buttons.
+   - **Microsoft 365 Copilot widget host origin allowlist:** When serving MCP Apps to M365 Copilot, allowlist only `{hashed-mcp-domain}.widget-renderer.usercontent.microsoft` (SHA-256 of the `avd-swarm-mcp` hostname); wildcard CORS stays disabled.
 
 ---
 
@@ -144,7 +146,7 @@ All resource IDs strictly validated (`planId` = `^[0-9a-f]{64}$`; `id` = `^[A-Za
 
 ## 7. Hosted `Streamable HTTP` Security, Rejection Logging & Cost Controls
 
-- **Headers & session binding:** HTTPS-only, `requireAuthentication: true`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `Host` validation, reject non-allowlisted `Origin`, allow missing `Origin` **only** with valid bearer token (CLI harnesses), wildcard CORS disabled. Bind **`Mcp-Session-Id` to `oid` + `azp`** (rotated on re-auth, `<= 1h` TTL).
+- **Headers & session binding:** HTTPS-only, `requireAuthentication: true`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `Host` validation, reject non-allowlisted `Origin` (allow exact `{hashed-mcp-domain}.widget-renderer.usercontent.microsoft` only for M365 Copilot MCP Apps widget fetches), allow missing `Origin` **only** with valid bearer token (CLI harnesses), wildcard CORS disabled. Bind **`Mcp-Session-Id` to `oid` + `azp`** (rotated on re-auth, `<= 1h` TTL).
 - **Pre-auth rate limiting & fixed rejection log:** Pre-auth edge/ingress rate limiting (`maxReplicas: 1`), client timeout guidance `>= 30s` + idempotency keys (preventing cold-start retry storms). Rejection logs drop IP `/24` quasi-identifiers (omit IP or ASN/country only), log `Origin` as allowlist boolean/enum, use null/sentinel `hmacOid` on `401` (separate monthly-rotated Key Vault key), cap exemplars at **`N = 10` per `reasonCode`/day** using the same fixed schema `{timestamp, tool, status, reasonCode, hmacOid, count}`, durable SIGTERM flush buffer, **`<= 30d` lab retention**. *(Note: `outside-observer/main.bicep` `stobsaud*` holds a 365-day unlocked immutability policy — see `governance.md:90` and [`avd-ops/docs/near-zero-siem-spec.md`](https://github.com/avd-ops/avd-ops/blob/main/docs/near-zero-siem-spec.md) §3.2.)*
 - **Updated 4-app ACA cooldown math & cost posture:** Adding `avd-swarm-mcp` (`0.5 vCPU / 1 GiB`) alongside `buddy` (`0.25/0.5`), `agentsApp` (`0.5/1`), and `mcpServer` (`0.5/1`) shifts the **illustrative 300s combined cooldown-only bound** to **`525 vCPU-s` + `1,050 GiB-s` (~`342` windows)** against `180k`/`360k` free grants before active execution, `alert-job`, or the `2M` request grant. Shares `managedEnvironmentId`, **no VNet / no NAT / no Private Endpoints**, public digest-pinned GHCR (`500 MB` warning for private forks on GitHub Free), `--logs-destination none`, App Insights disabled (`F8`).
 
@@ -154,7 +156,7 @@ All resource IDs strictly validated (`planId` = `^[0-9a-f]{64}$`; `id` = `^[A-Za
 
 - **Supply chain:** PyPI Trusted Publishing with **PEP 740 / Sigstore attestations**, hashed lockfile, **`uvx --require-hashes`** for Mode A; digest-pinned `ghcr.io/avd-ops/avd-swarm-mcp@sha256:<digest>` for Mode B.
 
-**Local `stdio` (Antigravity / Claude Desktop / Claude Code / Codex / OpenCode / VS Code / Cursor):**
+**Local `stdio` (Antigravity / Claude Desktop / Claude Code / Codex / OpenCode / VS Code / Cursor / GitHub Copilot CLI & VS Code):**
 ```json
 {
   "mcpServers": {
@@ -191,14 +193,20 @@ All resource IDs strictly validated (`planId` = `^[0-9a-f]{64}$`; `id` = `^[A-Za
 }
 ```
 
+**Microsoft 365 Copilot Declarative Agent (`adapters/m365-copilot/`, Phase B / `avd-ops` Decision 0057):**
+- Pro-code Git-controlled manifests (`declarativeAgent.json` + `ai-plugin.json`), validated offline in CI via Work IQ Dev Tools (`wiqd agent validate --mode source`).
+- Dynamic tool discovery disabled; pins the exact 11 tools in section 4; omits tenant SharePoint/Graph/Dataverse/Email/Teams knowledge sources (`$0` Copilot Chat no-PAYG baseline).
+- Connects to Mode B (`Streamable HTTP`) using Entra SSO (`oAuthConsentRedirect`) or static OAuth 2.1 + PKCE `S256` (`oAuthRedirect`); DCR stays disabled.
+- Sovereign clouds: Commercial-first; GCC/GCC High require per-cloud parity verification (PAYG is unsupported in GCC/GCCH); DoD/USSEC/USNat fall back to local Tier 1 AVD Workbench + `stdio` MCP.
+
 ---
 
 ## 9. Phased Delivery & Prerequisites
 
 | Phase | Aligns With | Delivers | Exit Gate & Rollback |
 | :--- | :--- | :--- | :--- |
-| **MCP Phase A — Local `stdio` (`$0` Azure hosting)** | Workbench Phase 1 | `avd-swarm-mcp` (`stdio`), 11 frozen-allowlist tools + 5 Resources + 8 Prompts, `stdio` kill switch (`isPerson: false`), `--egress-mode redacted` default + external-env `raw-local`, Reader-only `AZURE_CONFIG_DIR`, cross-OS handle confinement. | **Prereq:** amend `spec.md` §3/SQ5/§9a, `core-and-adapters.md` WP4, and `CLAUDE.md:10` / `spec.md` §6d (or redacted-export-only input). All `M-A` cases in §10 pass; smoke assertions pass in all supported harnesses. *Rollback:* remove harness config & clean local bundles. |
-| **MCP Phase B — Hosted `Streamable HTTP` + MCP Apps** | Workbench Phase 4 | Digest-pinned GHCR ACA (`0.5/1Gi`, `maxReplicas: 1`, no VNet/NAT), `interactive-harness` (`azp`-mapped, `isPerson: false`), distinct RFC 8707 Entra App (DCR off, no passthrough), `ui://` sandboxed MCP Apps. | **Prereqs:** `spec.md` §9a Steps 1–3; `spikes/s1a/infra/main.bicep` `--logs-destination none`; `templates/kill-switch/main.bicep` `mcpContainerAppName` + `stop`; `governance/watchdog.yml` `interactive-harness`; `canonical_plan_hash()` cost/TTL/requestedBy extension; `ledger.py`/`gateway.yml` caps; paired `avd-second-brain` PR + **72h solo-mode time-lock**; `C26`/`usgov` parity check; **`writtenCostEstimate` + `go batch` + `spend_guard.py open`/`close`**; refreshed **`standing-cost-ledger.json` (`<= $1.00/mo` idle)**. All `M-B` cases pass + live kill-switch drill. *Rollback:* manifest teardown (ACA, Entra app, UAMI/RBAC, revert `mcp-callers.yml`, cancel pending drafts, account for JWT `exp`). |
+| **MCP Phase A — Local `stdio` (`$0` Azure hosting)** | Workbench Phase 1 | `avd-swarm-mcp` (`stdio`), 11 frozen-allowlist tools + 5 Resources + 8 Prompts, `stdio` kill switch (`isPerson: false`), `--egress-mode redacted` default + external-env `raw-local`, Reader-only `AZURE_CONFIG_DIR`, cross-OS handle confinement. | **Prereq:** amend `spec.md` §3/SQ5/§9a, `core-and-adapters.md` WP4, and `CLAUDE.md:10` / `spec.md` §6d (or redacted-export-only input). All `M-A` cases in §10 pass; smoke assertions pass in all supported `stdio` harnesses (incl. GitHub Copilot CLI/VS Code). *Rollback:* remove harness config & clean local bundles. |
+| **MCP Phase B — Hosted `Streamable HTTP` + MCP Apps + M365 Copilot Phase A1** | Workbench Phase 4 | Digest-pinned GHCR ACA (`0.5/1Gi`, `maxReplicas: 1`, no VNet/NAT), `interactive-harness` (`azp`-mapped, `isPerson: false`), distinct RFC 8707 Entra App (DCR off, no passthrough), `ui://` sandboxed MCP Apps, and `adapters/m365-copilot/` pro-code manifests (11 pinned tools, zero tenant knowledge sources, `wiqd agent validate --mode source`). *(Optional Phase A2 Microsoft 365 Agents SDK Custom Engine Agent adapter ships separately, off by default; low-code Copilot Studio generative orchestration and Foundry-portal publishing are excluded per Decision 0057.)* | **Prereqs:** `spec.md` §9a Steps 1–3; `spikes/s1a/infra/main.bicep` `--logs-destination none`; `templates/kill-switch/main.bicep` `mcpContainerAppName` + `stop`; `governance/watchdog.yml` `interactive-harness`; `canonical_plan_hash()` cost/TTL/requestedBy extension; `ledger.py`/`gateway.yml` caps; paired `avd-second-brain` PR + **72h solo-mode time-lock**; `C26`/`usgov` parity check; **`writtenCostEstimate` + `go batch` + `spend_guard.py open`/`close`**; refreshed **`standing-cost-ledger.json` (`<= $1.00/mo` idle)**. All `M-B` cases pass + live kill-switch drill. *Rollback:* manifest teardown (ACA, Entra app, UAMI/RBAC, revert `mcp-callers.yml`, cancel pending drafts, account for JWT `exp`). |
 
 ---
 
@@ -216,5 +224,5 @@ All resource IDs strictly validated (`planId` = `^[0-9a-f]{64}$`; `id` = `^[A-Za
 | 8 | `M-A` · `stdio` · `unit` | `avd_benchmark_compare` deterministic statistical fixtures (equivalence, `inconclusive`, upper-CI SD, censoring, `7-QI`, `T+3d` lag); Prompt enum/ID-only args verified (no unframed free text); `uvx --require-hashes` & PEP 740 attestation check passes. |
 | 9 | `M-B` · `HTTP` · `integration`/`live` | Distinct RFC 8707 `aud`, bad `iss`/`tid`/`scp`/expired JWT, **harness `azp` presenting `Mcp.Tools.ReadWrite` -> `403`**, DCR, non-pinned redirect URI, spoofed `requestedBy`, missing/wrong `Origin` (missing allowed only with valid bearer), mismatched `Mcp-Session-Id` (`oid`/`azp`), and wildcard CORS all fail closed; zero token passthrough verified. |
 | 10 | `M-B` · `HTTP` · `live` | Kill-switch refusal matrix across tools, Resources, **and `prompts/get`**: `halt-all`/unreadable refuses all; `halt-agents` refuses `interactive-harness` while browser Workbench reads stay open; `halt-actions` refuses metered queries & prevents `propose_*` persistence. |
-| 11 | `M-B` · `HTTP` · `integration` | `ui://` sandboxed iframes pass pinned CSP Level 3 (`default-src 'none'; connect-src 'none'`), no `allow-same-origin`+`allow-scripts`, `postMessage` isolation, full 64-hex hash, copyable/templated `approvalRoute`, zero approve buttons. |
-| 12 | `M-B` · `HTTP` · `integration` | Fixed rejection log omits IPs (or ASN/country only), bodies, tokens, raw `Origin`; caps `N = 10`/reasonCode/day; pre-auth edge rate limit returns `429`; compatibility smoke checks across all 7 listed harnesses. |
+| 11 | `M-B` · `HTTP` · `integration` | `ui://` sandboxed iframes pass pinned CSP Level 3 (`default-src 'none'; connect-src 'none'`), no `allow-same-origin`+`allow-scripts`, `postMessage` isolation, full 64-hex hash, copyable/templated `approvalRoute`, zero approve buttons, and exact `{hashed-mcp-domain}.widget-renderer.usercontent.microsoft` origin allowlist (no wildcard CORS). |
+| 12 | `M-B` · `HTTP` · `integration` | Fixed rejection log omits IPs (or ASN/country only), bodies, tokens, raw `Origin`; caps `N = 10`/reasonCode/day; pre-auth edge rate limit returns `429`; `adapters/m365-copilot/` passes `wiqd agent validate --mode source` (11 pinned tools, zero tenant knowledge sources); compatibility smoke checks across all 9 listed harnesses (incl. GitHub Copilot and Microsoft 365 Copilot). |
