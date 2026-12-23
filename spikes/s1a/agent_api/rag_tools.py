@@ -25,9 +25,19 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 import claim_check  # noqa: E402
+import estate_rag_client
 import runbook_endpoint  # noqa: E402
 
 LOCAL_RAG_TOOLS = ("kql_catalog_run", "concierge_search", "concierge_facts")
+
+ESTATE_RAG_TOOL_MAP = {
+    "estate_search_knowledge": "search_knowledge",
+    "estate_query_estate": "query_estate",
+    "estate_explain_entity": "explain_entity",
+    "estate_diff_snapshots": "diff_snapshots",
+    "estate_check_index": "check_index",
+}
+ESTATE_RAG_TOOLS = tuple(ESTATE_RAG_TOOL_MAP.keys())
 
 CITATION_PATTERN = re.compile(
     r"\b(?:"
@@ -140,6 +150,90 @@ def tool_definitions(
                         "items": {"type": "string"},
                         "description": "Built C11 fact IDs from contracts/fact-register.json.",
                     }
+                },
+            },
+        })
+
+    if "estate_search_knowledge" in allowed:
+        defs.append({
+            "name": "estate_search_knowledge",
+            "description": "Search pinned avd-assess docs, approved vault Markdown, and Estate Cards via locked redacted-only C36 MCP.",
+            "input_schema": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["query", "scopes"],
+                "properties": {
+                    "query": {"type": "string", "minLength": 1, "maxLength": 512},
+                    "scopes": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"enum": ["assess", "vault", "cards"]}},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 25},
+                    "snapshot_id": {"type": "string"},
+                },
+            },
+        })
+
+    if "estate_query_estate" in allowed:
+        defs.append({
+            "name": "estate_query_estate",
+            "description": "Exact filtering over allowlisted preaggregated C36 SQLite views (redacted-only, no raw SQL).",
+            "input_schema": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["view"],
+                "properties": {
+                    "view": {"enum": ["v_host_pools", "v_findings_summary", "v_benchmarks_latest", "v_fitness_outcomes", "v_raid_open"]},
+                    "filters": {"type": "object"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+                    "offset": {"type": "integer", "minimum": 0, "maximum": 10000},
+                    "snapshot_id": {"type": "string"},
+                },
+            },
+        })
+
+    if "estate_explain_entity" in allowed:
+        defs.append({
+            "name": "estate_explain_entity",
+            "description": "One-call C36 entity join uniting C11 facts, C21 findings, C25 benchmarks, C35 fitness, assess links, C18 decisions, and RAID items.",
+            "input_schema": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["entity_id"],
+                "properties": {
+                    "entity_id": {"type": "string"},
+                    "section": {"enum": ["all", "facts", "findings", "benchmarks", "fitness", "assessLinks", "decisions", "raidItems", "remediationHints"]},
+                    "section_limit": {"type": "integer", "minimum": 1, "maximum": 50},
+                    "offset": {"type": "integer", "minimum": 0, "maximum": 10000},
+                    "snapshot_id": {"type": "string"},
+                },
+            },
+        })
+
+    if "estate_diff_snapshots" in allowed:
+        defs.append({
+            "name": "estate_diff_snapshots",
+            "description": "Compare two immutable C36 snapshots inside the same redacted estate.",
+            "input_schema": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["base_snapshot_id", "target_snapshot_id"],
+                "properties": {
+                    "base_snapshot_id": {"type": "string"},
+                    "target_snapshot_id": {"type": "string"},
+                    "restrict_to_common_scope": {"type": "boolean"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+                    "offset": {"type": "integer", "minimum": 0, "maximum": 10000},
+                },
+            },
+        })
+
+    if "estate_check_index" in allowed:
+        defs.append({
+            "name": "estate_check_index",
+            "description": "Inspect C36 Estate RAG index health, freshness, lineage, and integrity (fail-open).",
+            "input_schema": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "max_age_hours": {"type": "number", "exclusiveMinimum": 0, "maximum": 8760},
                 },
             },
         })
@@ -258,6 +352,7 @@ class RagRuntime:
     query_logs: Callable[[str], Awaitable[dict[str, Any]]] | None = None
     concierge_search: Callable[[str, int], Awaitable[dict[str, Any]]] | None = None
     concierge_facts: Callable[[list[str]], Awaitable[dict[str, Any]]] | None = None
+    estate_rag_client: estate_rag_client.EstateRagClient | None = None
     shield: Any | None = None
     allowed_kql: list[str] = field(init=False)
     catalog_queries: dict[str, str] = field(init=False)
@@ -393,6 +488,25 @@ class RagRuntime:
                     if not withheld or fid in scanned:
                         self.observed_refs.add(fid)
                         self.tool_outputs[fid] = {"id": fid, "value": fval, "generatedUtc": gen_utc}
+                return scanned, False
+
+            if name in ESTATE_RAG_TOOL_MAP:
+                op = ESTATE_RAG_TOOL_MAP[name]
+                if self.estate_rag_client is None:
+                    result = {
+                        "available": False,
+                        "state": "absent",
+                        "trust": estate_rag_client.ESTATE_RAG_TRUST,
+                        "envelope": None,
+                        "warning": "C36 Estate RAG client is not configured; continuing fail-open.",
+                    }
+                else:
+                    result = self.estate_rag_client.call(op, args)
+                raw_text = json.dumps(result)
+                scanned = await self._scan(raw_text, name)
+                if not self._was_withheld(raw_text, scanned):
+                    self.observed_refs.add(name)
+                    self.tool_outputs[name] = result
                 return scanned, False
 
             raise RagToolError(f"Unknown local RAG tool: {name}")
