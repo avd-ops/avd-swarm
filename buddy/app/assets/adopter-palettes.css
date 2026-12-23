@@ -1,0 +1,99 @@
+/* avd-ops.app adopter palettes and typography pairings (CSP-safe static overrides).
+   Mirrors PALETTES and FONTS from avd-ops/site/assets/theme.js v3.1.0 without injecting inline <style>.
+   Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft. */
+
+/* Cobalt */
+:root[data-palette="cobalt"] {
+  --accent: #1d4ed8; --accent-hover: #163ca8; --on-accent: #ffffff; --accent-soft: #e4eafb; --accent-line: #b0c2f2; --focus: #1d4ed8; --brand: #2563eb;
+  --shell: #ffffff; --shell-fg: #0f1c1e; --shell-muted: #4e5e62; --shell-line: #dae1e2; --shell-hover: #edf1f1; --shell-tag: #1d4ed8;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="cobalt"]:not([data-theme="light"]) {
+    --accent: #60a5fa; --accent-hover: #98c4fc; --on-accent: #06110f; --accent-soft: #192a3d; --accent-line: #2b486a; --focus: #98c4fc; --brand: #3b82f6;
+    --shell: #070b14; --shell-fg: #e8f1f0; --shell-muted: #9da6b0; --shell-line: #262b33; --shell-hover: #1a2029; --shell-tag: #60a5fa;
+  }
+}
+:root[data-palette="cobalt"][data-theme="dark"] {
+  --accent: #60a5fa; --accent-hover: #98c4fc; --on-accent: #06110f; --accent-soft: #192a3d; --accent-line: #2b486a; --focus: #98c4fc; --brand: #3b82f6;
+  --shell: #070b14; --shell-fg: #e8f1f0; --shell-muted: #9da6b0; --shell-line: #262b33; --shell-hover: #1a2029; --shell-tag: #60a5fa;
+}
+
+/* Slate */
+:root[data-palette="slate"] {
+  --accent: #334155; --accent-hover: #273242; --on-accent: #ffffff; --accent-soft: #e7e9eb; --accent-line: #b8bdc4; --focus: #334155; --brand: #475569;
+  --shell: #ffffff; --shell-fg: #0f1c1e; --shell-muted: #4e5e62; --shell-line: #dae1e2; --shell-hover: #edf1f1; --shell-tag: #334155;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="slate"]:not([data-theme="light"]) {
+    --accent: #cbd5e1; --accent-hover: #dde4ec; --on-accent: #06110f; --accent-soft: #2c333b; --accent-line: #535c66; --focus: #dde4ec; --brand: #94a3b8;
+    --shell: #090d16; --shell-fg: #e8f1f0; --shell-muted: #9ea6ad; --shell-line: #282c34; --shell-hover: #1c2028; --shell-tag: #cbd5e1;
+  }
+}
+:root[data-palette="slate"][data-theme="dark"] {
+  --accent: #cbd5e1; --accent-hover: #dde4ec; --on-accent: #06110f; --accent-soft: #2c333b; --accent-line: #535c66; --focus: #dde4ec; --brand: #94a3b8;
+  --shell: #090d16; --shell-fg: #e8f1f0; --shell-muted: #9ea6ad; --shell-line: #282c34; --shell-hover: #1c2028; --shell-tag: #cbd5e1;
+}
+
+/* Forest */
+:root[data-palette="forest"] {
+  --accent: #166534; --accent-hover: #114e28; --on-accent: #ffffff; --accent-soft: #e3ede7; --accent-line: #adc9b8; --focus: #166534; --brand: #16a34a;
+  --shell: #ffffff; --shell-fg: #0f1c1e; --shell-muted: #4e5e62; --shell-line: #dae1e2; --shell-hover: #edf1f1; --shell-tag: #166534;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="forest"]:not([data-theme="light"]) {
+    --accent: #4ade80; --accent-hover: #89e9ac; --on-accent: #06110f; --accent-soft: #153425; --accent-line: #225d3f; --focus: #89e9ac; --brand: #22c55e;
+    --shell: #060c08; --shell-fg: #e8f1f0; --shell-muted: #9ca6a1; --shell-line: #252b28; --shell-hover: #191f1c; --shell-tag: #4ade80;
+  }
+}
+:root[data-palette="forest"][data-theme="dark"] {
+  --accent: #4ade80; --accent-hover: #89e9ac; --on-accent: #06110f; --accent-soft: #153425; --accent-line: #225d3f; --focus: #89e9ac; --brand: #22c55e;
+  --shell: #060c08; --shell-fg: #e8f1f0; --shell-muted: #9ca6a1; --shell-line: #252b28; --shell-hover: #191f1c; --shell-tag: #4ade80;
+}
+
+/* Amber */
+:root[data-palette="amber"] {
+  --accent: #9a5b12; --accent-hover: #78470e; --on-accent: #ffffff; --accent-soft: #f3ebe2; --accent-line: #dcc6ac; --focus: #9a5b12; --brand: #d97706;
+  --shell: #ffffff; --shell-fg: #0f1c1e; --shell-muted: #4e5e62; --shell-line: #dae1e2; --shell-hover: #edf1f1; --shell-tag: #9a5b12;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="amber"]:not([data-theme="light"]) {
+    --accent: #f59e0b; --accent-hover: #f9c060; --on-accent: #06110f; --accent-soft: #342910; --accent-line: #634510; --focus: #f9c060; --brand: #f59e0b;
+    --shell: #0b0905; --shell-fg: #e8f1f0; --shell-muted: #a1a09b; --shell-line: #2b2a26; --shell-hover: #1e1d19; --shell-tag: #f59e0b;
+  }
+}
+:root[data-palette="amber"][data-theme="dark"] {
+  --accent: #f59e0b; --accent-hover: #f9c060; --on-accent: #06110f; --accent-soft: #342910; --accent-line: #634510; --focus: #f9c060; --brand: #f59e0b;
+  --shell: #0b0905; --shell-fg: #e8f1f0; --shell-muted: #a1a09b; --shell-line: #2b2a26; --shell-hover: #1e1d19; --shell-tag: #f59e0b;
+}
+
+/* Typography pairings */
+:root[data-font="grotesk-inter"] {
+  --display: "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --wordmark: "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
+}
+:root[data-font="grotesk-plex"] {
+  --display: "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "IBM Plex Mono", ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --wordmark: "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
+}
+:root[data-font="system-sans"] {
+  --display: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --body: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --wordmark: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+:root[data-font="editorial-serif"] {
+  --display: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --body: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --wordmark: "Source Serif 4", Georgia, "Times New Roman", serif;
+}
+:root[data-font="grotesk-sans"] {
+  --display: "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --wordmark: "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
+}

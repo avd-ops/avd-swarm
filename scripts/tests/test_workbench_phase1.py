@@ -90,6 +90,48 @@ class WorkbenchPhase1StaticTests(unittest.TestCase):
         self.assertIn('u.protocol !== "https:"', wb_js)
         self.assertIn("history.replaceState", wb_js)
 
+    def test_ds_v31_theme_lock_and_palettes(self) -> None:
+        import hashlib
+
+        lock_path = ROOT / "buddy/app/assets/design-system.lock.json"
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+        self.assertEqual(lock["tag"], "ds-v3.1.0")
+        self.assertEqual(lock["commit"], "680791f1a1dcfab38ab6621f3b022232a7e84302")
+        for rel, expected_sha in lock["files"].items():
+            asset = ROOT / "buddy/app/assets" / rel
+            self.assertTrue(asset.is_file(), f"Missing vendored asset {rel}")
+            actual_sha = hashlib.sha256(asset.read_bytes()).hexdigest()
+            self.assertEqual(actual_sha, expected_sha, f"SHA mismatch for {rel}")
+
+        palettes_css = (ROOT / "buddy/app/assets/adopter-palettes.css").read_text(encoding="utf-8")
+        for pal in ("cobalt", "slate", "forest", "amber"):
+            self.assertIn(f'[data-palette="{pal}"]', palettes_css)
+        for font in ("grotesk-inter", "grotesk-plex", "system-sans", "editorial-serif", "grotesk-sans"):
+            self.assertIn(f'[data-font="{font}"]', palettes_css)
+
+        html = (ROOT / "buddy/app/index.html").read_text(encoding="utf-8")
+        self.assertIn("assets/adopter-palettes.css", html)
+        self.assertIn('id="setting-palette"', html)
+        self.assertIn('id="setting-font"', html)
+        self.assertIn("prignano.ai", html)
+
+    def test_hardened_dockerfile_and_bicep_invariants(self) -> None:
+        dockerfile = (ROOT / "buddy/Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("FROM gcr.io/distroless/python3-debian13:nonroot", dockerfile)
+        self.assertIn("USER nonroot", dockerfile)
+        self.assertIn("chmod -R a-w /app", dockerfile)
+        self.assertIn("PYTHONDONTWRITEBYTECODE=1", dockerfile)
+        self.assertIn("HEALTHCHECK", dockerfile)
+        self.assertIn("/healthz", dockerfile)
+
+        bicep = (ROOT / "templates/buddy/main.bicep").read_text(encoding="utf-8")
+        self.assertNotIn("codeload.github.com", bicep)
+        self.assertNotIn("pip install", bicep)
+        self.assertIn("'/healthz'", bicep)
+        self.assertIn("name: 'BUDDY_ENFORCE_CSRF'", bicep)
+        self.assertIn("type: 'Liveness'", bicep)
+        self.assertIn("type: 'Readiness'", bicep)
+
 
 class WorkbenchPhase1ServerTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -182,6 +224,15 @@ class WorkbenchPhase1ServerTests(unittest.TestCase):
             if kind == "plan":
                 self.assertRegex(env["payload"]["fullPlanHash64"], r"^[0-9a-f]{64}$")
                 self.assertTrue(env["payload"]["approvalRoute"].startswith("https://github.com/avd-ops/"))
+
+    def test_healthz_unauthenticated_and_under_halt_all(self) -> None:
+        self.state.require_easy_auth = True
+        self.state.switch_position = "halt-all"
+        st, hdrs, raw = _http_req(self.base_url, "/healthz")
+        self.assertEqual(st, 200)
+        self.assertEqual(hdrs.get("cache-control"), "no-store")
+        data = json.loads(raw.decode("utf-8"))
+        self.assertEqual(data, {"ok": True, "service": "avd-workbench"})
 
 
 class WorkbenchTier1LoopbackBridgeTests(unittest.TestCase):

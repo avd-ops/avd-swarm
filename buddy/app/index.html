@@ -5,7 +5,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f6f9">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f7f7">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d1015">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -19,7 +19,8 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="assets/avd-ops.css">
   <link rel="stylesheet" href="assets/avd-ops-shell.css">
-  <link rel="stylesheet" href="app.css?v=10">
+  <link rel="stylesheet" href="assets/adopter-palettes.css">
+  <link rel="stylesheet" href="app.css?v=11">
   <script src="assets/theme.js"></script>
 </head>
 <body class="buddy-body">
@@ -36,7 +37,7 @@
   <!-- Top Layer 0 Safety, Scope & Binding-Cap Bar -->
   <header class="buddy-top wb-top" role="banner">
     <button type="button" id="brand-settings-btn" class="buddy-brand-btn" aria-label="AVD Workbench, open settings">
-      <img src="icons/avatar.svg?v=9" alt="" class="buddy-avatar" width="32" height="32">
+      <img src="assets/brand/mark.svg" alt="" class="buddy-avatar" width="32" height="32">
       <span class="buddy-title">AVD Workbench</span>
     </button>
 
@@ -363,12 +364,40 @@
           <div class="setting-row">
             <div>
               <label for="setting-theme" class="setting-title">Theme</label>
-              <p class="setting-desc">Follows your device by default, or forces light or dark.</p>
+              <p class="setting-desc">Follows your device by default, or forces light or dark. Synced with <code>avd-ops.app</code>.</p>
             </div>
             <select id="setting-theme" class="setting-select">
               <option value="system">System default</option>
               <option value="light">Light</option>
               <option value="dark">Dark</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <label for="setting-palette" class="setting-title">Color palette</label>
+              <p class="setting-desc">Shared <code>avd-ops.app</code> accent presets; stored locally in this browser only.</p>
+            </div>
+            <select id="setting-palette" class="setting-select">
+              <option value="teal">Teal (default)</option>
+              <option value="cobalt">Cobalt</option>
+              <option value="slate">Slate</option>
+              <option value="forest">Forest</option>
+              <option value="amber">Amber</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <label for="setting-font" class="setting-title">Typography</label>
+              <p class="setting-desc">Self-hosted font pairings matching <code>avd-ops.app/customizer/</code> (zero external requests).</p>
+            </div>
+            <select id="setting-font" class="setting-select">
+              <option value="grotesk-inter">Grotesk + Inter (default)</option>
+              <option value="grotesk-plex">Grotesk + Mono</option>
+              <option value="system-sans">System Sans</option>
+              <option value="editorial-serif">Editorial Serif</option>
+              <option value="grotesk-sans">Grotesk + Sans</option>
             </select>
           </div>
 
@@ -477,13 +506,13 @@
 
   <footer class="buddy-foot">
     <details class="footer-notice" role="note">
-      <summary>Part of the <a href="https://avd-ops.dev/" target="_blank" rel="noopener noreferrer">avd-ops</a> toolset · Personal research project — use at your own risk</summary>
-      <p>Provided as is, without warranty; not affiliated with the author's employer, Liquidware or Microsoft. AVD Workbench reads and proposes plans only; every change is approved out-of-band.</p>
+      <summary>Part of the <a href="https://avd-ops.dev/" target="_blank" rel="noopener noreferrer">avd-ops</a> toolset · Personal research project — use at your own risk · A <a href="https://prignano.ai/" target="_blank" rel="noopener noreferrer">prignano.ai</a> production</summary>
+      <p>Every repo is open source, under MIT unless a folder says otherwise. Azure, Azure Virtual Desktop, Microsoft Entra, Intune and FSLogix are trademarks of Microsoft. Provided as is, without warranty; not affiliated with the author's employer, Liquidware, ServiceNow or Microsoft. AVD Workbench reads and proposes plans only; every change is approved out-of-band.</p>
     </details>
   </footer>
 
   <script src="fixtures.js"></script>
-  <script src="app.js?v=10"></script>
-  <script src="workbench.js?v=1"></script>
+  <script src="app.js?v=11"></script>
+  <script src="workbench.js?v=2"></script>
 </body>
 </html>

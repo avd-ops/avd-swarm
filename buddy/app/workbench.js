@@ -80,6 +80,57 @@
     }
   };
 
+  const ADOPTER_THEME_KEY = "avd-ops-adopter-theme";
+  const VALID_PALETTES = new Set(["teal", "cobalt", "slate", "forest", "amber"]);
+  const VALID_FONTS = new Set(["grotesk-inter", "grotesk-plex", "system-sans", "editorial-serif", "grotesk-sans"]);
+
+  function readAdopterTheme() {
+    try {
+      const raw = window.localStorage.getItem(ADOPTER_THEME_KEY);
+      if (!raw) return { presetId: "teal", fontId: "grotesk-inter" };
+      const parsed = JSON.parse(raw);
+      return {
+        presetId: parsed && VALID_PALETTES.has(parsed.presetId) ? parsed.presetId : "teal",
+        fontId: parsed && VALID_FONTS.has(parsed.fontId) ? parsed.fontId : "grotesk-inter"
+      };
+    } catch (_err) {
+      return { presetId: "teal", fontId: "grotesk-inter" };
+    }
+  }
+
+  function applyAdopterTheme(cfg) {
+    const root = document.documentElement;
+    if (cfg.presetId && cfg.presetId !== "teal") root.setAttribute("data-palette", cfg.presetId);
+    else root.removeAttribute("data-palette");
+    if (cfg.fontId && cfg.fontId !== "grotesk-inter") root.setAttribute("data-font", cfg.fontId);
+    else root.removeAttribute("data-font");
+  }
+
+  function wireAdopterTheme() {
+    const current = readAdopterTheme();
+    applyAdopterTheme(current);
+    const paletteSel = document.getElementById("setting-palette");
+    const fontSel = document.getElementById("setting-font");
+    if (paletteSel) paletteSel.value = current.presetId;
+    if (fontSel) fontSel.value = current.fontId;
+
+    function persist() {
+      const next = {
+        presetId: paletteSel && VALID_PALETTES.has(paletteSel.value) ? paletteSel.value : "teal",
+        fontId: fontSel && VALID_FONTS.has(fontSel.value) ? fontSel.value : "grotesk-inter"
+      };
+      applyAdopterTheme(next);
+      try {
+        window.localStorage.setItem(ADOPTER_THEME_KEY, JSON.stringify(next));
+      } catch (_err) {
+        // storage blocked
+      }
+    }
+
+    if (paletteSel) paletteSel.addEventListener("change", persist);
+    if (fontSel) fontSel.addEventListener("change", persist);
+  }
+
   function el(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -373,9 +424,12 @@
       });
     });
 
+    wireAdopterTheme();
     wireDialog();
     selectTab("posture");
   }
+
+  applyAdopterTheme(readAdopterTheme());
 
   document.addEventListener("DOMContentLoaded", async () => {
     await exchangeLocalFragmentToken();

@@ -1131,6 +1131,10 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
             parsed = urllib.parse.urlsplit(self.path)
             path = parsed.path
 
+            if path == "/healthz":
+                self._send_json(200, {"ok": True, "service": "avd-workbench"}, no_store=True)
+                return
+
             # Explicitly block /.auth/me exposure (workbench-spec.md section 6, tokenStore: false).
             if path == "/.auth/me" or path.startswith("/.auth/me/"):
                 self._send_json(403, {"error": "auth-me-blocked"})
@@ -1395,7 +1399,8 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
 
 
 def main(argv: list[str]) -> int:
-    build_buddy_icons.build_icons(ROOT)
+    if not (APP_DIR / "icons" / "icon-512.png").is_file():
+        build_buddy_icons.build_icons(ROOT)
     port = int(os.environ.get("PORT", "8080"))
     require_auth = os.environ.get("BUDDY_REQUIRE_EASY_AUTH", "false").lower() == "true"
     sim_mode = os.environ.get("BUDDY_SIM_MODE", "true").lower() == "true"

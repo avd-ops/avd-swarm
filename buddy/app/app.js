@@ -122,7 +122,7 @@
   function saveSettings() {
     try {
       // Purge any non-settings keys so only settings stay in localStorage (docs/buddy-app.md section 8).
-      const allowed = new Set([SETTINGS_KEY, "avd-ops-theme", "avd-ops-runin", "avd-ops-devmode"]);
+      const allowed = new Set([SETTINGS_KEY, "avd-ops-theme", "avd-ops-adopter-theme", "avd-ops-runin", "avd-ops-devmode"]);
       for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
         const key = window.localStorage.key(i);
         if (key && !allowed.has(key)) {

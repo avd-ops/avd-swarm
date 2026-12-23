@@ -8,7 +8,12 @@ on:
       - 'assets/assistant/**'
       - 'governance/assistant-*.yml'
       - 'governance/buddy-voice.yml'
+      - 'governance/policy.yml'
+      - 'governance/compliance.yml'
       - 'catalog/**'
+      - 'contracts/**'
+      - 'gate/**'
+      - 'mcp_server/**'
       - 'scripts/voice_check.py'
       - 'scripts/build_buddy_icons.py'
       - '.github/workflows/buddy-image.yml'
@@ -18,7 +23,12 @@ on:
       - 'assets/assistant/**'
       - 'governance/assistant-*.yml'
       - 'governance/buddy-voice.yml'
+      - 'governance/policy.yml'
+      - 'governance/compliance.yml'
       - 'catalog/**'
+      - 'contracts/**'
+      - 'gate/**'
+      - 'mcp_server/**'
       - 'scripts/voice_check.py'
       - 'scripts/build_buddy_icons.py'
       - '.github/workflows/buddy-image.yml'
@@ -45,9 +55,23 @@ jobs:
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
           echo "tag_sha=${TAG_SHA}" >> "$GITHUB_OUTPUT"
 
-      - name: Smoke-test container with baked brain-index.sqlite
+      - name: Trivy container image CVE gate (HIGH,CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: '${{ steps.build.outputs.image }}:${{ steps.build.outputs.tag_sha }}'
+          severity: 'HIGH,CRITICAL'
+          ignore-unfixed: true
+          exit-code: '1'
+          format: 'table'
+
+      - name: Smoke-test hardened read-only distroless container
         run: |
           CID=$(docker run -d \
+            --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
             -e BUDDY_REQUIRE_EASY_AUTH=false \
             -e BUDDY_SIM_MODE=false \
             -e AVD_LEARN_SEARCH=0 \
@@ -60,13 +84,17 @@ jobs:
 
           for _ in range(20):
               try:
-                  with urllib.request.urlopen("http://127.0.0.1:18080/api/status", timeout=2) as r:
+                  with urllib.request.urlopen("http://127.0.0.1:18080/healthz", timeout=2) as r:
                       if r.status == 200:
                           break
               except Exception:
                   time.sleep(0.5)
           else:
-              raise RuntimeError("Container did not become ready on /api/status")
+              raise RuntimeError("Container did not become ready on /healthz")
+
+          for kind in ("posture", "plan", "evidence"):
+              with urllib.request.urlopen(f"http://127.0.0.1:18080/api/artifacts/{kind}", timeout=5) as r:
+                  assert r.status == 200, (kind, r.status)
 
           req = urllib.request.Request(
               "http://127.0.0.1:18080/api/turns",

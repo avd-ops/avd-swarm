@@ -1,11 +1,15 @@
-# avd-buddy Container App image (docs/decisions/0010-avd-buddy-container-app-hosting.md, docs/buddy-app.md).
+# AVD Workbench / avd-buddy Container App image (docs/decisions/0010-avd-buddy-container-app-hosting.md, docs/workbench-spec.md).
 # Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+#
+# Hardened 2-stage build (LASR execution minimalism, ADR 0038):
+# - Stage 1 installs pyyaml and generates PWA icons.
+# - Stage 2 runs on shell-less distroless python3-debian13:nonroot (UID 65532) with root-owned read-only /app.
 
-FROM python:3.13-slim
+FROM python:3.13-slim-trixie AS builder
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir pyyaml==6.0.2
+RUN pip install --no-cache-dir --target /opt/pydeps pyyaml==6.0.2
 
 COPY assets/buddy/ /app/assets/buddy/
 COPY assets/assistant/ /app/assets/assistant/
@@ -24,13 +28,26 @@ COPY scripts/build_buddy_icons.py /app/scripts/build_buddy_icons.py
 COPY buddy/ /app/buddy/
 
 RUN python3 /app/scripts/build_buddy_icons.py && \
-    useradd --create-home --uid 10001 buddy && \
-    chown -R buddy:buddy /app
+    chmod -R a-w /app /opt/pydeps
 
-USER 10001
-ENV PORT=8080 \
+FROM gcr.io/distroless/python3-debian13:nonroot
+
+WORKDIR /app
+
+COPY --from=builder --chown=0:0 /opt/pydeps /opt/pydeps
+COPY --from=builder --chown=0:0 /app /app
+
+ENV PYTHONPATH=/opt/pydeps \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=8080 \
     BUDDY_REQUIRE_EASY_AUTH=true \
     BUDDY_SIM_MODE=false
 
+USER nonroot
 EXPOSE 8080
-CMD ["python3", "/app/buddy/server.py"]
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["/usr/bin/python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"]
+
+CMD ["/app/buddy/server.py"]
