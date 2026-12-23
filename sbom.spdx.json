@@ -5,7 +5,7 @@
   "name": "avd-ops/avd-swarm",
   "documentNamespace": "https://github.com/avd-ops/avd-swarm/sbom/spdx-2.3",
   "creationInfo": {
-    "created": "2026-12-23T00:28:09Z",
+    "created": "2026-12-23T00:31:18Z",
     "creators": [
       "Organization: avd-ops",
       "Tool: avd-ops-sbom-generator-1.1.0"
@@ -303,23 +303,6 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-pypi-anthropic-2.20.0",
-      "name": "anthropic",
-      "versionInfo": "2.20.0",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:pypi/anthropic@2.20.0"
-        }
-      ]
-    },
-    {
       "SPDXID": "SPDXRef-Package-pypi-anthropic-2.23.0",
       "name": "anthropic",
       "versionInfo": "2.23.0",
@@ -337,9 +320,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-pypi-azure-ai-projects-2.12.0",
+      "SPDXID": "SPDXRef-Package-pypi-azure-ai-projects-2.12.1",
       "name": "azure-ai-projects",
-      "versionInfo": "2.12.0",
+      "versionInfo": "2.12.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -349,7 +332,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:pypi/azure-ai-projects@2.12.0"
+          "referenceLocator": "pkg:pypi/azure-ai-projects@2.12.1"
         }
       ]
     },
@@ -507,23 +490,6 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-pypi-mcp-2.3.0",
-      "name": "mcp",
-      "versionInfo": "2.3.0",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:pypi/mcp@2.3.0"
-        }
-      ]
-    },
-    {
       "SPDXID": "SPDXRef-Package-pypi-mcp-2.4.0",
       "name": "mcp",
       "versionInfo": "2.4.0",
@@ -541,9 +507,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-pypi-openai-3.68.0",
+      "SPDXID": "SPDXRef-Package-pypi-openai-3.74.1",
       "name": "openai",
-      "versionInfo": "3.68.0",
+      "versionInfo": "3.74.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -553,7 +519,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:pypi/openai@3.68.0"
+          "referenceLocator": "pkg:pypi/openai@3.74.1"
         }
       ]
     },
@@ -605,23 +571,6 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:pypi/pyyaml@6.0.3"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-Package-pypi-pyyaml-6.0.4",
-      "name": "pyyaml",
-      "versionInfo": "6.0.4",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:pypi/pyyaml@6.0.4"
         }
       ]
     },
@@ -730,17 +679,12 @@
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-pypi-anthropic-2.20.0",
-      "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
-    },
-    {
       "spdxElementId": "SPDXRef-Package-pypi-anthropic-2.23.0",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-pypi-azure-ai-projects-2.12.0",
+      "spdxElementId": "SPDXRef-Package-pypi-azure-ai-projects-2.12.1",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
@@ -790,17 +734,12 @@
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-pypi-mcp-2.3.0",
-      "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
-    },
-    {
       "spdxElementId": "SPDXRef-Package-pypi-mcp-2.4.0",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-pypi-openai-3.68.0",
+      "spdxElementId": "SPDXRef-Package-pypi-openai-3.74.1",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
@@ -816,11 +755,6 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-pypi-pyyaml-6.0.3",
-      "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-pypi-pyyaml-6.0.4",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
