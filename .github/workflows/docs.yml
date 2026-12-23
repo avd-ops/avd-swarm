@@ -1,6 +1,6 @@
 name: Docs
 
-# The docs consistency check from avd-second-brain (its docs/docs-spec.md, decision 0004), pinned to
+# The docs consistency check via avd-ops centralized reusable-docs-check.yml (ADR 0056 Fold 2 Step 2B), pinned to
 # a commit of that repo: the same SHA twice, so the facts of record a PR is checked against are fixed
 # and reviewable. Bumping the pin is a PR here. Read-only: it parses scripts, never runs them, and
 # writes a findings artifact (contract C13). During the rollout only D11 (generated text that looks
@@ -16,7 +16,7 @@ jobs:
   docs:
     permissions:
       contents: read
-    uses: avd-ops/avd-second-brain/.github/workflows/docs-check.yml@8545639a4ac56429b7e9142fec1b63987cb0f5ad
+    uses: avd-ops/avd-ops/.github/workflows/reusable-docs-check.yml@c7b7347d826d6915a209ee8907410bed4a223844
     with:
       repo-name: avd-swarm
       brain-ref: fccd64473c69727036e5a3976d782ab6407103d9
