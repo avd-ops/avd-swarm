@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import sys
 import threading
@@ -355,6 +356,149 @@ class McpPhaseBConformanceTests(unittest.TestCase):
         bicep = (ROOT / "templates/mcp-server/main.bicep").read_text(encoding="utf-8")
         self.assertIn("maxReplicas: 1", bicep)
         self.assertIn("APPINSIGHTS_DISABLED", bicep)
+        self.assertIn("Microsoft.App/containerApps/authConfigs@2024-03-01", bicep)
+        self.assertIn("Return401", bicep)
+        self.assertIn("SWARM_MCP_TRUST_EASY_AUTH", bicep)
+        self.assertIn("enabled: false", bicep)
+
+    def test_easy_auth_principal_parsing_trust_gate_and_v2_guid_aud(self) -> None:
+        # Construct synthetic GUIDs dynamically so check-no-ids.sh stays clean.
+        app_guid = f"{'1' * 8}-{'2' * 4}-{'3' * 4}-{'4' * 4}-{'5' * 12}"
+        other_guid = f"{'9' * 8}-{'8' * 4}-{'7' * 4}-{'6' * 4}-{'5' * 12}"
+
+        def _b64_principal(claims: list[dict[str, str]]) -> str:
+            payload = {"auth_typ": "aad", "claims": claims}
+            return base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+
+        harness_hdr = _b64_principal([
+            {"typ": "aud", "val": app_guid},
+            {"typ": "iss", "val": "https://login.microsoftonline.com/<tenant-id>/v2.0"},
+            {"typ": "http://schemas.microsoft.com/identity/claims/tenantid", "val": "contoso-tid"},
+            {"typ": "http://schemas.microsoft.com/identity/claims/objectidentifier", "val": "oid-ea-harness"},
+            {"typ": "azp", "val": "app-copilot-1"},
+            {"typ": "scp", "val": f"{http_server.HARNESS_READ_SCOPE} {http_server.HARNESS_PROPOSE_SCOPE}"},
+            {"typ": "exp", "val": str(int(self.now + 1800))},
+        ])
+        harness_rw_hdr = _b64_principal([
+            {"typ": "aud", "val": app_guid},
+            {"typ": "iss", "val": "https://login.microsoftonline.com/<tenant-id>/v2.0"},
+            {"typ": "tid", "val": "contoso-tid"},
+            {"typ": "oid", "val": "oid-ea-harness-rw"},
+            {"typ": "appid", "val": "app-copilot-1"},
+            {"typ": "roles", "val": http_server.HUMAN_RW_SCOPE},
+            {"typ": "exp", "val": str(int(self.now + 1800))},
+        ])
+        human_hdr = _b64_principal([
+            {"typ": "aud", "val": app_guid},
+            {"typ": "iss", "val": "https://login.microsoftonline.com/<tenant-id>/v2.0"},
+            {"typ": "tid", "val": "contoso-tid"},
+            {"typ": "oid", "val": "oid-ea-human"},
+            {"typ": "azp", "val": "app-workbench-ui"},
+            {"typ": "roles", "val": http_server.HUMAN_RW_SCOPE},
+            {"typ": "exp", "val": str(int(self.now + 1800))},
+        ])
+        bad_aud_hdr = _b64_principal([
+            {"typ": "aud", "val": other_guid},
+            {"typ": "iss", "val": "https://login.microsoftonline.com/<tenant-id>/v2.0"},
+            {"typ": "tid", "val": "contoso-tid"},
+            {"typ": "oid", "val": "oid-ea-human"},
+            {"typ": "azp", "val": "app-workbench-ui"},
+            {"typ": "roles", "val": http_server.HUMAN_RW_SCOPE},
+            {"typ": "exp", "val": str(int(self.now + 1800))},
+        ])
+
+        self.cfg.expected_aud = f"api://{app_guid}"
+
+        # 1. Default trust_easy_auth=False ignores spoofed X-MS-CLIENT-PRINCIPAL -> 401
+        self.cfg.trust_easy_auth = False
+        st, _, _ = _http_req(
+            self.base_url,
+            "/mcp",
+            method="POST",
+            body={"jsonrpc": "2.0", "id": 20, "method": "tools/list"},
+            headers={"X-MS-CLIENT-PRINCIPAL": harness_hdr},
+        )
+        self.assertEqual(st, 401)
+
+        # 2. Enable trust_easy_auth=True
+        self.cfg.trust_easy_auth = True
+
+        # Bare X-MS-CLIENT-PRINCIPAL-ID without claims payload still fails closed -> 401
+        st, _, _ = _http_req(
+            self.base_url,
+            "/mcp",
+            method="POST",
+            body={"jsonrpc": "2.0", "id": 21, "method": "tools/list"},
+            headers={"X-MS-CLIENT-PRINCIPAL-ID": "oid-bare"},
+        )
+        self.assertEqual(st, 401)
+
+        # Valid harness principal + Entra v2 bare-GUID aud -> tools/list returns 11 tools
+        st, _, raw = _http_req(
+            self.base_url,
+            "/mcp",
+            method="POST",
+            body={"jsonrpc": "2.0", "id": 22, "method": "tools/list"},
+            headers={"X-MS-CLIENT-PRINCIPAL": harness_hdr},
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(len(json.loads(raw.decode("utf-8"))["result"]["tools"]), 11)
+
+        # tools/call stamps requestedBy == oid and callerProfile == interactive-harness
+        st, _, raw = _http_req(
+            self.base_url,
+            "/mcp",
+            method="POST",
+            body={"jsonrpc": "2.0", "id": 23, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
+            headers={"X-MS-CLIENT-PRINCIPAL": harness_hdr},
+        )
+        self.assertEqual(st, 200)
+        meta = json.loads(raw.decode("utf-8"))["result"]["_serverMeta"]
+        self.assertEqual(meta["requestedBy"], "oid-ea-harness")
+        self.assertEqual(meta["callerProfile"], "interactive-harness")
+
+        # Harness presenting Mcp.Tools.ReadWrite -> 403 harness-scope-escalation
+        st, _, raw = _http_req(
+            self.base_url,
+            "/mcp",
+            method="POST",
+            body={"jsonrpc": "2.0", "id": 24, "method": "tools/list"},
+            headers={"X-MS-CLIENT-PRINCIPAL": harness_rw_hdr},
+        )
+        self.assertEqual(st, 403)
+        self.assertEqual(json.loads(raw.decode("utf-8"))["error"], "harness-scope-escalation")
+
+        # Mismatched bare GUID aud -> 401 bad-audience
+        st, _, raw = _http_req(
+            self.base_url,
+            "/mcp",
+            method="POST",
+            body={"jsonrpc": "2.0", "id": 25, "method": "tools/list"},
+            headers={"X-MS-CLIENT-PRINCIPAL": bad_aud_hdr},
+        )
+        self.assertEqual(st, 401)
+        self.assertEqual(json.loads(raw.decode("utf-8"))["error"], "bad-audience")
+
+        # halt-agents refuses harness caller (403) while human caller stays 200
+        self.cfg.switch_position = "halt-agents"
+        st_h, _, raw_h = _http_req(
+            self.base_url,
+            "/mcp",
+            method="POST",
+            body={"jsonrpc": "2.0", "id": 26, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
+            headers={"X-MS-CLIENT-PRINCIPAL": harness_hdr},
+        )
+        self.assertEqual(st_h, 403)
+        self.assertEqual(json.loads(raw_h.decode("utf-8"))["error"], "halt-agents-harness-blocked")
+
+        st_u, _, _ = _http_req(
+            self.base_url,
+            "/mcp",
+            method="POST",
+            body={"jsonrpc": "2.0", "id": 27, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
+            headers={"X-MS-CLIENT-PRINCIPAL": human_hdr},
+        )
+        self.assertEqual(st_u, 200)
 
 
 if __name__ == "__main__":
