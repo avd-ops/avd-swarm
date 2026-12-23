@@ -71,6 +71,28 @@
       ]
     },
     {
+      "id": "activitywatch",
+      "title": "ActivityWatch local-first window and AFK activity tracker (ActivityWatch/activitywatch)",
+      "url": "https://github.com/ActivityWatch/activitywatch",
+      "pin": "https://github.com/ActivityWatch/activitywatch/tree/df53abdea1dd4b6466a4d64ded7b85e3828b8f8b",
+      "read": "2026-12-22",
+      "license": "MPL-2.0 (LICENSE.txt)",
+      "areas": [
+        "benchmarks"
+      ],
+      "pillars": [
+        "use-cases",
+        "ux-measurement"
+      ],
+      "claims": [
+        {
+          "id": "local-activity-calibration",
+          "says": "Models local-first window-focus and active/idle (AFK) telemetry useful as prior art for calibrating redacted persona workload mixes without bundling a standing agent.",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
       "id": "adds-in-azure",
       "title": "Deploy AD DS in an Azure virtual network (Azure Architecture Center)",
       "url": "https://learn.microsoft.com/azure/architecture/example-scenario/identity/adds-extend-domain",
@@ -174,6 +196,29 @@
           "id": "savings-at-retail",
           "says": "Savings are estimated at retail rates and ignore reservations and savings plans, so they may be higher than possible.",
           "kind": "guidance"
+        }
+      ]
+    },
+    {
+      "id": "agent-365-local-agents",
+      "title": "Local agents in Microsoft 365 admin center",
+      "url": "https://learn.microsoft.com/microsoft-agent-365/admin/agent-local",
+      "pin": "Learn git_commit_id 4fe743f3b64a5d229a5d63f13ccf718c983d03cd, updated_at 2026-12-19",
+      "read": "2026-12-22",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "endpoint-protection",
+        "governance"
+      ],
+      "notes": "Connects MDE Plan 2 onboarding (E5/E7) to local AI agent discovery on endpoints.",
+      "claims": [
+        {
+          "id": "local-agent-discovery-mde-p2",
+          "says": "Discovering and governing local AI agents on endpoints in the Microsoft 365 admin center requires devices onboarded to Microsoft Defender for Endpoint Plan 2 (included in Microsoft 365 E5 and E7).",
+          "kind": "published"
         }
       ]
     },
@@ -2328,12 +2373,15 @@
       "title": "Licensing Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/licensing",
       "pin": "Learn git_commit_id 25ba534755b2d60d76ee19617f24acfec7f2158a, updated_at 2026-11-04",
-      "read": "2026-11-09",
+      "read": "2026-12-22",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
       ],
-      "notes": "Licensing isn't visible to a Reader-only run; the method takes it from the operator (gap:finops-scope).",
+      "pillars": [
+        "finops"
+      ],
+      "notes": "Licensing is not visible to a Reader-only run; the method takes it from the operator (gap:finops-scope, gap:design-tracks).",
       "claims": [
         {
           "id": "eligible-license-per-user",
@@ -2342,7 +2390,7 @@
         },
         {
           "id": "per-user-access-external-only",
-          "says": "Per-user access pricing is only for external commercial purposes, charged per user who connects in the month, and isn't available for Windows Server.",
+          "says": "Per-user access pricing is only for external commercial purposes, charged per user who connects in the month, and is not available for Windows Server.",
           "kind": "guidance"
         },
         {
@@ -2352,7 +2400,12 @@
         },
         {
           "id": "contractors-are-internal",
-          "says": "Contractors and vendors serving the organization are internal users; each needs an eligible license, assigned to their identity in the organization's own tenant, and per-user access pricing doesn't apply.",
+          "says": "Contractors and vendors serving the organization are internal users; each needs an eligible license, assigned to their identity in the organization's own tenant, and per-user access pricing does not apply.",
+          "kind": "published"
+        },
+        {
+          "id": "eligible-windows-client-skus",
+          "says": "Eligible internal Windows 10 and 11 Enterprise AVD licenses are Microsoft 365 E3, E5, A3, A5, F3, Business Premium, Student Use Benefit, Windows Enterprise E3 or E5, Windows Education A3 or A5, and Windows VDA per user; Microsoft 365 F1 is not listed as eligible on its own.",
           "kind": "published"
         }
       ]
@@ -5706,6 +5759,28 @@
       ]
     },
     {
+      "id": "flaui",
+      "title": "FlaUI pure-.NET Windows UI Automation library (FlaUI/FlaUI)",
+      "url": "https://github.com/FlaUI/FlaUI",
+      "pin": "https://github.com/FlaUI/FlaUI/tree/fd7cc64ab01908a0ae4cc7d05e704caa34f98d16",
+      "read": "2026-12-22",
+      "license": "MIT (LICENSE.txt)",
+      "areas": [
+        "benchmarks"
+      ],
+      "pillars": [
+        "ux-measurement",
+        "app-delivery"
+      ],
+      "claims": [
+        {
+          "id": "dotnet-uia3-primitive",
+          "says": "Provides pure-.NET Windows UI Automation wrappers (UIA3/UIA2) with zero AI or cloud dependencies, suited to minimal air-gap-safe GUI benchmark workers.",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
       "id": "focus",
       "title": "What is FOCUS? (FinOps Open Cost and Usage Specification, Microsoft's guide)",
       "url": "https://learn.microsoft.com/cloud-computing/finops/focus/what-is-focus",
@@ -6138,6 +6213,45 @@
       ]
     },
     {
+      "id": "ghosts",
+      "title": "GHOSTS NPC/user simulation framework (cmu-sei/GHOSTS)",
+      "url": "https://github.com/cmu-sei/GHOSTS",
+      "pin": "https://github.com/cmu-sei/GHOSTS/tree/5f630d870c1759727d8d20e44ecc7d0e34e9236c",
+      "read": "2026-12-22",
+      "license": "MIT (LICENSE.md)",
+      "areas": [
+        "benchmarks"
+      ],
+      "pillars": [
+        "capacity",
+        "ux-measurement",
+        "profiles"
+      ],
+      "notes": "Inspected at commit 5f630d87 (v9.9.2). Ghosts.Client.Lite is skipped because it omits real browser and Office execution.",
+      "claims": [
+        {
+          "id": "standalone-offline",
+          "says": "Ghosts.Client.Universal runs standalone and offline from a local timeline.json when server hooks are disabled and Listener.Port is -1, supporting config/stop.txt shutdown and one-shot --handle CLI runs.",
+          "kind": "guidance"
+        },
+        {
+          "id": "multisession-isolation",
+          "says": "ProcessManager.GetProcessesInSession filters enumerated Windows processes by the current SessionId so per-session instances avoid terminating other users' apps on cleanup.",
+          "kind": "guidance"
+        },
+        {
+          "id": "non-oss-dll-boundary",
+          "says": "Ghosts.Client.Universal.csproj references proprietary Outlook Redemption DLLs and freeware AutoItX, which must be excluded in MIT-only builds or staged independently by licensed operators.",
+          "kind": "guidance"
+        },
+        {
+          "id": "runtime-and-drivers",
+          "says": "Targets net11.0-windows (requiring self-contained win-x64 publish on clean guests), packs only geckodriver for Selenium.WebDriver 4.49 (needing pre-staged msedgedriver offline), and blocks on Console.ReadLine on fatal startup errors.",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
       "id": "graph-device-management-settings",
       "title": "deviceManagementSettings resource type (Microsoft Graph)",
       "url": "https://learn.microsoft.com/graph/api/resources/intune-deviceconfig-devicemanagementsettings",
@@ -6279,6 +6393,29 @@
         {
           "id": "private-link-udp-preview-only",
           "says": "The Private Link UDP flag (allowRDPShortPathWithPrivateLink) was added in 2025-09-01-preview, absent from GA 2025-10-10, re-added in 2025-11-01-preview, and is present in GA 2026-04-16.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "intune-advanced-capabilities",
+      "title": "Microsoft Intune advanced capabilities",
+      "url": "https://learn.microsoft.com/intune/fundamentals/advanced-capabilities",
+      "pin": "Learn git_commit_id e016b1047d75681f1ca9b61f505e3834757e2584, updated_at 2026-11-12",
+      "read": "2026-12-22",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "intune",
+        "finops"
+      ],
+      "notes": "Clarifies that Intune Suite is a separate add-on rather than bundled inside M365 E5 or E7.",
+      "claims": [
+        {
+          "id": "intune-suite-separate-addon",
+          "says": "Microsoft Intune Suite provides advanced endpoint management capabilities as a separate add-on beyond standard Intune Plan 1 entitlements in Microsoft 365 E3, E5, and E7.",
           "kind": "published"
         }
       ]
@@ -6763,6 +6900,57 @@
       ]
     },
     {
+      "id": "m365-e3-e5-e7-compare",
+      "title": "Compare Microsoft Copilot in Microsoft 365 E3, E5, and E7",
+      "url": "https://learn.microsoft.com/copilot/plan/compare-copilot-e3-e5-e7",
+      "pin": "Learn git_commit_id 705972b63305f2325ef3d965650b0324c72dde06, updated_at 2026-11-04",
+      "read": "2026-12-22",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "finops",
+        "security-posture",
+        "governance"
+      ],
+      "notes": "Anchor reference for E5 and additive E7 Frontier entitlements in methods/design-tracks.md and tracks.yaml (gap:design-tracks).",
+      "claims": [
+        {
+          "id": "e5-security-compliance-stack",
+          "says": "Microsoft 365 E5 includes Entra ID P2, full Microsoft Defender XDR, advanced Microsoft Purview (automatic labeling, broader DLP, Insider Risk Management, Adaptive Protection, 10-year audit), and Microsoft Security Copilot for eligible customers.",
+          "kind": "published"
+        },
+        {
+          "id": "e7-frontier-bundle",
+          "says": "Microsoft 365 E7 includes Microsoft 365 E5 capabilities and adds Microsoft Copilot (with SharePoint Advanced Management), the Microsoft Entra Suite, and Microsoft Agent 365 in one license.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "m365-frontline-plans",
+      "title": "Changing from a Microsoft 365 E plan to a Microsoft 365 F plan",
+      "url": "https://learn.microsoft.com/microsoft-365/frontline/switch-from-enterprise-to-frontline",
+      "pin": "Learn git_commit_id 86826991ed43d16b1a1bfa9336b1d4b2ac83114b, updated_at 2026-12-15",
+      "read": "2026-12-22",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "finops"
+      ],
+      "notes": "Used by methods/design-tracks.md to flag F1/F3 desktop-app mismatches in floor-tier AVD estates (gap:design-tracks).",
+      "claims": [
+        {
+          "id": "f3-no-desktop-apps",
+          "says": "Microsoft 365 F3 and F1 exclude Microsoft 365 desktop client apps; F3 provides web and mobile apps with a 2 GB mailbox, while F1 provides read-only web and mobile access.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
       "id": "maester",
       "title": "Maester (PowerShell security test automation framework for Microsoft 365 and Entra ID)",
       "url": "https://github.com/maester365/maester",
@@ -7032,6 +7220,28 @@
       ]
     },
     {
+      "id": "msrdpex",
+      "title": "MsRdpEx Microsoft RDP client extension library (Devolutions/MsRdpEx)",
+      "url": "https://github.com/Devolutions/MsRdpEx",
+      "pin": "https://github.com/Devolutions/MsRdpEx/tree/c487c4d44e2f2001adf9009880dc91a55fc04ee7",
+      "read": "2026-12-22",
+      "license": "MIT (LICENSE)",
+      "areas": [
+        "benchmarks"
+      ],
+      "pillars": [
+        "protocol",
+        "endpoints"
+      ],
+      "claims": [
+        {
+          "id": "rdp-client-hooking",
+          "says": "Extends native Microsoft RDP clients (mstsc and msrdc) for programmatic session launch automation on isolated driver hosts during brokered logon-storm tests.",
+          "kind": "guidance"
+        }
+      ]
+    },
+    {
       "id": "multimedia-redirection",
       "title": "Multimedia redirection for video playback and calls in a remote session",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/multimedia-redirection-video-playback-calls",
@@ -7124,6 +7334,28 @@
           "id": "per-machine-install",
           "says": "On virtual desktops shared by multiple users, install the OneDrive sync app per machine (/allusers) in the image.",
           "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "openadapt",
+      "title": "OpenAdapt deterministic desktop workflow replay (OpenAdaptAI/OpenAdapt)",
+      "url": "https://github.com/OpenAdaptAI/OpenAdapt",
+      "pin": "https://github.com/OpenAdaptAI/OpenAdapt/tree/4acf097e2a71f29a90a95449aee7862647a2562d",
+      "read": "2026-12-22",
+      "license": "MIT (LICENSE)",
+      "areas": [
+        "benchmarks"
+      ],
+      "pillars": [
+        "ux-measurement",
+        "app-delivery"
+      ],
+      "claims": [
+        {
+          "id": "auditable-replay-receipts",
+          "says": "Compiles desktop demonstrations into local deterministic workflows with effect verification and signed proof receipts at zero AI cost on repeat runs, using a Python runtime footprint.",
+          "kind": "guidance"
         }
       ]
     },
@@ -7390,6 +7622,29 @@
         {
           "id": "AZR-000195",
           "says": "Azure.Storage.UseReplication, a storage account on locally redundant storage lives in one zone; use zone or geo replication (Reliability, important).",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "purview-agent-365",
+      "title": "Use Microsoft Purview to manage data security and compliance for Microsoft Agent 365",
+      "url": "https://learn.microsoft.com/purview/ai-agent-365",
+      "pin": "Learn git_commit_id f30b03cc001c92ba1dc771c901a9fbe8a15e97d0, updated_at 2026-12-08",
+      "read": "2026-12-22",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "governance",
+        "security-posture"
+      ],
+      "notes": "Supports additive E7 Frontier Agent 365 governance controls in methods/design-tracks.md and tracks.yaml.",
+      "claims": [
+        {
+          "id": "agent-365-purview-governance",
+          "says": "Microsoft Purview extends data security, insider risk, and compliance governance to Microsoft Agent 365 agents.",
           "kind": "published"
         }
       ]
@@ -8647,6 +8902,53 @@
       ]
     },
     {
+      "id": "security-copilot-inclusion",
+      "title": "Learn about Security Copilot for Microsoft 365 E5 and E7 included customers",
+      "url": "https://learn.microsoft.com/copilot/security/security-copilot-inclusion",
+      "pin": "Learn git_commit_id 3f67d08f7898997c7d1f53184829e678fa3d7b2f, updated_at 2026-06-19",
+      "read": "2026-12-22",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "security-posture",
+        "intune",
+        "monitoring"
+      ],
+      "notes": "Used to track Security Copilot activation under the E5 and E7 design tracks (gap:design-tracks).",
+      "claims": [
+        {
+          "id": "e5-e7-included",
+          "says": "Microsoft Security Copilot is included for eligible Microsoft 365 E5 and E7 customers across Defender, Entra, Intune, and Purview workflows.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "sentinel-billing",
+      "title": "Plan costs and understand Microsoft Sentinel pricing and billing",
+      "url": "https://learn.microsoft.com/azure/sentinel/billing",
+      "pin": "Learn git_commit_id 83334d16e18efdeed66ec15e50c8163fe58ce29d, updated_at 2026-12-05",
+      "read": "2026-12-22",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "finops",
+        "monitoring"
+      ],
+      "notes": "Used in methods/design-tracks.md to separate Azure SIEM meters from Microsoft 365 user licenses.",
+      "claims": [
+        {
+          "id": "sentinel-separate-azure-meters",
+          "says": "Microsoft Sentinel and Log Analytics ingestion and retention bill through Azure subscription meters separately from Microsoft 365 user licenses; workspace free-data and license data-grant benefits apply only when Sentinel is enabled and for eligible tables.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
       "id": "service-alerts",
       "title": "Set up service alerts for Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/set-up-service-alerts",
@@ -8996,6 +9298,28 @@
           "id": "timezone-redirection-policy",
           "says": "Allowing time zone redirection (fEnableTimeZoneRedirection under SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services) lets supported clients pass their local time zone to the remote session.",
           "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "terminator-uia",
+      "title": "Terminator deterministic Windows UIA workflow replay (mediar-ai/terminator)",
+      "url": "https://github.com/mediar-ai/terminator",
+      "pin": "https://github.com/mediar-ai/terminator/tree/73a381c0c1c33eda55f2c0ecb1d918bf5ec7561a",
+      "read": "2026-12-22",
+      "license": "MIT (LICENSE)",
+      "areas": [
+        "benchmarks"
+      ],
+      "pillars": [
+        "ux-measurement",
+        "app-delivery"
+      ],
+      "claims": [
+        {
+          "id": "deterministic-uia-replay",
+          "says": "Combines Windows UIA, DOM, and pixel automation with a workflow recorder that exports deterministic YAML replayed at CPU speed, invoking AI only for recovery rather than per step.",
+          "kind": "guidance"
         }
       ]
     },
@@ -9366,6 +9690,34 @@
           "id": "compliance-on-client",
           "says": "A compliant-device requirement on the connection-time apps applies to the client device, not the session host.",
           "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "ufo-desktop-agent",
+      "title": "Microsoft UFO2 Windows-native desktop agent (microsoft/UFO)",
+      "url": "https://github.com/microsoft/UFO",
+      "pin": "https://github.com/microsoft/UFO/tree/e2a03126241c696fdaf9a669a271ca3fca6d9916",
+      "read": "2026-12-22",
+      "license": "MIT (LICENSE)",
+      "areas": [
+        "benchmarks"
+      ],
+      "pillars": [
+        "ux-measurement",
+        "security-posture"
+      ],
+      "notes": "Pinned at v3.0.10 (2026-09-22). Tracked for optional single-session qualitative UX canary checks only, never multi-session density load.",
+      "claims": [
+        {
+          "id": "hybrid-windows-agent",
+          "says": "UFO2 combines hybrid Windows UIA and WinCOM executors via local MCP servers suited to single-session qualitative UX smoke tests rather than multi-session load generation.",
+          "kind": "guidance"
+        },
+        {
+          "id": "isolation-caveats",
+          "says": "Default configuration enables CommandLineExecutor and a public gradio.live OmniParser endpoint, and SAFE_GUARD is model-advisory rather than an independent sandbox boundary.",
+          "kind": "guidance"
         }
       ]
     },
@@ -10145,6 +10497,34 @@
       ]
     },
     {
+      "id": "windows-mcp-odr",
+      "title": "Test MCP servers on Windows and on-device agent registry (odr.exe)",
+      "url": "https://learn.microsoft.com/windows/ai/mcp/servers/test-mcp-server",
+      "pin": "Learn git_commit_id a5eb04a3022dae9fba3864b903cd14544e870757, updated_at 2026-10-28",
+      "read": "2026-12-22",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "security-posture",
+        "governance"
+      ],
+      "notes": "Prerelease Windows capability tracked for future governance and containment only, not GA multi-session workload simulation.",
+      "claims": [
+        {
+          "id": "prerelease-build-prerequisite",
+          "says": "Windows registration and contained MCP execution via the on-device agent registry (odr.exe) require prerelease Windows 11 build 26220.7262 or later and MSIX package identity.",
+          "kind": "published"
+        },
+        {
+          "id": "bundle-containment-limit",
+          "says": "Directly installed MCP bundles do not run contained under default agent-connector protections, and file-access consent applies per host rather than individually per server.",
+          "kind": "published"
+        }
+      ]
+    },
+    {
       "id": "windows-multisession-faq",
       "title": "Windows Enterprise multi-session FAQ",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/windows-multisession-faq",
@@ -10532,6 +10912,18 @@
         "https://github.com/avd-ops/avd-landing-zone/blob/91c7acf2924ccf3cf82458b3969c0f3fbb9db2bc/bicep/main.bicep"
       ],
       "date": "2026-10-21"
+    },
+    {
+      "id": "for-scale-curve-calibration",
+      "claim": "ref:sentinel-billing#sentinel-separate-azure-meters",
+      "verdict": "extends",
+      "evidenceKind": "design",
+      "replication": "none",
+      "observed": "A 2026-12-22 offline 6-band centralus Retail Prices sweep (5-2,500 users; live azure-mcp rates plus documented NAT GW $0.045/hr and PE $0.01/hr) found clean Near-Zero overhead at 0.01%-0.71% (0.03%-2.73% with $5/mo JIT recovery). A $91.35/mo leak slipped below 15% at 100+ users (7.74%) and Enterprise Q4 fell to 14.54% at 2,500 users; below ~59 users, Enterprise standing overhead exceeded the $21/u/mo E5-E3 list delta (11.72x at 5 users, 2.34x at 25). Tightened for-active-max-pct from 15% to 5% with mandatory component-level checks above ~200 users, and confirmed EAR_E5 >= 80% across unweighted, severity, and risk weights (100% activated vs. 0%-64.7% partial/shelfware).",
+      "evidence": [
+        "https://github.com/avd-ops/avd-ops/blob/d3c7cf492a2f57f9d592a01579638e794bdd0d0b/docs/knowledge/decisions/0058-dual-track-avd-design-and-research-framework.md"
+      ],
+      "date": "2026-12-22"
     },
     {
       "id": "fslogix-av-exclusions-applied",
@@ -11040,6 +11432,10 @@
     {
       "id": "deployment-dimensions",
       "title": "a register of deployment dimensions and their baselines"
+    },
+    {
+      "id": "design-tracks",
+      "title": "design tracks (Near-Zero vs. E5 two-axis AVD methodology)"
     },
     {
       "id": "desktop-devops-scope",

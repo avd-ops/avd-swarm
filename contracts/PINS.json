@@ -3,11 +3,11 @@
   "sources": {
     "avd-assess": {
       "url": "https://github.com/avd-ops/avd-assess",
-      "commit": "d773488f35f5b38e3f88d760459d82224519a345",
+      "commit": "8102cb1ebf359127fdbc94644c780f85049fb5f9",
       "files": {
-        "fact-register.json": "67b2c37310b68799cafbc308ee3c52891577cf6fb6a2ea9b26d59467dc75cceb",
-        "index.json": "d3909cdd8e4ec9a209f3be332479206526d48dc58cc84439c0d4ee3b881ef8e0",
-        "map.json": "f197d3f3b02ab64673d60bba3d777bc03fbcf3894398b70e0b9f32e8411d439d",
+        "fact-register.json": "846a82047d54ccd63c628c1459ddd3af86a15cf4716066de202022f9e3103ad0",
+        "index.json": "f575090ce4b674dd2ee3cc321ffce1f0831ad0bfdecd78ce1e0d926c161d8a45",
+        "map.json": "2edc5c38db907ffddbe1168417968e371bdd6b91a95fe1b9d651b2cd8a23e9cf",
         "cloud-environments.json": "f1910eae622d2793c8d783a9d5a20aa7a4f184207e3d62468d6e0e44e612bc55",
         "c26-bindings.json": "536bdd5c0b33360f40921e6183f74d38e5e7f2b4ef9fb14165e2deb4ac0d3197"
       }
