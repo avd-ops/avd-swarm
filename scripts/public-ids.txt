@@ -33,3 +33,61 @@ b7e6dc6d-f1e8-4753-8033-0f276bb0955b
 974c5e8b-45b9-4653-ba55-5f855dd0fb88
 # 73c42c96-874c-492b-b04d-ab87d138a893  built-in role: Log Analytics Reader
 73c42c96-874c-492b-b04d-ab87d138a893
+
+# Public Microsoft APRL AVD recommendation IDs vendored in contracts/index.json (avd-assess v4.7.0)
+# 0025ed2e-41f4-4ada-93c1-12484cef8b0c  APRL: Protect FSLogix Azure Files shares with Azure Backup (medium
+0025ed2e-41f4-4ada-93c1-12484cef8b0c
+# 013ac34e-7c4b-425f-9e0c-216f0cc06181  APRL: Create a validation host pool (host pools, medium).
+013ac34e-7c4b-425f-9e0c-216f0cc06181
+# 0714d039-535e-468d-9732-e32b5c094faa  APRL: Maintain a documented multi-region business continuity and d
+0714d039-535e-468d-9732-e32b5c094faa
+# 0cf72d91-644d-4591-9bb7-84ba3f705a41  APRL: Enable the AVD Insights workbook for workload telemetry (hig
+0cf72d91-644d-4591-9bb7-84ba3f705a41
+# 1c6c97d7-4d03-4f53-985d-fa239f715173  APRL: Route session host control-plane traffic directly instead of
+1c6c97d7-4d03-4f53-985d-fa239f715173
+# 1f57434f-f884-41f3-b818-129bbe3c5d3b  APRL: Deploy Key Vaults supporting AVD host pools with resiliency
+1f57434f-f884-41f3-b818-129bbe3c5d3b
+# 204b56b0-9710-4c16-b506-bafb5fb318ed  APRL: Structure AVD deployments around the landing zone scale-unit
+204b56b0-9710-4c16-b506-bafb5fb318ed
+# 2831dab9-6a43-44a1-8aec-90a8e84894bc  APRL: Roll out updates by publishing a new image version and repla
+2831dab9-6a43-44a1-8aec-90a8e84894bc
+# 37d1091b-e599-4548-a067-a9286be16e45  APRL: Isolate production and disaster recovery virtual networks wi
+37d1091b-e599-4548-a067-a9286be16e45
+# 3835b4b3-0479-4be8-9ffd-34ae29fa33b9  APRL: Enable RDP Shortpath for public or managed client networks (
+3835b4b3-0479-4be8-9ffd-34ae29fa33b9
+# 38721758-2cc2-4d6b-b7b7-8b47dadbf7df  APRL: Protect stateful session hosts with Azure Site Recovery (hos
+38721758-2cc2-4d6b-b7b7-8b47dadbf7df
+# 483f5a00-84a0-49f7-903b-ef6f1fc0c389  APRL: Enable diagnostic settings on FSLogix storage and collect FS
+483f5a00-84a0-49f7-903b-ef6f1fc0c389
+# 499769ae-67c9-492e-9ca5-cfd4cece5209  APRL: Create scaling plans per region (scaling plans, medium).
+499769ae-67c9-492e-9ca5-cfd4cece5209
+# 7d9c96a6-1ce5-4cf0-ad1b-638a37f753cb  APRL: Dedicate a separate file share for App Attach packages and i
+7d9c96a6-1ce5-4cf0-ad1b-638a37f753cb
+# 89b4d8f6-6345-4d66-9012-c3fc2aef94e8  APRL: Separate Log Analytics workspaces between production and dis
+89b4d8f6-6345-4d66-9012-c3fc2aef94e8
+# 939cb85c-102a-4e0a-ab82-5c92116d3778  APRL: Use a unique OU when deploying host pools with domain-joined
+939cb85c-102a-4e0a-ab82-5c92116d3778
+# 979ff8be-5f3a-4d8e-9aa3-407ecdd6d6f7  APRL: Configure scheduled agent updates for host pools (host pools
+979ff8be-5f3a-4d8e-9aa3-407ecdd6d6f7
+# 99bf5c94-aa68-4bb3-8b7f-45d1c5f09b5d  APRL: Deploy at least two DNS servers across availability zones in
+99bf5c94-aa68-4bb3-8b7f-45d1c5f09b5d
+# 9b2301af-9cac-4f1a-871a-f17475d01812  APRL: Enable SMB Continuous Availability on Azure NetApp Files vol
+9b2301af-9cac-4f1a-871a-f17475d01812
+# c15b2b73-52a1-4db2-88dd-d592424ff4e4  APRL: Apply Microsoft's standard FSLogix profile container configu
+c15b2b73-52a1-4db2-88dd-d592424ff4e4
+# d51e0a70-8b50-4be3-af8a-7c9065e47360  APRL: Manage FSLogix agent upgrades explicitly rather than leaving
+d51e0a70-8b50-4be3-af8a-7c9065e47360
+# d61f6ee8-de1b-4fd9-9ce3-316cfe11ee05  APRL: Deploy multiple Active Directory domain controllers across a
+d61f6ee8-de1b-4fd9-9ce3-316cfe11ee05
+# db1727d1-5c8e-4a01-a31e-f0d58cfd95b1  APRL: Configure route tables or Azure Route Server consistently on
+db1727d1-5c8e-4a01-a31e-f0d58cfd95b1
+# e1a34ac6-8761-4020-b537-d60c0be7514e  APRL: Replicate DNS zones across regions to remove DNS single poin
+e1a34ac6-8761-4020-b537-d60c0be7514e
+# e718ac1a-ebab-4f75-9e4a-1a5ccef20d1f  APRL: Permit session host egress to the AVD control plane and UDP
+e718ac1a-ebab-4f75-9e4a-1a5ccef20d1f
+# ed1f0327-0914-49e8-9518-16acb0d6b8d6  APRL: Place only one FSLogix profile file share per Azure Storage
+ed1f0327-0914-49e8-9518-16acb0d6b8d6
+# ef4b3561-c85f-47cf-8cb0-51fae9ddf929  APRL: Track and plan compute, storage, and quota capacity for AVD
+ef4b3561-c85f-47cf-8cb0-51fae9ddf929
+# ff916698-7507-4519-b545-c94dd81d73c5  APRL: Dedicate a separate FSLogix profile file share to each host
+ff916698-7507-4519-b545-c94dd81d73c5

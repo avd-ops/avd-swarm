@@ -281,7 +281,7 @@ def canonical_plan_hash(plan: dict, live_state: dict | None = None) -> str:
     (spec section 5 steps 3 and 7)."""
     state = live_state if isinstance(live_state, dict) else (plan.get("preconditionState") if isinstance(plan.get("preconditionState"), dict) else {})
     why = plan.get("why") if isinstance(plan.get("why"), dict) else {}
-    resolved_cloud = str(state.get("cloud") or why.get("cloud") or plan.get("cloud") or "commercial")
+    resolved_cloud = str(state.get("cloud") or why.get("cloud") or plan.get("cloud") or "")
     material = {
         "planId": str(plan.get("planId", "")),
         "action": str(plan.get("action", "")),

@@ -37,6 +37,7 @@ def valid_plan(live: dict | None = None) -> dict:
     return {
         "planId": "plan-20261108-0001",
         "action": "host.drain",
+        "cloud": "commercial",
         "targetSurface": "avd",
         "evidence": [{"threadStartedBy": "avd-buddy", "factId": "c11.sessionHosts.status@hp-3fa2c1d0"}],
         "why": {"kind": "fix", "decision": "dec-0001"},
@@ -197,9 +198,9 @@ class GateApplyTests(unittest.TestCase):
     def test_usgov_c26_contract_and_cloud_boundary_gate(self):
         c26 = json.loads((ROOT / "contracts/cloud-environments.json").read_text(encoding="utf-8"))
         self.assertEqual(c26["schema"], "avd-cloud-environments/v1")
-        self.assertEqual(c26["contract"], "C26")
+        self.assertEqual(c26["version"], 1)
         self.assertEqual(set(c26["clouds"]), {"commercial", "usgov"})
-        self.assertEqual(c26["clouds"]["usgov"]["resourceManager"], "https://management.usgovcloudapi.net")
+        self.assertEqual(c26["clouds"]["usgov"]["armEndpoint"], "https://management.usgovcloudapi.net")
         self.assertEqual(c26["clouds"]["usgov"]["graphEndpoint"], "https://graph.microsoft.us")
         self.assertEqual(c26["clouds"]["usgov"]["loginEndpoint"], "https://login.microsoftonline.us")
 
@@ -259,6 +260,13 @@ class GateApplyTests(unittest.TestCase):
         self.assertEqual(w365_check["status"], "refused")
         self.assertTrue(any("MHN" in r for r in w365_check["reasons"]))
         self.assertTrue(any("Frontline" in r for r in w365_check["reasons"]))
+
+        # Missing plan.cloud fails closed (never defaults to commercial)
+        no_cloud = valid_plan()
+        no_cloud.pop("cloud", None)
+        no_cloud_check = gate_apply.check_plan(no_cloud)
+        self.assertEqual(no_cloud_check["status"], "refused")
+        self.assertTrue(any("missing required 'cloud'" in r for r in no_cloud_check["reasons"]))
 
     def test_usgov_readonly_agent_and_runner_endpoint_routing(self):
         sys.path.insert(0, str(ROOT / "spikes/s1a/agent_api"))

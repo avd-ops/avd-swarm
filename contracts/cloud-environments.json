@@ -1,99 +1,306 @@
 {
+  "$schema": "https://assess.avd-ops.dev/schemas/avd-cloud-environments/v1.json",
   "schema": "avd-cloud-environments/v1",
-  "contract": "C26",
-  "description": "Canonical cloud environment and capability map for Commercial (AzureCloud + Commercial M365) and Azure US Government / GCC High (AzureUSGovernment + M365 GCC High, non-DoD unclassified).",
-  "clouds": {
-    "commercial": {
-      "cloud": "commercial",
+  "version": 1,
+  "environments": [
+    {
+      "id": "commercial",
+      "displayName": "Azure Commercial + Microsoft 365 Commercial",
       "azCloudName": "AzureCloud",
-      "azPsEnvironment": "AzureCloud",
-      "mgGraphEnvironment": "Global",
-      "pacCloudName": "Public",
+      "psEnvironmentName": "AzureCloud",
+      "entraEnvironment": "Global",
+      "armEndpoint": "https://management.azure.com",
       "loginEndpoint": "https://login.microsoftonline.com",
-      "resourceManager": "https://management.azure.com",
       "graphEndpoint": "https://graph.microsoft.com",
-      "logAnalyticsEndpoint": "https://api.loganalytics.io",
-      "storageEndpoint": "https://storage.azure.com",
-      "storageSuffix": "core.windows.net",
-      "queueEndpointSuffix": "queue.core.windows.net",
-      "keyVaultDns": "vault.azure.net",
-      "avdBrokerDomain": "wvd.microsoft.com",
-      "avdPrivateDnsZones": [
-        "privatelink.wvd.microsoft.com",
-        "privatelink-global.wvd.microsoft.com"
+      "oidcAudience": "api://AzureADTokenExchange",
+      "storageEndpointSuffix": "core.windows.net",
+      "keyVaultDnsSuffix": "vault.azure.net",
+      "logAnalyticsWorkspaceSuffix": "opinsights.azure.com",
+      "logAnalyticsOdsSuffix": "ods.opinsights.azure.com",
+      "logAnalyticsApiHost": "api.loganalytics.io",
+      "avd": {
+        "rdwebUrl": "https://rdweb.wvd.microsoft.com",
+        "feedDiscoveryUrl": "https://rdweb.wvd.microsoft.com/api/arm/feeddiscovery",
+        "brokerHost": "rdbroker.wvd.microsoft.com",
+        "diagnosticsHost": "rddiagnostics.wvd.microsoft.com",
+        "globalGatewayDns": "afdfp-rdgateway-r1.wvd.microsoft.com"
+      },
+      "m365": {
+        "teamsAdminEnvironment": "Commercial",
+        "exchangeEnvironmentName": "O365Default"
+      },
+      "powerPlatform": {
+        "bapEndpoint": "https://api.bap.microsoft.com",
+        "flowEndpoint": "https://flow.microsoft.com",
+        "powerPlatformSuffix": "powerplatform.com",
+        "pacCloud": "Public",
+        "dataverseSuffixes": [
+          "crm.dynamics.com",
+          "crm3.dynamics.com",
+          "crm4.dynamics.com"
+        ]
+      },
+      "privateDnsZones": {
+        "avdConnection": "privatelink.wvd.microsoft.com",
+        "avdDiscovery": "privatelink.wvd.microsoft.com",
+        "avdGlobal": "privatelink-global.wvd.microsoft.com",
+        "azureFiles": "privatelink.file.core.windows.net",
+        "azureBlob": "privatelink.blob.core.windows.net",
+        "keyVault": "privatelink.vaultcore.azure.net"
+      },
+      "defaultRegions": [
+        "eastus2",
+        "centralus",
+        "westus3"
       ],
-      "sharePointSuffix": ".sharepoint.com",
-      "bapEndpoint": "https://api.bap.microsoft.com",
-      "dataverseSuffix": ".crm.dynamics.com",
-      "supportedAvdRegions": [
+      "allowedRegions": [
         "eastus",
         "eastus2",
-        "westus2",
-        "westus3",
         "centralus",
         "northcentralus",
-        "southcentralus"
+        "southcentralus",
+        "westus2",
+        "westus3",
+        "canadacentral",
+        "northeurope",
+        "westeurope",
+        "uksouth",
+        "australiaeast",
+        "japaneast",
+        "southeastasia"
       ],
       "capabilities": {
-        "bastionDeveloperSku": true,
-        "bastionFallbackSku": "Developer",
-        "win365Supported": true,
+        "multimediaRedirection": true,
         "win365MicrosoftHostedNetwork": true,
+        "win365AzureNetworkConnection": true,
+        "win365CrossCloudAnc": false,
+        "win365Frontline": true,
+        "win365Supported": true,
         "win365RequiresAnc": false,
-        "win365FrontlineSupported": true,
-        "teamsVdiOptimizationModes": [
-          "SlimCoreAndWebRtc",
-          "WebRtc"
-        ],
-        "teamsVdiDefaultMode": "SlimCoreAndWebRtc",
-        "powerPlatformVnetInjectionRegions": [
-          "eastus",
-          "westus2"
-        ],
-        "defaultComplianceProfile": "standard"
+        "bastionDeveloperSku": true,
+        "entraKerberosAzureFiles": true,
+        "screenCaptureProtection": true,
+        "watermarking": true,
+        "udpShortpathPublicStun": true,
+        "confidentialVms": true
       }
     },
-    "usgov": {
-      "cloud": "usgov",
+    {
+      "id": "usgov",
+      "displayName": "Azure US Government + Microsoft 365 GCC High",
       "azCloudName": "AzureUSGovernment",
-      "azPsEnvironment": "AzureUSGovernment",
-      "mgGraphEnvironment": "USGov",
-      "pacCloudName": "UsGovHigh",
+      "psEnvironmentName": "AzureUSGovernment",
+      "entraEnvironment": "USGov",
+      "armEndpoint": "https://management.usgovcloudapi.net",
       "loginEndpoint": "https://login.microsoftonline.us",
-      "resourceManager": "https://management.usgovcloudapi.net",
       "graphEndpoint": "https://graph.microsoft.us",
-      "logAnalyticsEndpoint": "https://api.loganalytics.us",
-      "storageEndpoint": "https://storage.azure.com",
-      "storageSuffix": "core.usgovcloudapi.net",
-      "queueEndpointSuffix": "queue.core.usgovcloudapi.net",
-      "keyVaultDns": "vaultcore.usgovcloudapi.net",
-      "avdBrokerDomain": "wvd.azure.us",
-      "avdPrivateDnsZones": [
-        "privatelink.wvd.azure.us",
-        "privatelink-global.wvd.azure.us"
+      "oidcAudience": "api://AzureADTokenExchangeUSGov",
+      "storageEndpointSuffix": "core.usgovcloudapi.net",
+      "keyVaultDnsSuffix": "vault.usgovcloudapi.net",
+      "logAnalyticsWorkspaceSuffix": "opinsights.azure.us",
+      "logAnalyticsOdsSuffix": "ods.opinsights.azure.us",
+      "logAnalyticsApiHost": "api.loganalytics.us",
+      "avd": {
+        "rdwebUrl": "https://rdweb.wvd.azure.us",
+        "feedDiscoveryUrl": "https://rdweb.wvd.azure.us/api/arm/feeddiscovery",
+        "brokerHost": "rdbroker.wvd.azure.us",
+        "diagnosticsHost": "rddiagnostics.wvd.azure.us",
+        "globalGatewayDns": "rdgateway.wvd.azure.us"
+      },
+      "m365": {
+        "teamsAdminEnvironment": "GCCHigh",
+        "exchangeEnvironmentName": "O365USGovGCCHigh"
+      },
+      "powerPlatform": {
+        "bapEndpoint": "https://high.api.bap.microsoft.us",
+        "flowEndpoint": "https://high.flow.microsoft.us",
+        "powerPlatformSuffix": "High.powerplatform.us",
+        "pacCloud": "UsGovHigh",
+        "dataverseSuffixes": [
+          "crm.microsoftdynamics.us"
+        ]
+      },
+      "privateDnsZones": {
+        "avdConnection": "privatelink.avd.azure.us",
+        "avdDiscovery": "privatelink.avd.azure.us",
+        "avdGlobal": "privatelink-global.wvd.azure.us",
+        "azureFiles": "privatelink.file.core.usgovcloudapi.net",
+        "azureBlob": "privatelink.blob.core.usgovcloudapi.net",
+        "keyVault": "privatelink.vaultcore.usgovcloudapi.net"
+      },
+      "defaultRegions": [
+        "usgovvirginia",
+        "usgovarizona"
       ],
-      "sharePointSuffix": ".sharepoint.us",
-      "bapEndpoint": "https://gov.api.bap.microsoft.us",
-      "dataverseSuffix": ".crm9.dynamics.com",
-      "supportedAvdRegions": [
+      "allowedRegions": [
         "usgovvirginia",
         "usgovarizona",
         "usgovtexas"
       ],
       "capabilities": {
-        "bastionDeveloperSku": false,
-        "bastionFallbackSku": "Basic",
-        "win365Supported": true,
+        "multimediaRedirection": false,
         "win365MicrosoftHostedNetwork": false,
+        "win365AzureNetworkConnection": true,
+        "win365CrossCloudAnc": true,
+        "win365Frontline": false,
+        "win365Supported": true,
         "win365RequiresAnc": true,
-        "win365FrontlineSupported": false,
-        "teamsVdiOptimizationModes": [
-          "WebRtc",
-          "SlimCoreAndWebRtc"
-        ],
-        "teamsVdiDefaultMode": "WebRtc",
-        "powerPlatformVnetInjectionRegions": [],
-        "defaultComplianceProfile": "itar-cui"
+        "bastionDeveloperSku": false,
+        "entraKerberosAzureFiles": true,
+        "screenCaptureProtection": true,
+        "watermarking": true,
+        "udpShortpathPublicStun": true,
+        "confidentialVms": false
+      }
+    }
+  ],
+  "clouds": {
+    "commercial": {
+      "displayName": "Azure Commercial + Microsoft 365 Commercial",
+      "azCloudName": "AzureCloud",
+      "psEnvironmentName": "AzureCloud",
+      "entraEnvironment": "Global",
+      "armEndpoint": "https://management.azure.com",
+      "loginEndpoint": "https://login.microsoftonline.com",
+      "graphEndpoint": "https://graph.microsoft.com",
+      "oidcAudience": "api://AzureADTokenExchange",
+      "storageEndpointSuffix": "core.windows.net",
+      "keyVaultDnsSuffix": "vault.azure.net",
+      "logAnalyticsWorkspaceSuffix": "opinsights.azure.com",
+      "logAnalyticsOdsSuffix": "ods.opinsights.azure.com",
+      "logAnalyticsApiHost": "api.loganalytics.io",
+      "avd": {
+        "rdwebUrl": "https://rdweb.wvd.microsoft.com",
+        "feedDiscoveryUrl": "https://rdweb.wvd.microsoft.com/api/arm/feeddiscovery",
+        "brokerHost": "rdbroker.wvd.microsoft.com",
+        "diagnosticsHost": "rddiagnostics.wvd.microsoft.com",
+        "globalGatewayDns": "afdfp-rdgateway-r1.wvd.microsoft.com"
+      },
+      "m365": {
+        "teamsAdminEnvironment": "Commercial",
+        "exchangeEnvironmentName": "O365Default"
+      },
+      "powerPlatform": {
+        "bapEndpoint": "https://api.bap.microsoft.com",
+        "flowEndpoint": "https://flow.microsoft.com",
+        "powerPlatformSuffix": "powerplatform.com",
+        "pacCloud": "Public",
+        "dataverseSuffixes": [
+          "crm.dynamics.com",
+          "crm3.dynamics.com",
+          "crm4.dynamics.com"
+        ]
+      },
+      "privateDnsZones": {
+        "avdConnection": "privatelink.wvd.microsoft.com",
+        "avdDiscovery": "privatelink.wvd.microsoft.com",
+        "avdGlobal": "privatelink-global.wvd.microsoft.com",
+        "azureFiles": "privatelink.file.core.windows.net",
+        "azureBlob": "privatelink.blob.core.windows.net",
+        "keyVault": "privatelink.vaultcore.azure.net"
+      },
+      "defaultRegions": [
+        "eastus2",
+        "centralus",
+        "westus3"
+      ],
+      "allowedRegions": [
+        "eastus",
+        "eastus2",
+        "centralus",
+        "northcentralus",
+        "southcentralus",
+        "westus2",
+        "westus3",
+        "canadacentral",
+        "northeurope",
+        "westeurope",
+        "uksouth",
+        "australiaeast",
+        "japaneast",
+        "southeastasia"
+      ],
+      "capabilities": {
+        "multimediaRedirection": true,
+        "win365MicrosoftHostedNetwork": true,
+        "win365AzureNetworkConnection": true,
+        "win365CrossCloudAnc": false,
+        "win365Frontline": true,
+        "win365Supported": true,
+        "win365RequiresAnc": false,
+        "bastionDeveloperSku": true,
+        "entraKerberosAzureFiles": true,
+        "screenCaptureProtection": true,
+        "watermarking": true,
+        "udpShortpathPublicStun": true,
+        "confidentialVms": true
+      }
+    },
+    "usgov": {
+      "displayName": "Azure US Government + Microsoft 365 GCC High",
+      "azCloudName": "AzureUSGovernment",
+      "psEnvironmentName": "AzureUSGovernment",
+      "entraEnvironment": "USGov",
+      "armEndpoint": "https://management.usgovcloudapi.net",
+      "loginEndpoint": "https://login.microsoftonline.us",
+      "graphEndpoint": "https://graph.microsoft.us",
+      "oidcAudience": "api://AzureADTokenExchangeUSGov",
+      "storageEndpointSuffix": "core.usgovcloudapi.net",
+      "keyVaultDnsSuffix": "vault.usgovcloudapi.net",
+      "logAnalyticsWorkspaceSuffix": "opinsights.azure.us",
+      "logAnalyticsOdsSuffix": "ods.opinsights.azure.us",
+      "logAnalyticsApiHost": "api.loganalytics.us",
+      "avd": {
+        "rdwebUrl": "https://rdweb.wvd.azure.us",
+        "feedDiscoveryUrl": "https://rdweb.wvd.azure.us/api/arm/feeddiscovery",
+        "brokerHost": "rdbroker.wvd.azure.us",
+        "diagnosticsHost": "rddiagnostics.wvd.azure.us",
+        "globalGatewayDns": "rdgateway.wvd.azure.us"
+      },
+      "m365": {
+        "teamsAdminEnvironment": "GCCHigh",
+        "exchangeEnvironmentName": "O365USGovGCCHigh"
+      },
+      "powerPlatform": {
+        "bapEndpoint": "https://high.api.bap.microsoft.us",
+        "flowEndpoint": "https://high.flow.microsoft.us",
+        "powerPlatformSuffix": "High.powerplatform.us",
+        "pacCloud": "UsGovHigh",
+        "dataverseSuffixes": [
+          "crm.microsoftdynamics.us"
+        ]
+      },
+      "privateDnsZones": {
+        "avdConnection": "privatelink.avd.azure.us",
+        "avdDiscovery": "privatelink.avd.azure.us",
+        "avdGlobal": "privatelink-global.wvd.azure.us",
+        "azureFiles": "privatelink.file.core.usgovcloudapi.net",
+        "azureBlob": "privatelink.blob.core.usgovcloudapi.net",
+        "keyVault": "privatelink.vaultcore.usgovcloudapi.net"
+      },
+      "defaultRegions": [
+        "usgovvirginia",
+        "usgovarizona"
+      ],
+      "allowedRegions": [
+        "usgovvirginia",
+        "usgovarizona",
+        "usgovtexas"
+      ],
+      "capabilities": {
+        "multimediaRedirection": false,
+        "win365MicrosoftHostedNetwork": false,
+        "win365AzureNetworkConnection": true,
+        "win365CrossCloudAnc": true,
+        "win365Frontline": false,
+        "win365Supported": true,
+        "win365RequiresAnc": true,
+        "bastionDeveloperSku": false,
+        "entraKerberosAzureFiles": true,
+        "screenCaptureProtection": true,
+        "watermarking": true,
+        "udpShortpathPublicStun": true,
+        "confidentialVms": false
       }
     }
   }
