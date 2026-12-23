@@ -10,4 +10,4 @@
 
 **What the kill switch can't reach.** Foundry spend is outside the Anthropic workspace limit, so the gateway's caps are its only cap; the deployment's tokens-per-minute quota is the rate ceiling.
 
-Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.

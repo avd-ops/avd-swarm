@@ -1,4 +1,4 @@
-# avd-swarm agent API: the runbook endpoint's logic. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm agent API: the runbook endpoint's logic. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """POST /runbook {"runbook": "<id>", "startedBy": "schedule" | "manual" | "alert"} -> a finding.
 
 The agent API is the only process that calls a model (core-and-adapters.md section 3.4), so the runbook

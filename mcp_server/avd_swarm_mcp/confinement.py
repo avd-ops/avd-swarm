@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Cross-OS handle-based path confinement for local reads and atomic bundle writes (mcp-server-spec.md section 6).
 
 - On Windows: opens handles without following reparse points, resolves `GetFinalPathNameByHandleW`,

@@ -1,5 +1,5 @@
 # Hosted Streamable HTTP avd-swarm-mcp Mode B container image (docs/mcp-server-spec.md sections 7 & 9).
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 
 FROM python:3.13-slim-trixie AS builder
 

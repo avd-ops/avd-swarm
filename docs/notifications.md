@@ -1,6 +1,6 @@
 # Smart Notifications, Escalation & Multi-Platform Approvals
 
-> Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+> Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 
 **Status:** Accepted ([decision 0011](decisions/0011-notifications-and-multi-platform-approvals.md)). Implemented in [governance/notifications.yml](../governance/notifications.yml), [notifications/](../notifications/), [gate/avd_gate/cosign.py](../gate/avd_gate/cosign.py), and [buddy/server.py](../buddy/server.py).
 

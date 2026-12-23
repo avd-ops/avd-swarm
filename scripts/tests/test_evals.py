@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Offline unit tests for evals/README.md, evals/agents/cases.yml, and scripts/check_evals.py."""
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
 /* avd-buddy client application (docs/buddy-app.md).
-   Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+   Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
    Front end only: holds no token, secret or estate data in browser storage; renders plans from the plan store with
    a single external GitHub link and no in-app approval button; enforces voice/calm rules before rendering any aside. */
 

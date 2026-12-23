@@ -12,4 +12,4 @@
 
 **What the kill switch can't reach.** The workflow keeps firing and billing executions until a person disables it.
 
-Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.

@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Bounded RSI ring-promotion, anti-oscillation, and Digital Twin pre-flight checks (avd-ops ADR 0030, C35)."""
 
 from __future__ import annotations

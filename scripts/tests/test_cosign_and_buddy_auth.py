@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Offline tests for avd_gate signed co-signature verification and avd-buddy /plans/* & POST-only trip auth."""
 
 from __future__ import annotations

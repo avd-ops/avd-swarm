@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Tests for scripts/check_kill_switch.py, templates/kill-switch/main.bicep, and governance/watchdog.yml
 (governance.md sections 2.3 and 2.4; R5, R6, R13, V1-3, V1-15, WP5)."""
 

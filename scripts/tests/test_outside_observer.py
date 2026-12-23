@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Offline unit tests for the 3-layer avd-swarm Outside Observer (docs/outside-observer-spec.md)."""
 
 from __future__ import annotations

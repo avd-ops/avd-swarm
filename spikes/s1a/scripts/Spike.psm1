@@ -1,4 +1,4 @@
-# avd-swarm S1a spike helpers. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm S1a spike helpers. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 
 $script:SpikeResourceGroup = 'rg-avdswarm-spike'
 $script:ExemptedAssignment = 'avdlz-allowed-locations'

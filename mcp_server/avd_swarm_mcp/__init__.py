@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """avd-swarm-mcp (Phase A, local stdio): zero Azure writes, frozen 11-tool allowlist, redacted-by-default egress."""
 
 from __future__ import annotations

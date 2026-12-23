@@ -1,4 +1,4 @@
-# avd-swarm S1a spike agent API: the runbook endpoint. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm S1a spike agent API: the runbook endpoint. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """POST /runbook on the spike's agent API (core-and-adapters.md WP2; spec section 3c).
 
 The check runner (`python -m avd_runner run`) and the alert job (`python -m avd_runner alert-job`) call it; the

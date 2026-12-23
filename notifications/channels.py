@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """The four v1 notification channels (docs/notifications.md section 4) with strict R17 redaction."""
 
 from __future__ import annotations

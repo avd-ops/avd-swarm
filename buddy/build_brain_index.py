@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Build a read-only SQLite FTS5 index for avd-assistant from pinned avd-second-brain and avd-assess sources."""
 
 from __future__ import annotations

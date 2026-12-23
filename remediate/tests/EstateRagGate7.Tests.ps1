@@ -1,5 +1,5 @@
 #requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. MIT.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
 # Gate 7 tests for optional fail-open C36 Estate RAG narrative sidecar enrichment in avd-remediate.
 # Proves canonical remediation-c24.json is 100% byte-for-byte identical and incident.json is
 # byte-for-byte identical (normalizing capturedAt) across baseline and all C36 index states.

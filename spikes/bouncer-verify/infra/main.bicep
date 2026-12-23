@@ -1,5 +1,5 @@
 // avd-swarm bouncer verification spike: minimal disposable Azure resources for §6 assumptions.
-// Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 
 @description('Azure region for all disposable resources.')
 param location string = resourceGroup().location

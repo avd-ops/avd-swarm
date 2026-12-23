@@ -1,4 +1,4 @@
-# avd-swarm gate: the evidence provenance and data-loss guard rules. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm gate: the evidence provenance and data-loss guard rules. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """V1-4 and D1: a plan needs evidence from a thread an operator started (spec section 3a; red team V1-4),
 and destructive Desktop DevOps actions need a verified restore point or explicit discard-last-copy approval
 (avd-second-brain decisions 0016 and 0027; avd-ops decision 0012).

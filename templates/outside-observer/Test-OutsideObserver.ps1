@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
 Offline validation and what-if helper for the 3-layer avd-swarm Outside Observer.
-Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 
 .DESCRIPTION
 Builds the Bicep templates offline (`az bicep build`), verifies zero Log Analytics / Sentinel

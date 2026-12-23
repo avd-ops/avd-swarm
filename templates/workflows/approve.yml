@@ -1,5 +1,5 @@
 # avd-swarm approve workflow template: two-stage governance gate and approved write path (spec section 5, avd-swarm#43).
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 #
 # A TEMPLATE: GitHub doesn't run files in templates/. An adopter copies it into their single private companion
 # repo (`avd-private`, synced from a release tag, spec section 5b). Job 1 (`gate`) runs outside the `approve`

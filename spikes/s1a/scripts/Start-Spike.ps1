@@ -1,4 +1,4 @@
-# avd-swarm S1a spike: create the resource group, deploy, and deploy the models. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm S1a spike: create the resource group, deploy, and deploy the models. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 <#
 .SYNOPSIS
 Steps 2 to 4 of the spike runbook: resource group and same-day policy exemption, the Bicep

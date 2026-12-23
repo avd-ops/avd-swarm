@@ -1,4 +1,4 @@
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 <#
 .SYNOPSIS
     Native host-level performance, event-log, and measured-usage exporter for avd-remediate.

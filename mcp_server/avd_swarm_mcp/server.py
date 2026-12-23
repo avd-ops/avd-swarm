@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """MCP stdio server transport for `avd-swarm-mcp` (Phase A, mcp-server-spec.md sections 2, 5, 6).
 
 Supports:

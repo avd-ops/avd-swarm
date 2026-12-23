@@ -10,4 +10,4 @@ This optional adapter wraps Microsoft's `mcp_W365ComputerUse` endpoint behind a 
 - `scripts/cua/w365_cua_gateway.py` — evaluates tool calls, enforces `WARDEN_HALT=1` (`EndSession`-only when halted), logs JSONL decisions with SHA-256 screenshot hashes, and forwards allowed calls to `mcp_W365ComputerUse`.
 - `scripts/cua/q1_auth_probe.py` — `$0` Azure `StartSession` probe reading `AZURE_TENANT_ID` and `W365_AGENT_TOKEN` from environment variables.
 
-Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.

@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Egress chokepoint for avd-swarm-mcp (mcp-server-spec.md sections 5-6).
 
 - Default `--egress-mode redacted`: allowlist egress, per-session 256-bit CSPRNG HMAC-SHA256 pseudonymization

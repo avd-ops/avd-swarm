@@ -1,5 +1,5 @@
 // avd-buddy scale-to-zero Container App with built-in Entra auth and GHCR image (docs/decisions/0010-avd-buddy-container-app-hosting.md, docs/buddy-app.md).
-// Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 //
 // Deploys into the adopter's swarm resource group and Container Apps Consumption environment:
 // - Scales to zero (minReplicas: 0) inside the monthly Container Apps free grant ($0/month idle).

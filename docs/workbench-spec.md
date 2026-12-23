@@ -3,7 +3,7 @@
 > [!WARNING]
 > **Community research project. Use at your own risk. No warranty.**
 >
-> - This is a personal project built on personal time **for research and learning**. It is **not affiliated with, endorsed by, or supported by the author's employer**, and it does not represent the employer's views, products, or guidance. It is not affiliated with or endorsed by Liquidware, ServiceNow, or Microsoft.
+> - This is a personal project built on personal time **for research and learning**. It is **not affiliated with, endorsed by, or supported by the author's employer or Microsoft**, and it does not represent their views, products, or guidance.
 > - Provided **"as is", without warranty of any kind**, under the [MIT License](../LICENSE). You are responsible for reviewing code before running it and for any Azure or model charges.
 > - **Status:** Proposed (`2026-12-22`, Round 1–3 multi-family red-team fixes applied). Spec only: nothing here is built yet, nothing runs, and zero spend is authorized.
 

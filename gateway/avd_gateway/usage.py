@@ -1,4 +1,4 @@
-# avd-swarm gateway: usage events for the observer. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm gateway: usage events for the observer. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """What the gateway tells the observer about each call: counts and dollars, never text (governance section 2.2)."""
 
 from __future__ import annotations

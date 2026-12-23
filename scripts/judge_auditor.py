@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """The judge auditor's decision rules (spec section 6b, red team R24): pure functions, stdlib only.
 
 The auditor that runs them is built with the eval runs (build order step 3); the rules and their error

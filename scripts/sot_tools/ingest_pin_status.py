@@ -10,8 +10,7 @@ Offline verification (`load_trusted_pin_status` / `verify-store`) reads EXCLUSIV
 trusted local store -- never accepting caller-supplied digest strings -- and fails closed on
 missing, tampered, expired, skewed, unattested, or incomplete coverage.
 
-Personal project, not for production, as is; not affiliated with the author's employer,
-Liquidware, ServiceNow or Microsoft.
+Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 """
 import argparse
 import base64

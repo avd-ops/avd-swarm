@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Deterministic Decision 0041 statistical benchmark evaluator (`avd_benchmark_compare`).
 
 Enforces:

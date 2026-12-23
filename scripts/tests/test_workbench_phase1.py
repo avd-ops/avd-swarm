@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """AVD Workbench Phase 1 tests covering all P1-tagged rows of docs/workbench-spec.md section 10."""
 
 from __future__ import annotations

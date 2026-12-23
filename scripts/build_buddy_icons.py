@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Builds avd-buddy's app icons from the configured icon_source in buddy/app/brand.json (docs/buddy-app.md section 6).
 
 Pure Python stdlib only (zlib + struct): no third-party image library required.

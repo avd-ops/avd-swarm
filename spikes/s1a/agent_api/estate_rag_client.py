@@ -1,4 +1,4 @@
-# avd-swarm S1a spike agent API: C36 Estate RAG fail-open MCP client. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm S1a spike agent API: C36 Estate RAG fail-open MCP client. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Fail-open stdlib client for the locked redacted-only C36 Estate RAG stdio MCP server.
 
 Implements the 5 typed read-only C36 operations (`search_knowledge`, `query_estate`,

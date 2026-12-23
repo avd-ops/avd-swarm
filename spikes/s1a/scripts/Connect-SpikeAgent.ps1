@@ -1,4 +1,4 @@
-# avd-swarm S1a spike: let the hosted agent's identity call the MCP server. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm S1a spike: let the hosted agent's identity call the MCP server. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 <#
 .SYNOPSIS
 Gives the hosted agent's identity (deploy_agent.py's identityPrincipalId) the MCP server's app

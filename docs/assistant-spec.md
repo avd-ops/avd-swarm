@@ -1,6 +1,6 @@
 # `avd-assistant` — Interactive Assistant & Zero-Token-First Architecture Spec
 
-> **Personal research project — not for production.** Provided as is, without warranty; not affiliated with the author's employer, Liquidware or Microsoft.
+> **Personal research project — not for production.** Provided as is, without warranty; not affiliated with the author's employer or Microsoft.
 
 - **Status:** Proposed (2026-11-17) — updated with Fable red-team fixes (`F1`–`F19`).
 - **Supersedes / Evolves:** [`buddy-app.md`](buddy-app.md), [`buddy-voice.md`](buddy-voice.md) (renaming `avd-buddy` → `avd-assistant` and demoting Buddy to one of four interactive modes).

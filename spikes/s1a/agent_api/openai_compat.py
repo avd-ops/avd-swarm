@@ -1,4 +1,4 @@
-# avd-swarm S1a spike agent API: keyless Azure OpenAI adapter and fallback ladder. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm S1a spike agent API: keyless Azure OpenAI adapter and fallback ladder. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Translates between Anthropic Messages tool-loop shapes and Azure OpenAI Chat Completions,
 and implements the 3-tier model fallback ladder for the S1a Container App runtime:
 

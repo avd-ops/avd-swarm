@@ -1,5 +1,5 @@
 // avd-swarm alert path: one read role for one principal at the scope this module is deployed to.
-// Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 targetScope = 'resourceGroup'
 
 param principalId string

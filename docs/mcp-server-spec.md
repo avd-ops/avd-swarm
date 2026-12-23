@@ -3,7 +3,7 @@
 > [!WARNING]
 > **Community research project. Use at your own risk. No warranty.**
 >
-> - This is a personal project built on personal time **for research and learning**. It is **not affiliated with, endorsed by, or supported by the author's employer**, and it does not represent the employer's views, products, or guidance. It is not affiliated with or endorsed by Liquidware, ServiceNow, or Microsoft.
+> - This is a personal project built on personal time **for research and learning**. It is **not affiliated with, endorsed by, or supported by the author's employer or Microsoft**, and it does not represent their views, products, or guidance.
 > - Provided **"as is", without warranty of any kind**, under the [MIT License](../LICENSE). You are responsible for reviewing code before running it and for any Azure or model charges.
 > - **Status:** Proposed (`2026-12-22`, red-team fixes applied from `pro` 3-lens + `claude-opus-5.5`). Spec only: `spikes/s1a/agent_api/mcp_tool_server.py` provides the early policy/caller foundation; the full dual-mode `avd-swarm-mcp` package is not built yet, nothing runs, and zero spend is authorized.
 

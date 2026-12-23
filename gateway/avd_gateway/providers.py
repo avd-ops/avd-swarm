@@ -1,4 +1,4 @@
-# avd-swarm gateway: model providers. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm gateway: model providers. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """The providers a model call can go to, behind one interface (core-and-adapters.md section 3.4).
 
 Each declares how it signs in (always an Entra-based token, never a key), the model IDs it serves and

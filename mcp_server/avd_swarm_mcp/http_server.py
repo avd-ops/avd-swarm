@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Hosted Streamable HTTP Mode B server for `avd-swarm-mcp` (docs/mcp-server-spec.md sections 7 & 10).
 
 Stdlib-only HTTP layer wrapping `AvdSwarmMcpCore` so tests and distroless runtime require zero extra SDKs.

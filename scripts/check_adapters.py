@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Checks every adapter manifest (core-and-adapters.md section 3.6; spec section 3b; decision 0009).
 
 An adapter is a paid or closed service an adopter may add to the open-source core. Each manifest must be off by

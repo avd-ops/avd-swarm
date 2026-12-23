@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Checks the kill switch Bicep template, watchdog rules, and monthly drill invariants (governance.md sections 2.3 and 2.4; R5, R6, R13, V1-3, V1-15, WP5).
 
 Enforces:

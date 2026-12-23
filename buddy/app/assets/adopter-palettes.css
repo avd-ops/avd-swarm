@@ -1,6 +1,6 @@
 /* avd-ops.app adopter palettes and typography pairings (CSP-safe static overrides).
    Mirrors PALETTES and FONTS from avd-ops/site/assets/theme.js v3.1.0 without injecting inline <style>.
-   Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft. */
+   Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft. */
 
 /* Cobalt */
 :root[data-palette="cobalt"] {

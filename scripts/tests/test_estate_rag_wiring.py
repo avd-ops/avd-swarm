@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Offline tests for the additive C36 Estate RAG fail-open MCP client and RagRuntime wiring."""
 
 import asyncio

@@ -1,5 +1,5 @@
 # avd-swarm S2 drill runner unit tests (avd-swarm#43).
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 
 from __future__ import annotations
 

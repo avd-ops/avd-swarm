@@ -1,4 +1,4 @@
-/* avd-remediate v0.1.0: remediate-core.js. Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. MIT.
+/* avd-remediate v0.1.0: remediate-core.js. Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
    Pure deterministic triage, command builder, state-line parser, C24 / avd-swarm plan exporter, and redaction wrapper
    for the avd-remediate portal and server. Uses the vendored avd-ops portal engine (pe-v1.1.0). */
 (function (root, factory) {

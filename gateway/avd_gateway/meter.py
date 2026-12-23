@@ -1,4 +1,4 @@
-# avd-swarm gateway: token spend meter. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm gateway: token spend meter. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """A cap on what one run spends on a model, metered from each response's usage (moved from the S1a spike).
 
 Cost Management doesn't see Anthropic's API at all, and its own data arrives hours late, so the cap is

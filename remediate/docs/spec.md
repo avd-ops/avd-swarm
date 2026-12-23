@@ -3,7 +3,7 @@
 Status: v0.2.0 (2026-11-11). Public `avd-ops` repository (`avd-ops/avd-remediate`).
 
 > **Personal project. Research and learning only. Not for production. No warranty.**
-> Built on my own time for research and learning. Not affiliated with, endorsed by or supported by my employer, Liquidware or Microsoft.
+> Built on my own time for research and learning. Not affiliated with, endorsed by or supported by my employer or Microsoft.
 
 ---
 

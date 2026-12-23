@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Unit tests for the L0-L3 oversight rubric and earned-autonomy engine (gate/avd_gate/oversight.py)."""
 
 from __future__ import annotations

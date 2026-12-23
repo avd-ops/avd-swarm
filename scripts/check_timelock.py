@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Solo-mode 72-hour time-lock and team-mode capability classifier (governance.md section 2.6; R19).
 
 Compares protected files before and after a change to classify each change as `lowers` or `raises`

@@ -1,4 +1,4 @@
-# Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or Microsoft.
 
 <#
 .SYNOPSIS

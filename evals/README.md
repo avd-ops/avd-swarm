@@ -1,6 +1,6 @@
 # Evaluations (`evals/`)
 
-> **Personal project, not for production, as is.** Not affiliated with the author's employer, Liquidware or Microsoft.
+> **Personal project, not for production, as is.** Not affiliated with the author's employer or Microsoft.
 
 Evaluation suites for `avd-swarm`, covering the S1a spike, the Step 2/S1 Desktop DevOps agents (`coordinator`, `hosts`, `cost`, `intune`), the 3-leg hybrid RAG and citation verifier, and `avd-buddy` voice transcripts.
 

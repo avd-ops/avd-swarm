@@ -1,5 +1,5 @@
 /* avd-buddy stylesheet (docs/buddy-app.md section 11).
-   Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+   Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
    Colors only through avd-ops tokens; no raw hex values; no inline styles; 44x44px touch targets; iPad side panel at >=768px. */
 
 html, body.buddy-body {

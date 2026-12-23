@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Tests for the gateway's Prompt Shields scan and decoy tripwire, gateway/avd_gateway/shield.py
 (docs/security-tooling.md sections 3 and 4; red team R26). No Azure call: the HTTP post is a fake."""
 

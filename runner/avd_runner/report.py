@@ -1,4 +1,4 @@
-# avd-swarm runner: what a run reports and where. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm runner: what a run reports and where. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Issue on change, a summary with no estate data, and the counts for the brain (core-and-adapters.md section 3.3).
 
 A standing problem makes one issue, not one a day: the runner opens an issue when a runbook stops being

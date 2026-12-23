@@ -1,7 +1,7 @@
 # Bouncer §6 Sandbox Verification Spike
 
 > [!NOTE]
-> Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+> Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 
 Disposable sandbox verification harness for the six unverified assumptions in [`docs/bouncer.md`](../../docs/bouncer.md) §6 before implementing production/adopter templates.
 
