@@ -63,3 +63,13 @@ assistant_modes:
     max_tokens: 300
     daily_cap_usd: 0.15
     prompt_caching: false
+
+# Bounded coordinator -> specialist fan-out ceiling (docs/workbench-spec.md section 3).
+# Kept outside assistant_modes so the four interactive assistant mode caps stay isolated.
+workbench_fanout:
+  provider: anthropic
+  model_id: claude-sonnet-5-5
+  effort: medium
+  max_tokens: 1000
+  daily_cap_usd: 0.50
+  prompt_caching: false

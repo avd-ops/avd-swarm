@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="assets/avd-ops.css">
   <link rel="stylesheet" href="assets/avd-ops-shell.css">
   <link rel="stylesheet" href="assets/adopter-palettes.css">
-  <link rel="stylesheet" href="app.css?v=11">
+  <link rel="stylesheet" href="app.css?v=12">
   <script src="assets/theme.js"></script>
 </head>
 <body class="buddy-body">
@@ -462,10 +462,12 @@
           <button type="button" role="tab" id="tab-posture" class="wb-tab" aria-selected="true" data-tab="posture">Posture</button>
           <button type="button" role="tab" id="tab-plan" class="wb-tab" aria-selected="false" data-tab="plan">Plan &amp; Gate</button>
           <button type="button" role="tab" id="tab-evidence" class="wb-tab" aria-selected="false" data-tab="evidence">Evidence</button>
+          <button type="button" role="tab" id="tab-deploy" class="wb-tab" aria-selected="false" data-tab="deploy">Deploy</button>
+          <button type="button" role="tab" id="tab-benchmark" class="wb-tab" aria-selected="false" data-tab="benchmark">Benchmark</button>
         </div>
         <button type="button" id="wb-art-close" class="buddy-small-btn wb-art-close" aria-label="Close artifacts pane">Close</button>
       </div>
-      <div class="wb-art-phase-note">Phase 3: Deploy · Benchmark · Brain</div>
+      <div class="wb-art-phase-note">Phase 3: Second-Brain Lineage</div>
 
       <div id="panel-posture" class="wb-tabpanel" role="tabpanel" aria-labelledby="tab-posture" tabindex="0">
         <div id="wb-posture-body" class="wb-panel-inner"></div>
@@ -477,6 +479,14 @@
 
       <div id="panel-evidence" class="wb-tabpanel" role="tabpanel" aria-labelledby="tab-evidence" hidden>
         <div id="wb-evidence-body" class="wb-panel-inner"></div>
+      </div>
+
+      <div id="panel-deploy" class="wb-tabpanel" role="tabpanel" aria-labelledby="tab-deploy" hidden>
+        <div id="wb-deploy-body" class="wb-panel-inner"></div>
+      </div>
+
+      <div id="panel-benchmark" class="wb-tabpanel" role="tabpanel" aria-labelledby="tab-benchmark" hidden>
+        <div id="wb-benchmark-body" class="wb-panel-inner"></div>
       </div>
     </aside>
   </div>
@@ -512,7 +522,7 @@
   </footer>
 
   <script src="fixtures.js"></script>
-  <script src="app.js?v=11"></script>
-  <script src="workbench.js?v=2"></script>
+  <script src="app.js?v=12"></script>
+  <script src="workbench.js?v=3"></script>
 </body>
 </html>

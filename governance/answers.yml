@@ -1,0 +1,12 @@
+# Stage 3 synthesis and bounded Workbench fan-out policy (docs/workbench-spec.md section 3).
+# Protected path: an agent-authored PR cannot change it.
+# Default stays strictly zero-token-first (auto_synthesis: false, workbench_auto_fanout: false).
+auto_synthesis: false
+workbench_auto_fanout: false
+max_specialists: 3
+max_rounds: 1
+prompt_shields_mode: enforce
+f0_monthly_limit: 5000
+secops_triage_reserved_f0: 1500
+price_freshness_ttl_days: 30
+operator_daily_total_cap_usd: 1.40

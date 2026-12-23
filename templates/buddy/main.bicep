@@ -38,8 +38,8 @@ param agentIdentityAppId string = ''
 @description('Default model deployment name passed to agent_api /ask.')
 param agentModel string = 'claude-sonnet-5-5'
 
-@description('Daily metered token spend cap in USD shown on the Status screen.')
-param tokenSpendCapUsd string = '15.00'
+@description('Daily metered token spend cap in USD aligned with governance/gateway.yml dailyUsd.')
+param tokenSpendCapUsd string = '5.00'
 
 @description('Whether to start in deterministic simulation mode when agent_api is not yet connected.')
 @allowed(['true', 'false'])

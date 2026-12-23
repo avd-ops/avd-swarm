@@ -243,3 +243,92 @@ class Shield:
         """Counts and events for the job's evidence: never the text."""
         return {"mode": self.mode if self.on else "off", "conversation": self.conversation, "marked": self.marked,
                 **self.counts, "lastError": self.last_error, "events": list(self.events)}
+
+
+class ShieldBudgetExhausted(Exception):
+    """Raised when Content Safety F0 monthly or reserved sub-budget would be exceeded."""
+
+
+class F0MonthlyBudget:
+    """Tracks shared monthly Content Safety F0 quota while reserving capacity for secops-triage."""
+
+    def __init__(self, *, monthly_limit: int = 5000, secops_reserved: int = 1500) -> None:
+        if monthly_limit <= 0 or secops_reserved < 0 or secops_reserved >= monthly_limit:
+            raise ValueError("Invalid F0MonthlyBudget bounds")
+        self.monthly_limit = int(monthly_limit)
+        self.secops_reserved = int(secops_reserved)
+        self.workbench_cap = self.monthly_limit - self.secops_reserved
+        self.used_by_consumer: dict[str, int] = {"workbench": 0, "secops-triage": 0}
+
+    @property
+    def total_used(self) -> int:
+        return sum(self.used_by_consumer.values())
+
+    def consume(self, consumer: str, record_count: int) -> dict[str, int]:
+        if consumer not in ("workbench", "secops-triage"):
+            raise ValueError(f"Unknown F0 consumer: {consumer!r}")
+        count = max(0, int(record_count))
+        if self.total_used + count > self.monthly_limit:
+            raise ShieldBudgetExhausted(
+                f"F0 monthly limit exceeded ({self.total_used + count} > {self.monthly_limit})"
+            )
+        if consumer == "workbench" and self.used_by_consumer["workbench"] + count > self.workbench_cap:
+            raise ShieldBudgetExhausted(
+                f"Workbench F0 sub-budget exhausted ({self.used_by_consumer['workbench'] + count} > {self.workbench_cap}); "
+                f"{self.secops_reserved} reserved for secops-triage"
+            )
+        self.used_by_consumer[consumer] += count
+        return {
+            "totalUsed": self.total_used,
+            "workbenchUsed": self.used_by_consumer["workbench"],
+            "workbenchRemaining": max(0, self.workbench_cap - self.used_by_consumer["workbench"]),
+            "secopsReserved": self.secops_reserved,
+            "monthlyRemaining": max(0, self.monthly_limit - self.total_used),
+        }
+
+
+def chunk_for_shield(text: str, *, max_chunk_chars: int = 4000) -> list[str]:
+    """Splits retrieval payloads into <= max_chunk_chars pieces so every chunk is scanned."""
+    if not text:
+        return []
+    step = max(1, int(max_chunk_chars))
+    return [text[i:i + step] for i in range(0, len(text), step)]
+
+
+def rescan_specialist_payload(
+    payload_text: str,
+    *,
+    scan_fn: Callable[[str], bool],
+    budget: F0MonthlyBudget,
+    consumer: str = "workbench",
+    mode: str = "enforce",
+) -> dict[str, object]:
+    """Enforces Prompt Shields 'enforce' mode on coordinator -> specialist payloads mid-fan-out."""
+    if mode != "enforce":
+        return {"allowed": False, "fallbackStage": 1, "reason": "prompt-shields-must-be-enforce"}
+    chunks = chunk_for_shield(payload_text, max_chunk_chars=4000)
+    total_records = sum(max(1, math.ceil(len(c) / RECORD_CHARS)) for c in chunks)
+    try:
+        budget_state = budget.consume(consumer, total_records)
+    except ShieldBudgetExhausted as exc:
+        return {"allowed": False, "fallbackStage": 1, "reason": f"f0-budget-exhausted: {exc}"}
+
+    for idx, piece in enumerate(chunks):
+        try:
+            flagged = bool(scan_fn(piece))
+        except Exception as exc:
+            return {
+                "allowed": False,
+                "fallbackStage": 1,
+                "reason": f"shield-error-fail-closed: {type(exc).__name__}",
+                "chunkIndex": idx,
+            }
+        if flagged:
+            return {
+                "allowed": False,
+                "fallbackStage": 1,
+                "reason": "injection-detected-mid-fanout",
+                "chunkIndex": idx,
+                "budget": budget_state,
+            }
+    return {"allowed": True, "chunksScanned": len(chunks), "recordsConsumed": total_records, "budget": budget_state}

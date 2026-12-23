@@ -77,6 +77,30 @@
         logAnalyticsCap: { prepaidBasicAuxGb: 0, analyticsDailyQuotaGb: 0.05 },
         snippets: []
       }
+    },
+    deploy: {
+      schemaVersion: "deploy-blueprint/v1",
+      layer: 0,
+      meta: { scrubberVersion: "1.0.0", egressMode: "redacted", untrusted: true },
+      payload: {
+        parametersFilePath: "parameters/demo-eus2.parameters.json",
+        cloudEnvironment: "commercial",
+        validationStatus: "passed",
+        monthlyEstimateUsd: 0
+      }
+    },
+    benchmark: {
+      schemaVersion: "benchmark-optimize/v1",
+      layer: 0,
+      meta: { scrubberVersion: "1.0.0", egressMode: "redacted", untrusted: true },
+      payload: {
+        curveMode: "paired-ab",
+        source: "synthetic",
+        verdict: "inconclusive",
+        completionRate: 1.0,
+        timeoutRate: 0.0,
+        costSettled: true
+      }
     }
   };
 
@@ -236,8 +260,49 @@
     root.appendChild(list);
   }
 
+  function renderDeploy(env) {
+    const root = document.getElementById("wb-deploy-body");
+    if (!root) return;
+    root.replaceChildren();
+    const p = (env && env.payload) || {};
+    root.appendChild(el("p", "wb-art-meta", "Layer 0 · " + (env.schemaVersion || "deploy-blueprint/v1") + " · read-only preview"));
+    const card = el("div", "wb-art-card");
+    card.appendChild(el("strong", "", String(p.parametersFilePath || "parameters/demo.parameters.json")));
+    card.appendChild(el("p", "wb-art-sub", "Cloud: " + String(p.cloudEnvironment || "commercial") + " · Validated: " + String(p.validationStatus || p.status || "checked")));
+    const price = p.priceEstimate || {};
+    if (price.monthlyUsd !== undefined) {
+      card.appendChild(el("p", "wb-art-sub", "Monthly estimate: $" + String(price.monthlyUsd) + " (" + String(price.source || "retail") + ")"));
+    } else if (p.monthlyEstimateUsd !== undefined) {
+      card.appendChild(el("p", "wb-art-sub", "Monthly estimate: $" + String(p.monthlyEstimateUsd)));
+    }
+    root.appendChild(card);
+    root.appendChild(el("p", "wb-art-sub", "Zero write path in UI; export creates an allowlisted draft PR bundle only."));
+  }
+
+  function renderBenchmark(env) {
+    const root = document.getElementById("wb-benchmark-body");
+    if (!root) return;
+    root.replaceChildren();
+    const p = (env && env.payload) || {};
+    root.appendChild(el("p", "wb-art-meta", "Layer 0 · " + (env.schemaVersion || "benchmark-optimize/v1") + " · " + String(p.curveMode || "paired-ab")));
+    const card = el("div", "wb-art-card");
+    card.appendChild(el("strong", "", "Verdict: " + String(p.verdict || p.status || "evaluated")));
+    card.appendChild(el("p", "wb-art-sub", "Source: " + String(p.source || "synthetic") + " · Cost settled: " + String(Boolean(p.costSettled))));
+    const metrics = p.metrics || p;
+    if (metrics.completionRate !== undefined) {
+      card.appendChild(el("p", "wb-art-sub", "Completion: " + String(Math.round(Number(metrics.completionRate) * 100)) + "% · Timeouts: " + String(Math.round(Number(metrics.timeoutRate || 0) * 100)) + "%"));
+    }
+    root.appendChild(card);
+  }
+
   async function loadArtifact(kind) {
-    const renderers = { posture: renderPosture, plan: renderPlan, evidence: renderEvidence };
+    const renderers = {
+      posture: renderPosture,
+      plan: renderPlan,
+      evidence: renderEvidence,
+      deploy: renderDeploy,
+      benchmark: renderBenchmark
+    };
     const renderer = renderers[kind];
     if (!renderer) return;
     try {
