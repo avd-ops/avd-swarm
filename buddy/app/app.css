@@ -1715,6 +1715,7 @@ dialog.wb-dialog::backdrop {
     display: flex;
     width: auto;
     min-width: 0;
+    z-index: auto;
   }
   .wb-art-toggle,
   .wb-art-close {

@@ -1,4 +1,4 @@
-/* avd-ops portal components v2.7.0 (https://avd-ops.dev/, avd-ops/avd-ops site/assets/avd-ops-portal.css). MIT.
+/* avd-ops portal components v3.1.0 (https://avd-ops.dev/, avd-ops/avd-ops site/assets/avd-ops-portal.css). MIT.
    Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
    The pieces a guided, step-by-step portal page shares: the progress rail, one stage panel in view, the
    "run in Cloud Shell, then paste the output" timeline, terminal blocks, the paste box, form fields, switches,
@@ -155,39 +155,18 @@ body.portal{font:16px/1.55 var(--body);-webkit-font-smoothing:antialiased}
 .portal .wz-progress button.seg:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media (pointer:coarse){.portal .wz-progress button.seg{height:var(--tap)}}
 
-/* Wizard layout (2.5.0): the steps as a list down the left, as the docs side list, and the step beside it.
-   main.wz-layout > .wz-rail (the portal's name, ol.wz-list, .wz-tools) + the step column. Below 64rem the rail
-   becomes a head over the step: the name and the tools on one row, then ol.wz-progress in place of the list. */
-.portal .wz-layout{display:grid;grid-template-columns:14rem minmax(0,1fr);gap:var(--space-6);max-width:var(--page);margin:0 auto;
+/* Wizard layout (3.1.0): full-width single column aligned with the shell bar and footer.
+   main.wz-layout > .wz-rail sits over the step with the portal's name and .wz-tools on one row,
+   followed by ol.wz-progress spanning the full width (ol.wz-list stays in the DOM for state/tests). */
+.portal .wz-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:0;max-width:var(--page);margin:0 auto;
   padding-left:max(var(--gutter),env(safe-area-inset-left,0px));padding-right:max(var(--gutter),env(safe-area-inset-right,0px))}
-.portal .wz-rail{position:sticky;top:calc(var(--bar) + 1px + env(safe-area-inset-top,0px));align-self:start;max-height:calc(100dvh - var(--bar) - 1px - env(safe-area-inset-top,0px));overflow-y:auto;scrollbar-width:thin;
-  display:grid;gap:var(--space-4);align-content:start;padding-block:28px 24px;border:0}
-.portal .wz-rail h1{font:700 1rem/1.25 var(--display);margin:0 0 0 10px}
-.portal .wz-rail .purpose{margin:4px 0 0 10px;font-size:.8rem;color:var(--muted)}
-.portal ol.wz-list{list-style:none;margin:0;padding:0;display:grid;gap:2px}
-.portal .wz-list .group{font-size:.8rem;font-weight:600;color:var(--muted);margin:var(--space-4) 0 var(--space-1);padding-left:10px}
-.portal .wz-list .group:first-child{margin-top:0}
-.portal .wz-list button.step{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:0 10px;border:0;border-radius:var(--radius-sm);background:none;color:var(--fg);font:400 .9rem/1.2 var(--body);text-align:left}
-.portal .wz-list button.step:hover:not(:disabled){background:var(--sunken);color:var(--fg)}
-.portal .wz-list .n{flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font:600 .68rem var(--mono);border:1.5px solid var(--line-strong);color:var(--muted)}
-.portal .wz-list button.step.done .n{background:var(--good);border-color:var(--good);color:var(--surface)}
-.portal .wz-list button.step[aria-current="step"]{background:var(--accent-soft);color:var(--accent);font-weight:600}
-.portal .wz-list button.step[aria-current="step"] .n{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
-.portal .wz-list button.step:disabled{opacity:1;color:var(--muted)}
-.portal .wz-list button.step:disabled .n{border-style:dashed}
-.portal .wz-rail .wz-tools{display:grid;gap:2px;border-top:1px solid var(--line);padding-top:var(--space-3)}
-.portal .wz-rail ol.wz-progress{display:none}
-@media (pointer:coarse){.portal .wz-list button.step{min-height:var(--tap)}}
+.portal .wz-rail{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 var(--space-3);align-items:center;padding-block:18px 0;border:0}
+.portal .wz-rail h1{font:700 1rem/1.25 var(--display);margin:0}
+.portal .wz-rail .purpose{margin:4px 0 0;font-size:.8rem;color:var(--muted)}
+.portal ol.wz-list{display:none;list-style:none;margin:0;padding:0}
+.portal .wz-rail ol.wz-progress{display:flex;grid-column:1/-1}
+.portal .wz-rail .wz-tools{display:flex;gap:2px;border:0;padding:0;grid-row:1;grid-column:2}
 .portal .wz-nav.wide>.in{max-width:var(--page)}
-@media (min-width:64.01rem){.portal .wz-nav.wide>.in{padding-left:calc(max(var(--gutter),env(safe-area-inset-left,0px)) + 14rem + var(--space-6))}}
-@media (max-width:64rem){
-  .portal .wz-layout{grid-template-columns:minmax(0,1fr);gap:0}
-  .portal .wz-rail{position:static;max-height:none;overflow:visible;grid-template-columns:minmax(0,1fr) auto;gap:0 var(--space-3);align-items:center;padding-block:18px 0}
-  .portal .wz-rail h1,.portal .wz-rail .purpose{margin-left:0}
-  .portal .wz-rail ol.wz-list{display:none}
-  .portal .wz-rail ol.wz-progress{display:flex;grid-column:1/-1}
-  .portal .wz-rail .wz-tools{display:flex;border:0;padding:0;grid-row:1;grid-column:2}
-}
 @media (max-width:560px){.portal .wz-rail .purpose{display:none}}
 
 /* The step: a large title, one line that says what to do, the one action, then detail behind details.more. */
@@ -252,13 +231,13 @@ body.portal{font:16px/1.55 var(--body);-webkit-font-smoothing:antialiased}
 .portal textarea.paste:focus{border-style:solid}
 
 /* Result chip: a run's overall result, always with its word. */
-.portal .result{display:inline-block;font:600 .7rem/1.6 var(--mono);letter-spacing:.06em;text-transform:uppercase;border-radius:4px;padding:1px 8px;background:var(--accent-soft);color:var(--accent)}
+.portal .result{display:inline-block;font:600 var(--fs-xs)/1.6 var(--mono);letter-spacing:var(--track-label);border-radius:4px;padding:1px 8px;background:var(--accent-soft);color:var(--accent)}
 .portal .result.good{color:var(--good);background:var(--good-soft)}
 .portal .result.ok{color:var(--caution);background:var(--caution-soft)}
 .portal .result.poor{color:var(--bad);background:var(--bad-soft)}
 
 /* Check outcome pill: pass, warn, gap or unknown, always with its word, never color alone. */
-.portal .outcome{display:inline-block;font:600 .7rem/1.6 var(--mono);letter-spacing:.06em;text-transform:uppercase;border-radius:var(--pill);padding:1px 9px;border:1px solid transparent;white-space:nowrap}
+.portal .outcome{display:inline-block;font:600 var(--fs-xs)/1.6 var(--mono);letter-spacing:var(--track-label);border-radius:var(--pill);padding:1px 9px;border:1px solid transparent;white-space:nowrap}
 .portal .outcome.o-pass{color:var(--good);background:var(--good-soft)}
 .portal .outcome.o-warn{color:var(--caution);background:var(--caution-soft)}
 .portal .outcome.o-gap{color:var(--bad);background:var(--bad-soft)}

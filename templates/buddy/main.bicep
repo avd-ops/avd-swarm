@@ -19,14 +19,9 @@ param managedEnvironmentId string
 @description('Internal HTTPS URL of agent_api inside the Container Apps environment.')
 param agentApiInternalUrl string
 
-@description('Digest-pinned public container image on GHCR (for example ghcr.io/avd-ops/avd-buddy@sha256:...). Empty uses python:3.13-slim with the pinned swarmCommit tarball.')
-param buddyImage string = ''
-
-@description('Repository (owner/name) to pull the avd-buddy source tarball from when buddyImage is empty.')
-param repo string = 'avd-ops/avd-swarm'
-
-@description('Pushed commit SHA (or ref) of avd-ops/avd-swarm to unpack when buddyImage is empty.')
-param swarmCommit string = 'main'
+@description('Digest-pinned public container image on GHCR (for example ghcr.io/avd-ops/avd-buddy@sha256:...). Required so no mutable runtime tarball or package install runs.')
+@minLength(1)
+param buddyImage string
 
 @description('Entra ID tenant ID (<tenant-id>) passed from the adopter\'s repository variable; never committed.')
 param tenantId string = tenant().tenantId
@@ -59,11 +54,14 @@ param budgetAlertEmail string = ''
 @description('Start date (YYYY-MM-01) for the monthly budget resource when budgetAlertEmail is set.')
 param budgetStartDate string = '2026-11-01'
 
+@description('Whether to allow outbound Microsoft Learn queries (0 keeps strict egress choke point).')
+@allowed(['0', '1'])
+param enableLearnSearch string = '0'
+
 @description('Short unique suffix for resource names.')
 param suffix string = take(uniqueString(resourceGroup().id), 6)
 
 var openIdIssuer = '${environment().authentication.loginEndpoint}${tenantId}/v2.0'
-var useTarballRuntime = empty(buddyImage)
 
 // User-assigned managed identity for avd-buddy (docs/identities.md):
 // 1. Federated credential on the Entra sign-in app (OVERRIDE_USE_MI_FIC_ASSERTION_CLIENTID) so Easy Auth has no secret.
@@ -98,11 +96,7 @@ resource buddyApp 'Microsoft.App/containerApps@2024-03-01' = {
       containers: [
         {
           name: 'avd-buddy'
-          image: useTarballRuntime ? 'docker.io/library/python:3.13-slim' : buddyImage
-          command: useTarballRuntime ? ['sh', '-c'] : []
-          args: useTarballRuntime ? [
-            'python -c "import io, tarfile, urllib.request as u; tarfile.open(fileobj=io.BytesIO(u.urlopen(\'https://codeload.github.com/${repo}/tar.gz/${swarmCommit}\').read())).extractall(\'/tmp/src\', filter=\'data\')" && cd /tmp/src/* && pip install --no-cache-dir -q pyyaml==6.0.2 && python scripts/build_buddy_icons.py && exec python buddy/server.py'
-          ] : []
+          image: buddyImage
           resources: {
             cpu: json('0.25')
             memory: '0.5Gi'
@@ -110,6 +104,8 @@ resource buddyApp 'Microsoft.App/containerApps@2024-03-01' = {
           env: [
             { name: 'PORT', value: '8080' }
             { name: 'BUDDY_REQUIRE_EASY_AUTH', value: 'true' }
+            { name: 'BUDDY_ENFORCE_CSRF', value: 'true' }
+            { name: 'AVD_LEARN_SEARCH', value: enableLearnSearch }
             { name: 'BUDDY_SIM_MODE', value: simMode }
             { name: 'AGENT_API_URL', value: agentApiInternalUrl }
             { name: 'BUDDY_UAMI_CLIENT_ID', value: buddyIdentity.properties.clientId }
@@ -119,6 +115,30 @@ resource buddyApp 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'TOKEN_SPEND_CAP_USD', value: tokenSpendCapUsd }
             // F8: Application Insights disabled; core environment uses --logs-destination none.
             { name: 'APPINSIGHTS_DISABLED', value: 'true' }
+          ]
+          probes: [
+            {
+              type: 'Liveness'
+              httpGet: {
+                path: '/healthz'
+                port: 8080
+              }
+              initialDelaySeconds: 5
+              periodSeconds: 30
+              timeoutSeconds: 3
+              failureThreshold: 3
+            }
+            {
+              type: 'Readiness'
+              httpGet: {
+                path: '/healthz'
+                port: 8080
+              }
+              initialDelaySeconds: 3
+              periodSeconds: 10
+              timeoutSeconds: 3
+              failureThreshold: 3
+            }
           ]
         }
       ]
@@ -153,6 +173,7 @@ resource buddyAuth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = {
       unauthenticatedClientAction: 'RedirectToLoginPage'
       redirectToProvider: 'azureActiveDirectory'
       excludedPaths: [
+        '/healthz'
         '/manifest.webmanifest'
         '/icons/*'
       ]

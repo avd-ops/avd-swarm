@@ -5,7 +5,7 @@
   "name": "avd-ops/avd-swarm",
   "documentNamespace": "https://github.com/avd-ops/avd-swarm/sbom/spdx-2.3",
   "creationInfo": {
-    "created": "2026-12-23T00:31:18Z",
+    "created": "2026-12-23T01:36:52Z",
     "creators": [
       "Organization: avd-ops",
       "Tool: avd-ops-sbom-generator-1.1.0"
@@ -112,6 +112,23 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:github/actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-aquasecurity-trivy-action-v0.36.0--ed142fd0673e",
+      "name": "aquasecurity/trivy-action",
+      "versionInfo": "v0.36.0 (ed142fd0673e)",
+      "downloadLocation": "https://github.com/aquasecurity/trivy-action",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25"
         }
       ]
     },
@@ -620,6 +637,11 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-actions-upload-pages-artifact-v5.0.1--184611a94951",
+      "relationshipType": "BUILD_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-aquasecurity-trivy-action-v0.36.0--ed142fd0673e",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },

@@ -3,7 +3,7 @@
    Precaches the app shell only; network-only for /api/* and /.auth/*; deletes old caches on activate;
    never caches estate data; notifies clients with "Update ready, reload" instead of reloading mid-conversation. */
 
-const CACHE_NAME = "avd-workbench-shell-v10";
+const CACHE_NAME = "avd-workbench-shell-v11";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -15,8 +15,13 @@ const SHELL_ASSETS = [
   "./brand.json",
   "./assets/avd-ops.css",
   "./assets/avd-ops-shell.css",
+  "./assets/adopter-palettes.css",
   "./assets/theme.js",
   "./assets/brand/mark.svg",
+  "./assets/fonts/inter-latin-400-normal.woff2",
+  "./assets/fonts/inter-latin-500-normal.woff2",
+  "./assets/fonts/inter-latin-600-normal.woff2",
+  "./assets/fonts/inter-latin-700-normal.woff2",
   "./assets/fonts/ibm-plex-mono-latin-400-normal.woff2",
   "./assets/fonts/ibm-plex-mono-latin-600-normal.woff2",
   "./assets/fonts/schibsted-grotesk-latin-600-normal.woff2",
@@ -33,6 +38,7 @@ const SHELL_ASSETS = [
 
 function isBypassPath(pathname) {
   return (
+    pathname === "/healthz" ||
     pathname.startsWith("/api/") ||
     pathname === "/api" ||
     pathname.startsWith("/.auth/") ||
