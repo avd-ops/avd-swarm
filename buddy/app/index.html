@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- avd-buddy installable web app (docs/buddy-app.md).
+<!-- AVD Workbench (evolving avd-buddy, docs/workbench-spec.md Phase 1).
      Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft. -->
 <html lang="en">
 <head>
@@ -10,32 +10,53 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Assistant">
-  <meta name="description" content="avd-assistant: zero-token-first AVD operations assistant for avd-swarm. Personal research project, not for production.">
-  <title>avd-assistant</title>
+  <meta name="apple-mobile-web-app-title" content="Workbench">
+  <meta name="description" content="AVD Workbench: zero-token-first single-pane-of-glass AVD operations workbench for avd-swarm. Personal research project, not for production.">
+  <title>AVD Workbench</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="assets/avd-ops.css">
   <link rel="stylesheet" href="assets/avd-ops-shell.css">
-  <link rel="stylesheet" href="app.css?v=9">
+  <link rel="stylesheet" href="app.css?v=10">
   <script src="assets/theme.js"></script>
 </head>
 <body class="buddy-body">
-  <a class="skip" href="#main-content">Skip to conversation</a>
+  <a class="skip" href="#main-content">Skip to command thread</a>
 
-  <!-- Top bar: three items on a phone (avatar + Assistant -> Settings, switch pill -> Status, menu button -> History/Settings/Sign out) -->
-  <header class="buddy-top" role="banner">
-    <button type="button" id="brand-settings-btn" class="buddy-brand-btn" aria-label="avd-assistant, open settings">
+  <!-- Mandatory research-only notice rendered before the first section on every entry view (workbench-spec.md section 2) -->
+  <div class="wb-notice-bar warn" role="note">
+    <details class="wb-notice-details">
+      <summary><strong>Personal research project — not for production.</strong> Provided as is; not affiliated with employer, Liquidware, or Microsoft.</summary>
+      <p>AVD Workbench reads and proposes plans only (zero write path in UI). Every L2 change requires out-of-band approval in ITSM, CLI, or GitHub.</p>
+    </details>
+  </div>
+
+  <!-- Top Layer 0 Safety, Scope & Binding-Cap Bar -->
+  <header class="buddy-top wb-top" role="banner">
+    <button type="button" id="brand-settings-btn" class="buddy-brand-btn" aria-label="AVD Workbench, open settings">
       <img src="icons/avatar.svg?v=9" alt="" class="buddy-avatar" width="32" height="32">
-      <span class="buddy-title">Assistant</span>
+      <span class="buddy-title">AVD Workbench</span>
     </button>
+
+    <span id="wb-env-badge" class="wb-scope-pill" title="Active environment scope">Env: demo-eus2</span>
+
+    <button type="button" id="switch-pill" class="switch-pill pos-run" aria-label="Kill switch position: run. Open status">
+      <span class="switch-dot" aria-hidden="true"></span>
+      <span class="switch-label">Switch: <strong id="switch-pill-text">Run</strong></span>
+    </button>
+
+    <span id="wb-binding-cap" class="wb-cap-pill" title="Binding remaining LLM allowance and Azure budgetGate caps">Cap: $0.25 mode · AZ $20/$150</span>
+
+    <button type="button" id="wb-cmdk-btn" class="wb-top-btn" command="show-modal" commandfor="command-palette" aria-label="Open command palette (Ctrl+K)">Search</button>
+
+    <button type="button" id="wb-artifacts-toggle" class="wb-top-btn wb-art-toggle" aria-expanded="false" aria-controls="artifact-pane" aria-label="Toggle live artifacts pane">Artifacts</button>
 
     <details id="mode-pill-wrap" class="header-mode-pill">
       <summary class="switch-pill mode-pill" aria-label="Assistant mode: Chief of Staff">
         <span class="mode-dot" aria-hidden="true"></span>
-        <span class="switch-label">Mode: <strong id="mode-pill-text">Chief of Staff</strong></span>
+        <span class="switch-label"><strong id="mode-pill-text">Chief of Staff</strong></span>
       </summary>
       <div class="buddy-dropdown mode-dropdown" role="menu" aria-label="Choose assistant mode">
         <button type="button" class="menu-item" data-mode="chief_of_staff" aria-pressed="true">Chief of Staff</button>
@@ -44,11 +65,6 @@
         <button type="button" class="menu-item" data-mode="buddy" aria-pressed="false">Buddy</button>
       </div>
     </details>
-
-    <button type="button" id="switch-pill" class="switch-pill pos-run" aria-label="Kill switch position: run. Open status">
-      <span class="switch-dot" aria-hidden="true"></span>
-      <span class="switch-label">Switch: <strong id="switch-pill-text">run</strong></span>
-    </button>
 
     <details id="sim-bar" class="header-sim-pill" aria-label="Public demo simulation controls" hidden>
       <summary class="header-pill-btn">Sim</summary>
@@ -60,10 +76,10 @@
           <button type="button" class="sim-chip" data-preset="security-finding">Defender alert</button>
         </div>
         <div class="sim-actions" role="group" aria-label="Demo switch and network states">
-          <button type="button" class="sim-chip" data-sim-switch="run">run</button>
-          <button type="button" class="sim-chip" data-sim-switch="halt-actions">halt-actions</button>
-          <button type="button" class="sim-chip" data-sim-switch="halt-agents">halt-agents</button>
-          <button type="button" class="sim-chip" data-sim-switch="halt-all">halt-all</button>
+          <button type="button" class="sim-chip" data-sim-switch="run">Run</button>
+          <button type="button" class="sim-chip" data-sim-switch="halt-actions">Halt actions</button>
+          <button type="button" class="sim-chip" data-sim-switch="halt-agents">Halt agents</button>
+          <button type="button" class="sim-chip" data-sim-switch="halt-all">Halt all</button>
           <button type="button" class="sim-chip" id="sim-offline-toggle" aria-pressed="false">Offline</button>
         </div>
       </div>
@@ -73,7 +89,7 @@
       <summary class="header-pill-btn">Install</summary>
       <div class="header-install-pop">
         <p id="install-hint-body" class="install-hint-body">
-          Install avd-assistant as a full-screen app. Only the app shell is cached; conversations stay on the server.
+          Install AVD Workbench as a full-screen app. Only the app shell is cached; estate records stay on the server.
         </p>
         <div class="install-hint-actions">
           <button type="button" id="install-pwa-btn" class="cta" hidden>Install app</button>
@@ -87,8 +103,8 @@
         Menu
       </button>
       <nav id="top-menu" class="buddy-dropdown" aria-label="App menu" hidden>
-        <button type="button" data-nav="chat" class="menu-item">Conversation</button>
-        <button type="button" data-nav="history" class="menu-item">History</button>
+        <button type="button" data-nav="chat" class="menu-item">Command thread</button>
+        <button type="button" data-nav="history" class="menu-item">Missions &amp; inbox</button>
         <button type="button" data-nav="status" class="menu-item">Status &amp; switch</button>
         <button type="button" data-nav="settings" class="menu-item">Settings</button>
         <button type="button" id="menu-install-btn" class="menu-item">Install app</button>
@@ -98,105 +114,139 @@
     </div>
   </header>
 
-  <!-- Persistent banner when kill switch leaves 'run' (docs/buddy-app.md section 3) -->
+  <!-- Persistent banner when kill switch leaves 'run' -->
   <div id="switch-banner" class="switch-banner" role="status" aria-live="polite" hidden>
     <span id="switch-banner-text"></span>
     <button type="button" id="switch-banner-status-btn" class="banner-link">Status &amp; Cloud Shell blocks</button>
   </div>
 
-  <!-- Service worker update banner: never reloads mid-conversation without operator action (section 5) -->
+  <!-- Service worker update banner -->
   <div id="sw-update-banner" class="update-banner" role="status" aria-live="polite" hidden>
     <span>Update ready, reload when you finish this turn.</span>
     <button type="button" id="sw-reload-btn" class="banner-link">Update ready, reload</button>
   </div>
 
-  <!-- Offline notice bar (section 2 rule 6, section 3) -->
+  <!-- Offline notice bar -->
   <div id="offline-banner" class="offline-banner" role="alert" hidden>
-    <strong>You're offline. Nothing was sent.</strong> The conversation below is read-only until your connection returns.
+    <strong>You're offline. Nothing was sent.</strong> The thread below is read-only until your connection returns.
   </div>
 
-  <!-- Idle-tab pause banner (docs/assistant-spec.md section 6, F9): stops background polling after 10m idle -->
+  <!-- Idle-tab pause banner (F9) -->
   <div id="idle-pause-banner" class="update-banner" role="status" aria-live="polite" hidden>
     <span>Paused after 10 minutes of inactivity to keep compute at zero.</span>
     <button type="button" id="idle-resume-btn" class="banner-link">Tap to refresh</button>
   </div>
 
-  <div class="buddy-workspace">
-    <!-- History drawer / side panel (stays open at >= 768px on iPad, drawer on phones; section 3 & section 5) -->
-    <aside id="history-panel" class="history-panel" aria-label="Conversation history">
+  <!-- 3-Pane Responsive Workbench Workspace -->
+  <div class="buddy-workspace wb-workspace">
+    <!-- LEFT RAIL: Missions, Inbox (0-token live) & Estate Context -->
+    <aside id="history-panel" class="history-panel wb-left-rail" aria-label="Missions and signals">
       <div class="history-head">
-        <h2 class="history-heading">History</h2>
-        <button type="button" id="new-chat-btn" class="buddy-small-btn">New chat</button>
-        <button type="button" id="close-history-btn" class="buddy-small-btn history-rail-btn" aria-expanded="true" aria-label="Collapse history">&#8249;</button>
+        <h2 class="history-heading">Missions</h2>
+        <button type="button" id="new-chat-btn" class="buddy-small-btn">New</button>
+        <button type="button" id="close-history-btn" class="buddy-small-btn history-rail-btn" aria-expanded="true" aria-label="Collapse left rail">&#8249;</button>
       </div>
-      <p class="history-note">Fetched from the server; nothing from the estate is stored on this device.</p>
-      <ul id="history-list" class="history-list"></ul>
+
+      <section class="wb-rail-section" aria-label="Inbox zero-token signals">
+        <h3 class="wb-rail-label">Inbox <span class="wb-token-chip">0 tokens</span></h3>
+        <ul id="wb-inbox-list" class="wb-inbox-list">
+          <li><button type="button" class="wb-inbox-item" data-open-artifact="plan">1 plan awaiting out-of-band approval</button></li>
+          <li><button type="button" class="wb-inbox-item" data-open-artifact="posture">1 active L1 hold (read-only)</button></li>
+          <li><button type="button" class="wb-inbox-item" data-open-artifact="evidence">Basic/Aux LA cap: 0 GB prepaid</button></li>
+        </ul>
+      </section>
+
+      <section class="wb-rail-section" aria-label="Mission history">
+        <h3 class="wb-rail-label">Recent threads</h3>
+        <p class="history-note">Fetched from the server; zero estate records cached on device.</p>
+        <ul id="history-list" class="history-list"></ul>
+      </section>
+
+      <section class="wb-rail-section" aria-label="Estate context mentions">
+        <h3 class="wb-rail-label">Estate context</h3>
+        <div class="wb-chip-row">
+          <button type="button" class="wb-ctx-chip" data-mention="@pool-a">@pool-a</button>
+          <button type="button" class="wb-ctx-chip" data-mention="@facts-today">@facts-today <span class="dev-id">(C11)</span></button>
+          <button type="button" class="wb-ctx-chip" data-mention="@dec-0047">@dec-0047</button>
+        </div>
+      </section>
     </aside>
 
-    <main id="main-content" class="buddy-main">
-      <!-- Polite live region announcing completed answers once finished (section 9) -->
+    <!-- CENTER CANVAS: Command Thread -->
+    <main id="main-content" class="buddy-main wb-center">
       <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
-      <!-- SCREEN 1: Chat (home) -->
-      <section id="screen-chat" class="buddy-screen" aria-label="Conversation">
+      <!-- SCREEN 1: Command Thread (home) -->
+      <section id="screen-chat" class="buddy-screen" aria-label="Command thread">
         <div id="chat-scroll" class="chat-scroll">
-          <!-- Empty chat welcome state -->
           <div id="empty-state" class="empty-state">
             <div class="welcome-card card">
               <div class="welcome-head">
                 <img src="icons/avatar.svg?v=9" alt="" class="welcome-avatar" width="40" height="40">
                 <div>
                   <h1 id="welcome-title" class="welcome-title">Chief of Staff</h1>
-                  <p id="welcome-sub" class="welcome-sub">Ready for triage, approvals, or spend.</p>
+                  <p id="welcome-sub" class="welcome-sub">Ready for triage, posture, plans, or evidence at 0 tokens.</p>
                 </div>
               </div>
               <div id="starter-prompts" class="follow-ups">
-                <button type="button" class="follow-up-btn" data-prompt="What needs my attention?">What needs attention?</button>
-                <button type="button" class="follow-up-btn" data-prompt="Any pending approvals?">Pending approvals?</button>
-                <button type="button" class="follow-up-btn" data-prompt="Where are we on spend?">Spend status?</button>
+                <button type="button" class="follow-up-btn" data-prompt="/assess">Assess posture</button>
+                <button type="button" class="follow-up-btn" data-prompt="/redteam">Inspect plan gate</button>
+                <button type="button" class="follow-up-btn" data-prompt="/cost">Check binding caps</button>
               </div>
             </div>
           </div>
 
-          <!-- Conversation turn stream -->
           <div id="messages-list" class="messages-list" role="log" aria-live="off"></div>
 
-          <!-- Halted agents inline notice inside chat when switch == halt-agents -->
           <section id="halt-agents-card" class="card halt-card" aria-label="Agents halted" hidden>
             <h2>Agents are halted (<code>halt-agents</code>)</h2>
-            <p>The chat composer is disabled while the kill switch is at <code>halt-agents</code>. Nothing is calling a model or MCP tool.</p>
+            <p>The composer is disabled while the kill switch is at <code>halt-agents</code>. Layer 0 Artifact reads remain open.</p>
             <p class="eyebrow">Inspect or reset in Azure Cloud Shell (person only)</p>
             <pre id="halt-agents-cloudshell"><code id="halt-agents-code"></code></pre>
           </section>
         </div>
 
-        <!-- Pinned bottom composer (hidden at halt-agents and halt-all) -->
-        <form id="composer-form" class="composer-bar" aria-label="Ask avd-assistant">
-          <label for="composer-input" class="sr-only">Your question for avd-assistant</label>
-          <textarea
-            id="composer-input"
-            class="composer-input"
-            rows="1"
-            placeholder="Ask Chief of Staff what needs attention..."
-            required
-          ></textarea>
-          <button
-            type="button"
-            id="composer-mic"
-            class="composer-mic"
-            aria-pressed="false"
-            aria-label="Dictate question with microphone"
-            hidden
-          >Mic</button>
-          <button type="submit" id="composer-send" class="composer-send">Send</button>
+        <form id="composer-form" class="composer-bar wb-composer" aria-label="Ask AVD Workbench">
+          <div class="wb-composer-meta">
+            <label class="wb-zero-tok-label">
+              <input type="checkbox" id="zero-token-toggle" checked>
+              <span>0-token only</span>
+            </label>
+            <div class="wb-slash-row" role="group" aria-label="Quick slash commands">
+              <button type="button" class="wb-slash-chip" data-slash="/assess">/assess</button>
+              <button type="button" class="wb-slash-chip" data-slash="/triage">/triage</button>
+              <button type="button" class="wb-slash-chip" data-slash="/redteam">/redteam</button>
+              <button type="button" class="wb-slash-chip" data-slash="/cost">/cost</button>
+              <button type="button" class="wb-slash-chip" data-slash="/why">/why</button>
+            </div>
+          </div>
+          <div class="wb-composer-row">
+            <label for="composer-input" class="sr-only">Command or question for AVD Workbench</label>
+            <textarea
+              id="composer-input"
+              class="composer-input"
+              rows="1"
+              placeholder="Ask, /command, or @-mention..."
+              required
+            ></textarea>
+            <button
+              type="button"
+              id="composer-mic"
+              class="composer-mic"
+              aria-pressed="false"
+              aria-label="Dictate question with microphone"
+              hidden
+            >Mic</button>
+            <button type="submit" id="composer-send" class="composer-send">Send</button>
+          </div>
         </form>
       </section>
 
-      <!-- SCREEN 2: Status (from the switch pill; section 3) -->
+      <!-- SCREEN 2: Status & Kill Switch -->
       <section id="screen-status" class="buddy-screen pad-screen" aria-label="Kill switch and status" hidden>
         <div class="screen-header">
           <h1>Status &amp; kill switch</h1>
-          <button type="button" data-nav="chat" class="buddy-small-btn">Back to chat</button>
+          <button type="button" data-nav="chat" class="buddy-small-btn">Back to thread</button>
         </div>
 
         <div class="card status-card">
@@ -226,7 +276,7 @@
         <div id="status-estate-card" class="card status-card">
           <div class="estate-head-row">
             <div>
-              <p class="eyebrow">Five-plane estate posture (C11 + C21, zero-token)</p>
+              <p class="eyebrow">Five-plane estate posture <span class="dev-id">(C11 + C21)</span></p>
               <p id="status-estate-summary" class="status-meaning"></p>
             </div>
             <span id="status-estate-badge" class="estate-score-pill">94%</span>
@@ -238,16 +288,16 @@
 
         <div class="card status-card">
           <p class="eyebrow">Trip the kill switch (governance section 2.3)</p>
-          <p>You can trip the kill switch from avd-buddy to stop actions or agents immediately. Resetting is never offered in the app; resetting requires a person running the Cloud Shell block below.</p>
+          <p>You can trip the kill switch to stop actions or agents immediately. Resetting is never offered in the UI; it stays person-only via Cloud Shell.</p>
           <div class="trip-controls">
             <button type="button" id="open-trip-confirm-btn" class="trip-trigger-btn">Trip kill switch...</button>
           </div>
           <div id="trip-confirm-box" class="trip-confirm-box" hidden>
             <label for="trip-target-select" class="trip-label">Select target halt position:</label>
             <select id="trip-target-select" class="trip-select">
-              <option value="halt-actions">halt-actions (stop approvals and writes; keep read-only chat)</option>
+              <option value="halt-actions">halt-actions (stop approvals and writes; keep read-only thread)</option>
               <option value="halt-agents">halt-agents (stop agents and MCP calls; disable composer)</option>
-              <option value="halt-all">halt-all (stop avd-buddy API and tool layer containers)</option>
+              <option value="halt-all">halt-all (stop API and tool layer containers)</option>
             </select>
             <label for="trip-confirm-input" class="trip-label">Type the position name (<code id="trip-expected-code">halt-actions</code>) to confirm:</label>
             <input type="text" id="trip-confirm-input" class="trip-input" autocomplete="off" placeholder="halt-actions">
@@ -263,14 +313,13 @@
         </div>
       </section>
 
-      <!-- SCREEN 3: Settings (section 3, section 8) -->
+      <!-- SCREEN 3: Settings -->
       <section id="screen-settings" class="buddy-screen pad-screen" aria-label="Settings" hidden>
         <div class="screen-header">
           <h1>Settings</h1>
-          <button type="button" data-nav="chat" class="buddy-small-btn">Back to chat</button>
+          <button type="button" data-nav="chat" class="buddy-small-btn">Back to thread</button>
         </div>
 
-        <!-- Research-only notice required in Settings (section 3) -->
         <div class="warn" role="note">
           <strong>Personal research project — not for production.</strong>
           Provided as is, without warranty; not affiliated with the author's employer, Liquidware or Microsoft.
@@ -280,7 +329,7 @@
           <div class="setting-row">
             <div>
               <label for="setting-humor" class="setting-title">Humor &amp; asides</label>
-              <p class="setting-desc"><code>humor: off</code> hides every aside for good; teaching and calm stay (docs/buddy-voice.md section 1).</p>
+              <p class="setting-desc"><code>humor: off</code> hides every aside for good; teaching and calm stay.</p>
             </div>
             <select id="setting-humor" class="setting-select">
               <option value="light">Light (default)</option>
@@ -291,7 +340,7 @@
           <div class="setting-row">
             <div>
               <label for="setting-depth" class="setting-title">Answer depth</label>
-              <p class="setting-desc">Default to the short version with an offer, or include the longer walkthrough right away.</p>
+              <p class="setting-desc">Default to the short version, or include the longer walkthrough right away.</p>
             </div>
             <select id="setting-depth" class="setting-select">
               <option value="short">Short (default)</option>
@@ -302,12 +351,12 @@
           <div class="setting-row">
             <div>
               <label for="setting-voice" class="setting-title">Voice chat (push-to-talk &amp; read aloud)</label>
-              <p class="setting-desc"><code>voice: off</code> by default. Uses the browser's built-in <code>SpeechRecognition</code> and <code>speechSynthesis</code> with zero Azure spend; dictated text fills the composer for review before sending.</p>
+              <p class="setting-desc"><code>voice: off</code> by default. Browser-native speech; zero Azure spend.</p>
             </div>
             <select id="setting-voice" class="setting-select">
               <option value="off">Off (default)</option>
               <option value="on">On (push-to-talk &amp; Speak button)</option>
-              <option value="auto">Auto-read replies (push-to-talk &amp; read aloud)</option>
+              <option value="auto">Auto-read replies</option>
             </select>
           </div>
 
@@ -326,7 +375,7 @@
           <div class="setting-row">
             <div>
               <label for="setting-devmode" class="setting-title">Developer mode (contract &amp; decision IDs)</label>
-              <p class="setting-desc">Off by default. Shows internal contract and decision codes (such as <code>C11</code>, <code>C15</code>, <code>C21</code>) next to friendly names.</p>
+              <p class="setting-desc">Off by default. Shows internal contract codes (<code>C11</code>, <code>C15</code>, <code>C21</code>) next to friendly names.</p>
             </div>
             <select id="setting-devmode" class="setting-select">
               <option value="off">Off (friendly names only)</option>
@@ -336,27 +385,19 @@
 
           <div class="setting-row">
             <div>
-              <span class="setting-title">Push notifications</span>
-              <p class="setting-desc">Off by default (Phase C). Carries only the fixed text "avd-buddy needs you" and never estate data.</p>
-            </div>
-            <span class="setting-badge">Off by default</span>
-          </div>
-
-          <div class="setting-row">
-            <div>
               <span class="setting-title">Session &amp; device privacy</span>
-              <p class="setting-desc">Settings live in <code>localStorage</code>; no token, conversation, plan or estate name is kept on the device.</p>
+              <p class="setting-desc">Only UI preferences live in <code>localStorage</code>; zero tokens, plans, or estate records.</p>
             </div>
             <button type="button" id="settings-signout-btn" class="trip-trigger-btn">Sign out</button>
           </div>
         </div>
       </section>
 
-      <!-- SCREEN 4: Halted / Unreachable (halt-all or network down; section 3) -->
+      <!-- SCREEN 4: Halted / Unreachable -->
       <section id="screen-halted" class="buddy-screen pad-screen" aria-label="Service unreachable or halted" hidden>
         <div class="card halt-card">
-          <h1>avd-buddy can't reach its service.</h1>
-          <p>The API may be stopped by the kill switch (<code>halt-all</code>) or unreachable over your current connection. Nothing was sent.</p>
+          <h1>AVD Workbench can't reach its service.</h1>
+          <p>The API may be stopped by the kill switch (<code>halt-all</code>) or unreachable. Nothing was sent.</p>
           <p class="eyebrow">Check or reset in Azure Cloud Shell (person only)</p>
           <pre><code id="halted-screen-code"></code></pre>
           <div class="halt-actions-row">
@@ -365,9 +406,8 @@
         </div>
       </section>
 
-      <!-- SCREEN 5: Sign-in screen (section 3, section 4) -->
+      <!-- SCREEN 5: Sign-in -->
       <section id="screen-signin" class="buddy-screen pad-screen" aria-label="Sign in" hidden>
-        <!-- Research-only notice required on sign-in screen (section 3) -->
         <div class="warn" role="note">
           <strong>Personal research project — not for production.</strong>
           Provided as is, without warranty; not affiliated with the author's employer, Liquidware or Microsoft.
@@ -375,7 +415,7 @@
 
         <div class="card signin-card">
           <img src="icons/avatar.svg" alt="" class="welcome-avatar" width="56" height="56">
-          <h1>Sign in to avd-buddy</h1>
+          <h1>Sign in to AVD Workbench</h1>
           <p id="signin-Prompt-text">Sign in with Entra ID through Container Apps authentication. Your browser receives an HTTP-only session cookie and never holds a token in storage.</p>
           <p id="signin-draft-note" class="setting-desc" hidden></p>
           <div class="signin-actions">
@@ -385,16 +425,65 @@
         </div>
       </section>
     </main>
+
+    <!-- RIGHT PANE: Live Layer 0 Artifacts -->
+    <aside id="artifact-pane" class="wb-right-pane" aria-label="Live artifacts">
+      <div class="wb-art-header">
+        <div class="wb-tablist" role="tablist" aria-label="Artifact views">
+          <button type="button" role="tab" id="tab-posture" class="wb-tab" aria-selected="true" data-tab="posture">Posture</button>
+          <button type="button" role="tab" id="tab-plan" class="wb-tab" aria-selected="false" data-tab="plan">Plan &amp; Gate</button>
+          <button type="button" role="tab" id="tab-evidence" class="wb-tab" aria-selected="false" data-tab="evidence">Evidence</button>
+        </div>
+        <button type="button" id="wb-art-close" class="buddy-small-btn wb-art-close" aria-label="Close artifacts pane">Close</button>
+      </div>
+      <div class="wb-art-phase-note">Phase 3: Deploy · Benchmark · Brain</div>
+
+      <div id="panel-posture" class="wb-tabpanel" role="tabpanel" aria-labelledby="tab-posture" tabindex="0">
+        <div id="wb-posture-body" class="wb-panel-inner"></div>
+      </div>
+
+      <div id="panel-plan" class="wb-tabpanel" role="tabpanel" aria-labelledby="tab-plan" hidden>
+        <div id="wb-plan-body" class="wb-panel-inner"></div>
+      </div>
+
+      <div id="panel-evidence" class="wb-tabpanel" role="tabpanel" aria-labelledby="tab-evidence" hidden>
+        <div id="wb-evidence-body" class="wb-panel-inner"></div>
+      </div>
+    </aside>
   </div>
+
+  <!-- Native Command Palette Modal (<dialog>) -->
+  <dialog id="command-palette" class="wb-dialog" closedby="any" aria-labelledby="cmd-palette-title">
+    <div class="wb-dialog-head">
+      <h1 id="cmd-palette-title" class="wb-dialog-title">Command bar</h1>
+      <form method="dialog">
+        <button type="submit" value="cancel" class="buddy-small-btn">Close</button>
+      </form>
+    </div>
+    <label for="cmd-palette-input" class="sr-only">Filter commands and artifacts</label>
+    <input type="search" id="cmd-palette-input" class="wb-dialog-search" placeholder="Type a slash command or artifact..." autofocus>
+    <ul id="cmd-palette-list" class="wb-cmd-list">
+      <li><button type="button" class="wb-cmd-item" data-cmd="artifact:posture">Open Estate Posture artifact</button></li>
+      <li><button type="button" class="wb-cmd-item" data-cmd="artifact:plan">Open Plan &amp; Gate inspector</button></li>
+      <li><button type="button" class="wb-cmd-item" data-cmd="artifact:evidence">Open Evidence console</button></li>
+      <li><button type="button" class="wb-cmd-item" data-cmd="slash:/assess">Run /assess (0 tokens)</button></li>
+      <li><button type="button" class="wb-cmd-item" data-cmd="slash:/triage">Run /triage (0 tokens)</button></li>
+      <li><button type="button" class="wb-cmd-item" data-cmd="slash:/redteam">Run /redteam (0 tokens)</button></li>
+      <li><button type="button" class="wb-cmd-item" data-cmd="slash:/cost">Run /cost (0 tokens)</button></li>
+      <li><button type="button" class="wb-cmd-item" data-cmd="slash:/why">Run /why (0 tokens)</button></li>
+      <li><button type="button" class="wb-cmd-item" data-cmd="nav:status">Open Status &amp; kill switch</button></li>
+    </ul>
+  </dialog>
 
   <footer class="buddy-foot">
     <details class="footer-notice" role="note">
       <summary>Part of the <a href="https://avd-ops.dev/" target="_blank" rel="noopener noreferrer">avd-ops</a> toolset · Personal research project — use at your own risk</summary>
-      <p>Provided as is, without warranty; not affiliated with the author's employer, Liquidware or Microsoft. avd-assistant reads and proposes plans only; every change is approved in GitHub.</p>
+      <p>Provided as is, without warranty; not affiliated with the author's employer, Liquidware or Microsoft. AVD Workbench reads and proposes plans only; every change is approved out-of-band.</p>
     </details>
   </footer>
 
   <script src="fixtures.js"></script>
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
+  <script src="workbench.js?v=1"></script>
 </body>
 </html>

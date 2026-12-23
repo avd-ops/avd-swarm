@@ -46,8 +46,8 @@ class ManifestAndIconsTests(unittest.TestCase):
     def test_manifest_fields_and_token_hex_match(self) -> None:
         manifest_path = ROOT / "buddy/app/manifest.webmanifest"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        self.assertEqual(manifest["name"], "avd-assistant")
-        self.assertEqual(manifest["short_name"], "Assistant")
+        self.assertEqual(manifest["name"], "AVD Workbench")
+        self.assertEqual(manifest["short_name"], "Workbench")
         self.assertEqual(manifest["display"], "standalone")
         self.assertEqual(manifest["start_url"], "/")
         self.assertEqual(manifest["scope"], "/")
@@ -164,7 +164,7 @@ class StaticShellAndBudgetTests(unittest.TestCase):
         jwt_re = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
 
         total_gz = 0
-        for rel in ("index.html", "app.css", "app.js", "fixtures.js", "sw.js", "manifest.webmanifest"):
+        for rel in ("index.html", "app.css", "app.js", "workbench.js", "fixtures.js", "sw.js", "manifest.webmanifest"):
             path = ROOT / "buddy/app" / rel
             text = path.read_text(encoding="utf-8")
             self.assertIsNone(guid_re.search(text), f"GUID found in {rel}")
@@ -254,7 +254,7 @@ class ServerAndIntegrationTests(unittest.TestCase):
             self.assertEqual(status, 200, f"Unexpected status {status} on {route}")
             self.assertEqual(headers.get("content-security-policy"), buddy_server.CSP_HEADER)
             self.assertEqual(headers.get("referrer-policy"), "no-referrer")
-            self.assertEqual(headers.get("permissions-policy"), "camera=(), microphone=(self), geolocation=()")
+            self.assertEqual(headers.get("permissions-policy"), "camera=(), microphone=(), geolocation=()")
 
     def test_status_returns_phase_d_five_plane_estate_posture(self) -> None:
         status, _, raw = self._request("/api/status")

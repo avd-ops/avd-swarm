@@ -1,0 +1,384 @@
+/* AVD Workbench Phase 1 3-pane controller (docs/workbench-spec.md).
+   Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+   Zero innerHTML (Trusted Types native compliance); https:-only links; zero in-app approve buttons;
+   handles Tier 1 #token= fragment exchange, CSRF token sharing, Ctrl+K dialog, Artifact tabs, and @-mentions. */
+
+(function () {
+  "use strict";
+
+  const DEMO_ARTIFACTS = {
+    posture: {
+      schemaVersion: "estate-posture/v1",
+      layer: 0,
+      meta: { scrubberVersion: "1.0.0", egressMode: "redacted", untrusted: true },
+      payload: {
+        planes: [
+          { id: "azure", status: "ok", gapCount: 1 },
+          { id: "entra", status: "ok", gapCount: 1 },
+          { id: "intune", status: "ok", gapCount: 1 },
+          { id: "m365", status: "ok", gapCount: 1 },
+          { id: "power-platform", status: "ok", gapCount: 1 }
+        ],
+        poolSummaries: [
+          { poolRef: "hp-pooled-01", hostCount: 4, healthyCount: 4, activeSessions: 18, status: "healthy" }
+        ],
+        poolCount: 1,
+        activeL1Quarantines: [
+          {
+            hostRef: "sh-pooled-05",
+            readOnly: true,
+            revertCountdownSeconds: 720,
+            autoscaleDoubleBillingRisk: true,
+            l3ChecklistRef: "l3-sec-hold-01"
+          }
+        ],
+        quarantineCount: 1,
+        logAnalyticsMeters: {
+          dailyQuotaGb: 0.05,
+          billingAccountPaygGb: "unknown",
+          estimatedBillableIngestionGb: 0,
+          paidScanGb: 0,
+          overQuotaDetected: false
+        }
+      }
+    },
+    plan: {
+      schemaVersion: "plan-gate-inspector/v1",
+      layer: 0,
+      meta: { scrubberVersion: "1.0.0", egressMode: "redacted", untrusted: true },
+      payload: {
+        planId: "plan-20261108-01",
+        fullPlanHash64: "9a4f1c2e8b1034d567e890ab12cd34ef567890abcdef1234567890abcdef1234",
+        actionId: "host.restart-agent",
+        actionKind: "host-action",
+        autonomyTier: "L2",
+        gateStatus: "ready",
+        blastRadius: "1 of 6 session hosts (0 active sessions)",
+        preconditions: [
+          { name: "allowNewSession", status: "pass", blocking: false },
+          { name: "heartbeatFresh", status: "pass", blocking: false },
+          { name: "powerLocked", status: "pass", blocking: false },
+          { name: "scalingExcluded", status: "pass", blocking: false },
+          { name: "serviceHealthClear", status: "pass", blocking: false }
+        ],
+        rollback: "Restore allowNewSession=true on sh-pooled-03",
+        approvalRoute: "https://github.com/avd-ops/avd-swarm/actions?plan=plan-20261108-01"
+      }
+    },
+    evidence: {
+      schemaVersion: "evidence-console/v1",
+      layer: 0,
+      meta: { scrubberVersion: "1.0.0", egressMode: "redacted", untrusted: true },
+      payload: {
+        queries: [
+          { kqlId: "wvd-agent-health-latest-7d", tablePlan: "analytics", status: "dry-run", maxTimespan: "P7D", rowCap: 200, estimatedScanGb: 0.5 },
+          { kqlId: "wvd-session-diagnostics-basic-24h", tablePlan: "basic", status: "refused", maxTimespan: "PT24H", rowCap: 100, estimatedScanGb: 5.0 }
+        ],
+        logAnalyticsCap: { prepaidBasicAuxGb: 0, analyticsDailyQuotaGb: 0.05 },
+        snippets: []
+      }
+    }
+  };
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function safeApprovalHref(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || ""));
+      if (u.protocol !== "https:" || u.hostname !== "github.com" || u.username || u.password || u.port) return null;
+      if (u.pathname.includes("%2f") || u.pathname.includes("%2F")) return null;
+      if (!u.pathname.startsWith("/avd-ops/")) return null;
+      return u.toString();
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function renderPosture(env) {
+    const root = document.getElementById("wb-posture-body");
+    if (!root) return;
+    root.replaceChildren();
+    const p = (env && env.payload) || {};
+    root.appendChild(el("p", "wb-art-meta", "Layer 0 · " + (env.schemaVersion || "estate-posture/v1") + " · redacted: " + String(Boolean(env.redacted))));
+
+    const poolHead = el("h3", "wb-art-h", "Host pools (" + String(p.poolCount || 0) + " post-exclusion)");
+    root.appendChild(poolHead);
+    const poolList = el("ul", "wb-art-list");
+    for (const pool of p.poolSummaries || []) {
+      poolList.appendChild(el("li", "wb-art-row", pool.poolRef + " · " + pool.healthyCount + "/" + pool.hostCount + " healthy · " + pool.activeSessions + " sessions"));
+    }
+    root.appendChild(poolList);
+
+    const l1Head = el("h3", "wb-art-h", "L1 quarantines — read-only (" + String(p.quarantineCount || 0) + ")");
+    root.appendChild(l1Head);
+    for (const q of p.activeL1Quarantines || []) {
+      const card = el("div", "wb-art-card wb-caution-card");
+      card.appendChild(el("strong", "", q.hostRef + " (alert-only observer)"));
+      const mins = Math.ceil((Number(q.revertCountdownSeconds) || 0) / 60);
+      card.appendChild(el("p", "wb-art-sub", "Auto-revert countdown: " + mins + "m · Autoscale double-billing check: " + (q.autoscaleDoubleBillingRisk ? "active" : "clear")));
+      root.appendChild(card);
+    }
+
+    const meters = p.logAnalyticsMeters || {};
+    root.appendChild(el("h3", "wb-art-h", "Log Analytics meters"));
+    const mCard = el("div", "wb-art-card");
+    mCard.appendChild(el("div", "wb-art-sub", "Daily Analytics quota: " + String(meters.dailyQuotaGb ?? 0.05) + " GB"));
+    mCard.appendChild(el("div", "wb-art-sub", "Billing Account PAYG: " + String(meters.billingAccountPaygGb ?? "unknown")));
+    mCard.appendChild(el("div", "wb-art-sub", "Paid scan GB: " + String(meters.paidScanGb ?? 0)));
+    root.appendChild(mCard);
+  }
+
+  function renderPlan(env) {
+    const root = document.getElementById("wb-plan-body");
+    if (!root) return;
+    root.replaceChildren();
+    const p = (env && env.payload) || {};
+    root.appendChild(el("p", "wb-art-meta", "Layer 0 · " + (p.autonomyTier || "L2") + " out-of-band · zero approve button"));
+
+    const card = el("div", "wb-art-card");
+    card.appendChild(el("strong", "", (p.actionId || "unknown") + " (" + (p.gateStatus || "preview") + ")"));
+    card.appendChild(el("p", "wb-art-sub", "Plan ID: " + (p.planId || "unknown")));
+    card.appendChild(el("p", "wb-art-sub", "Blast radius: " + (p.blastRadius || "single-host")));
+    const hashEl = el("code", "wb-hash-full", String(p.fullPlanHash64 || ""));
+    card.appendChild(hashEl);
+    root.appendChild(card);
+
+    root.appendChild(el("h3", "wb-art-h", "Preconditions (unknown = blocking)"));
+    const preList = el("ul", "wb-art-list");
+    for (const pre of p.preconditions || []) {
+      const mark = pre.status === "pass" ? "[x]" : (pre.status === "unknown" ? "[?]" : "[!]");
+      preList.appendChild(el("li", "wb-art-row", mark + " " + pre.name + " (" + pre.status + ")"));
+    }
+    root.appendChild(preList);
+
+    root.appendChild(el("p", "wb-art-sub", "Rollback: " + String(p.rollback || "explicit rollback required")));
+
+    const href = safeApprovalHref(p.approvalRoute);
+    if (href) {
+      const link = el("a", "cta ghost wb-route-link", "Review and approve in GitHub");
+      link.href = href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer nofollow";
+      root.appendChild(link);
+    }
+  }
+
+  function renderEvidence(env) {
+    const root = document.getElementById("wb-evidence-body");
+    if (!root) return;
+    root.replaceChildren();
+    const p = (env && env.payload) || {};
+    const cap = p.logAnalyticsCap || {};
+    root.appendChild(el("p", "wb-art-meta", "Basic/Aux prepaid cap: " + String(cap.prepaidBasicAuxGb ?? 0) + " GB · Analytics quota: " + String(cap.analyticsDailyQuotaGb ?? 0.05) + " GB/day"));
+    const list = el("ul", "wb-art-list");
+    for (const q of p.queries || []) {
+      const row = el("li", "wb-art-row wb-art-stack");
+      row.appendChild(el("strong", "", q.kqlId));
+      row.appendChild(el("span", "wb-art-sub", q.tablePlan + " · " + q.status + " · max " + q.maxTimespan + " · est " + q.estimatedScanGb + " GB"));
+      list.appendChild(row);
+    }
+    root.appendChild(list);
+  }
+
+  async function loadArtifact(kind) {
+    const renderers = { posture: renderPosture, plan: renderPlan, evidence: renderEvidence };
+    const renderer = renderers[kind];
+    if (!renderer) return;
+    try {
+      const res = await fetch("/api/artifacts/" + encodeURIComponent(kind), {
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      if (res.ok) {
+        const data = await res.json();
+        renderer(data);
+        return;
+      }
+    } catch (_err) {
+      // Static demo fallback
+    }
+    renderer(DEMO_ARTIFACTS[kind]);
+  }
+
+  function selectTab(kind, opts) {
+    const tabs = Array.from(document.querySelectorAll(".wb-tab"));
+    for (const t of tabs) {
+      const active = t.getAttribute("data-tab") === kind;
+      t.setAttribute("aria-selected", active ? "true" : "false");
+      if (active && opts && opts.focus) t.focus();
+      const panel = document.getElementById("panel-" + t.getAttribute("data-tab"));
+      if (panel) {
+        panel.hidden = !active;
+        if (active) panel.setAttribute("tabindex", "0");
+        else panel.removeAttribute("tabindex");
+      }
+    }
+    loadArtifact(kind);
+    if (opts && opts.openPane) {
+      const pane = document.getElementById("artifact-pane");
+      if (pane) pane.classList.add("open");
+      const btn = document.getElementById("wb-artifacts-toggle");
+      if (btn) btn.setAttribute("aria-expanded", "true");
+    }
+  }
+
+  async function exchangeLocalFragmentToken() {
+    const hash = window.location.hash || "";
+    if (!hash.startsWith("#token=")) return;
+    const tok = decodeURIComponent(hash.slice("#token=".length));
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    if (!tok) return;
+    try {
+      await fetch("/api/local/exchange", {
+        method: "POST",
+        headers: { "X-AVD-Bootstrap-Token": tok }
+      });
+    } catch (_err) {
+      // Handled by normal auth screen fallback
+    }
+  }
+
+  function wireDialog() {
+    const dlg = document.getElementById("command-palette");
+    const openBtn = document.getElementById("wb-cmdk-btn");
+    const search = document.getElementById("cmd-palette-input");
+    const items = Array.from(document.querySelectorAll(".wb-cmd-item"));
+    if (!dlg) return;
+
+    function openPalette() {
+      if (!dlg.open) dlg.showModal();
+      if (search) {
+        search.value = "";
+        filterItems("");
+        search.focus();
+      }
+    }
+
+    function filterItems(q) {
+      const needle = String(q || "").trim().toLowerCase();
+      for (const item of items) {
+        item.hidden = Boolean(needle && !item.textContent.toLowerCase().includes(needle));
+      }
+    }
+
+    if (openBtn && !("commandForElement" in HTMLButtonElement.prototype)) {
+      openBtn.addEventListener("click", openPalette);
+    }
+
+    document.addEventListener("keydown", (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+        ev.preventDefault();
+        openPalette();
+      }
+    });
+
+    if (search) {
+      search.addEventListener("input", () => filterItems(search.value));
+    }
+
+    // Light-dismiss fallback for browsers lacking <dialog closedby="any">
+    if (!("closedBy" in HTMLDialogElement.prototype)) {
+      let pressedOutside = false;
+      const outside = (e) => {
+        const r = dlg.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      dlg.addEventListener("pointerdown", (e) => { pressedOutside = outside(e); });
+      dlg.addEventListener("pointerup", (e) => { if (pressedOutside && outside(e)) dlg.close(); });
+    }
+
+    dlg.addEventListener("close", () => { dlg.returnValue = ""; });
+
+    for (const item of items) {
+      item.addEventListener("click", () => {
+        const cmd = item.getAttribute("data-cmd") || "";
+        dlg.close();
+        if (cmd.startsWith("artifact:")) {
+          selectTab(cmd.slice("artifact:".length), { openPane: true });
+        } else if (cmd.startsWith("slash:")) {
+          const input = document.getElementById("composer-input");
+          if (input) {
+            input.value = cmd.slice("slash:".length);
+            input.focus();
+          }
+        } else if (cmd === "nav:status") {
+          const pill = document.getElementById("switch-pill");
+          if (pill) pill.click();
+        }
+      });
+    }
+  }
+
+  function wireWorkbench() {
+    const tabs = Array.from(document.querySelectorAll(".wb-tab"));
+    for (let i = 0; i < tabs.length; i += 1) {
+      tabs[i].addEventListener("click", () => selectTab(tabs[i].getAttribute("data-tab")));
+      tabs[i].addEventListener("keydown", (ev) => {
+        let next = -1;
+        if (ev.key === "ArrowRight") next = (i + 1) % tabs.length;
+        if (ev.key === "ArrowLeft") next = (i - 1 + tabs.length) % tabs.length;
+        if (ev.key === "Home") next = 0;
+        if (ev.key === "End") next = tabs.length - 1;
+        if (next >= 0) {
+          ev.preventDefault();
+          selectTab(tabs[next].getAttribute("data-tab"), { focus: true });
+        }
+      });
+    }
+
+    document.querySelectorAll("[data-open-artifact]").forEach((btn) => {
+      btn.addEventListener("click", () => selectTab(btn.getAttribute("data-open-artifact"), { openPane: true }));
+    });
+
+    const toggleBtn = document.getElementById("wb-artifacts-toggle");
+    const closeBtn = document.getElementById("wb-art-close");
+    const pane = document.getElementById("artifact-pane");
+    if (toggleBtn && pane) {
+      toggleBtn.addEventListener("click", () => {
+        const nextOpen = !pane.classList.contains("open");
+        pane.classList.toggle("open", nextOpen);
+        toggleBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+      });
+    }
+    if (closeBtn && pane) {
+      closeBtn.addEventListener("click", () => {
+        pane.classList.remove("open");
+        if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
+      });
+    }
+
+    document.querySelectorAll("[data-slash]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const input = document.getElementById("composer-input");
+        if (input) {
+          input.value = btn.getAttribute("data-slash") || "";
+          input.focus();
+        }
+      });
+    });
+
+    document.querySelectorAll("[data-mention]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const input = document.getElementById("composer-input");
+        if (input) {
+          const tok = btn.getAttribute("data-mention") || "";
+          input.value = (input.value ? input.value + " " : "") + tok + " ";
+          input.focus();
+        }
+      });
+    });
+
+    wireDialog();
+    selectTab("posture");
+  }
+
+  document.addEventListener("DOMContentLoaded", async () => {
+    await exchangeLocalFragmentToken();
+    wireWorkbench();
+  });
+})();
