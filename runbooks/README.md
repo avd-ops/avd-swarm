@@ -69,4 +69,4 @@ Alert-triggered runs use the same code from a Container Apps Job (`python -m avd
 
 **A runbook is content, not a prompt** (red team P-1). Its Markdown reaches the model as untrusted text through the gateway's Prompt Shields scan, like a tool result; the agent's prompt stays a protected path. The allowlists, the KQL catalog, the vendored register and the evaluator are protected paths, so an agent-authored PR can't widen what a runbook may read. When `propose` arrives at step 3, the `proposes` field and `runMode: propose` become protected fields, like the action catalog's.
 
-Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.

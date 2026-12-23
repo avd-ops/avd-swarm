@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Offline deterministic Phase 2 tests for avd-ops/docs/sot-claim-verification-spec.md sections 4-5.
 
 Pure Python standard library only; zero network calls, zero third-party deps, zero non-ASCII bytes.

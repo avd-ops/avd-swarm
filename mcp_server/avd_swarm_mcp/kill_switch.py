@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Local stdio kill-switch enforcement (mcp-server-spec.md section 3).
 
 Mode A (`stdio`) ALWAYS treats the caller as `interactive-harness` (`isPerson: false`).

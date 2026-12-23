@@ -1,5 +1,5 @@
 // Fail-open C36 Estate RAG read helper for avd-remediate (Node.js 20+, zero deps).
-// Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. MIT.
+// Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
 
 import fs from 'node:fs';
 import path from 'node:path';

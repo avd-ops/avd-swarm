@@ -1,6 +1,6 @@
 // avd-swarm kill switch and watchdog receiver: Consumption Logic App + capability-removing custom role + ABAC condition
 // (governance.md sections 2.3 and 2.4; R5, R6, R13, V1-15).
-// Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 //
 // A TEMPLATE for an adopter's private deployment. The switch runs as its own Consumption Logic App with its own
 // user-assigned managed identity holding custom roles that can only take capability away (R5):

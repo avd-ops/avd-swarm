@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Offline CI test suite for the 3-leg hybrid RAG and citation evaluation cases (evals/rag/cases.yml,
 spikes/s1a/agent_api/rag_eval.py, docs/spec.md sections 4 and 4a)."""
 

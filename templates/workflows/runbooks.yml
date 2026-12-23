@@ -1,5 +1,5 @@
 # avd-swarm check runner: runs runbooks on their schedule (spec section 3c; core-and-adapters.md section 3.3).
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 #
 # A TEMPLATE: GitHub doesn't run files in templates/. An adopter copies it into the private repo synced from a
 # release tag (spec section 5b), where it signs in with the read-only runner identity (docs/identities.md) and

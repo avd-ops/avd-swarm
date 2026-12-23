@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Tests for .claude/skills/sandbox/SKILL.md and docs/sandbox-skill.md (avd-swarm#47)."""
 
 import re

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# avd-swarm spend guard. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm spend guard. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """A run record for every lab run that costs money: estimate and caps before, teardown and actual cost after.
 
 Commands (each prints one JSON line last, for scripts; everything before it is for the reader):

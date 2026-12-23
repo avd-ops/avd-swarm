@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Entra Easy Auth and HMAC-SHA256 request authentication for the outside observer."""
 
 from __future__ import annotations

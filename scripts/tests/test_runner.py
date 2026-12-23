@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Tests for the check runner, runner/avd_runner (core-and-adapters.md section 3.3; red team P-2, P-6; R17).
 Offline: reads, the agent, az and the agent API are fakes."""
 

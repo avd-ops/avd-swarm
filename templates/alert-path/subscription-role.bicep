@@ -1,5 +1,5 @@
 // avd-swarm alert path: one read role for one principal on the subscription.
-// Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 targetScope = 'subscription'
 
 param principalId string

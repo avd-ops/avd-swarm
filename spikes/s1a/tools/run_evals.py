@@ -1,4 +1,4 @@
-# avd-swarm S1a spike: ask the hosted agent the eval questions. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm S1a spike: ask the hosted agent the eval questions. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Q2, Q4 and Q6 evidence: one request per question, with the answer, its usage and time.
 
 Writes one JSON line per question to --out, then a token summary. Per-model token counts come

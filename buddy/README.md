@@ -1,6 +1,6 @@
 # avd-buddy (`buddy/`)
 
-> **Personal research project — not for production.** Provided as is, without warranty; not affiliated with the author's employer, Liquidware or Microsoft.
+> **Personal research project — not for production.** Provided as is, without warranty; not affiliated with the author's employer or Microsoft.
 
 `avd-buddy` is the installable Progressive Web App (PWA) chat front end for `avd-swarm` ([`docs/buddy-app.md`](../docs/buddy-app.md), [`docs/buddy-voice.md`](../docs/buddy-voice.md), [`docs/decisions/0010-avd-buddy-container-app-hosting.md`](../docs/decisions/0010-avd-buddy-container-app-hosting.md)).
 

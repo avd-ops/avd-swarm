@@ -1,6 +1,6 @@
 // avd-swarm alert path: alert rule -> action group -> Consumption Logic App -> storage queue -> Container Apps Job
 // (core-and-adapters.md WP6; spec section 3c).
-// Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 //
 // A TEMPLATE for an adopter's private deployment, deployed at resource group scope next to the agent API. Every hop is
 // a managed identity: the Logic App's identity may only add queue messages, the job's identity may only process them,

@@ -1,4 +1,4 @@
-# avd-swarm S1a spike agent, fallback without Foundry. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm S1a spike agent, fallback without Foundry. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """The same coordinator and Hosts agents as agent/main.py, calling Claude through Anthropic's API
 and running in a Container App instead of a Foundry hosted agent.
 

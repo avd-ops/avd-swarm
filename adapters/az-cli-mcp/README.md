@@ -1,6 +1,6 @@
 # Azure CLI MCP Server (`Azure/azure-api-mcp`) adapter
 
-> Personal project. Research and learning only, not for production, provided as is. Not affiliated with, endorsed by or supported by the author's employer, Liquidware or Microsoft.
+> Personal project. Research and learning only, not for production, provided as is. Not affiliated with, endorsed by or supported by the author's employer or Microsoft.
 
 **Status:** Designed (`adapter.yml`). **Default:** Off. **Replaces in core:** Nothing (`addsTo: investigate`).
 

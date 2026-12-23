@@ -1,5 +1,5 @@
 # avd-swarm S1a spike: Q1, call each Foundry deployment once with an Entra token (no key).
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Q1 evidence: each deployment answers a test prompt through Foundry with an Entra token (no key).
 
 OpenAI-in-Foundry (default):

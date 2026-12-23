@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Section 4a deterministic code claim check and merge check (docs/spec.md section 4a): pure functions, stdlib only.
 
 Verifies structured specialist claims (`{claim, value, unit, citations}`) against saved tool outputs and

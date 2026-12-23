@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Tests for avd-buddy installable web app and Container App server (docs/buddy-app.md section 12, decision 0010)."""
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-/* avd-remediate v0.1.0: remediate-page.js. Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. MIT.
+/* avd-remediate v0.1.0: remediate-page.js. Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
    Browser controller for the 5-step guided wizard and docked Chat Assistant drawer.
    Strictly no eval(), no innerHTML from untrusted data, no external network calls (connect-src 'self' only). */
 (function () {

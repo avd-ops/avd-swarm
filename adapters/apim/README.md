@@ -10,4 +10,4 @@
 
 **What the kill switch can't reach.** Nothing it needs to: the gateway refuses before a call reaches it. The instance bills until deleted.
 
-Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.

@@ -1,4 +1,4 @@
-# avd-swarm S1a spike: tear everything down and prove it. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm S1a spike: tear everything down and prove it. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 <#
 .SYNOPSIS
 Deletes the spike resource group, purges the soft-deleted Foundry resource, deletes the MCP

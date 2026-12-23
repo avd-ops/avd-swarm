@@ -1,4 +1,4 @@
-# avd-swarm runner: redacted ticket closeout from approved execution records. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm runner: redacted ticket closeout from approved execution records. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Post redacted C10 / apply_approved_plan outcomes back to an external ticket adapter.
 
 Follows avd-ops ADR 0027 (5-method adapter boundary) and red-team rule R17:

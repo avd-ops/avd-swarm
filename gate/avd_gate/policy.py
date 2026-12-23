@@ -1,5 +1,5 @@
 # avd-swarm gate: deterministic offline policy engine (governance.md section 2.1; core-and-adapters.md WP7; red team V1-6).
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Evaluates the three declarative gate policy rules in `governance/policy.yml` 100% offline:
 1. Rule 1 (`action_allowlist`): default-deny evaluation of action ID, target surface, and target scope globs against
    `governance/policy.yml` `rules`, where explicit `deny` rules always outrank `allow` rules, and only `allow` and

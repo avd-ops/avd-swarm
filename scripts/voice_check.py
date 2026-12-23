@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """avd-buddy's voice rules (docs/buddy-voice.md): pure functions, stdlib only.
 
 Code, not the model, decides the mode of a turn and whether a reply may show an aside, and checks

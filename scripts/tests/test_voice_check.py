@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """avd-buddy's voice rules hold what docs/buddy-voice.md says, on every fixed eval case."""
 
 import sys

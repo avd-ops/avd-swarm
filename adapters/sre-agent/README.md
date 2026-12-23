@@ -10,4 +10,4 @@
 
 **What the kill switch can't reach.** SRE Agent's own investigations keep running, read-only. Stopping it needs its Administrator role, held only by a break-glass account.
 
-Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.

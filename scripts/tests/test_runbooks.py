@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Tests for runbooks as code: runner/avd_runner/runbook.py and scripts/check_runbooks.py
 (core-and-adapters.md section 3.2; red team P-1, P-2, P-6). Offline: fixtures are written to a temp copy."""
 

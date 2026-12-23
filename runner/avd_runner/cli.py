@@ -1,4 +1,4 @@
-# avd-swarm check runner. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm check runner. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """The check runner's command line, for the workflow template in templates/workflows/runbooks.yml
 (core-and-adapters.md section 3.3; spec section 3c).
 

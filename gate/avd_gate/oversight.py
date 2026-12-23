@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Deterministic, offline L0-L3 oversight rubric and earned-autonomy engine (avd-ops thesis section 5, RQ4).
 
 This module lives outside `governance/policy.yml` so the V1-6 policy engine stays strictly

@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """State store for deduplication, escalation timers, rate-limit buckets, and SMS spend caps."""
 
 from __future__ import annotations

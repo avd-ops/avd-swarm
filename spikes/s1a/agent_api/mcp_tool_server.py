@@ -1,5 +1,5 @@
 # avd-swarm published tool layer MCP server (core-and-adapters.md section 3.5 WP4; governance.md section 2.3 layer 5; V1-3).
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Governed MCP endpoint exposing the swarm's read tools and `propose_change` (never a direct write):
 
 1. Entra app-role and operator authentication (`resolve_mcp_caller`), default deny.

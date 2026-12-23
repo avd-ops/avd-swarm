@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Offline CI check for evals/README.md, spikes/s1a/evals/questions.json, and evals/agents/cases.yml (spec §9a)."""
 
 from __future__ import annotations

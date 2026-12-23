@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Tests for section 4a deterministic code claim check and post-merge sentence check (docs/spec.md section 4a)."""
 
 from __future__ import annotations

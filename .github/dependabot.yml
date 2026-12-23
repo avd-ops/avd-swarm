@@ -1,5 +1,5 @@
 # Automated dependency and GitHub Actions update proposals (avd-assess security-review: dependency-updates).
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware, ServiceNow or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 version: 2
 updates:
   - package-ecosystem: "github-actions"

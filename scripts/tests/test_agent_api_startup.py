@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Offline startup & route-wiring tests for spikes/s1a/agent_api/main.py.
 
 Catches module-load errors (such as guarded(..., allow_buddy=True) signature mismatches)

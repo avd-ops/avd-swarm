@@ -1,6 +1,6 @@
 # Security policy
 
-avd-swarm is a personal research project, not for production, provided as is, and not affiliated with the author's employer, Liquidware or Microsoft. There is no support agreement and no response time, but reports are welcome and read.
+avd-swarm is a personal research project, not for production, provided as is, and not affiliated with the author's employer or Microsoft. There is no support agreement and no response time, but reports are welcome and read.
 
 ## Reporting a vulnerability
 

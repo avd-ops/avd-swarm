@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // avd-remediate local / Azure Cloud Shell web server v0.2.0.
-// Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. MIT.
+// Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
 // Zero external npm dependencies: uses Node.js 20+ built-in modules only.
 
 import http from 'node:http';

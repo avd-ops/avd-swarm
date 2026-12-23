@@ -1,6 +1,6 @@
 # Step 3 (S2): Kill-Switch Drill and First Approved Write (`avd-swarm#43`)
 
-<!-- Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft. -->
+<!-- Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft. -->
 
 - **Status:** Complete (`batchId: s2-drill-01`, approved ceiling `$1.50`, verified via [`scripts/run_s2_drill.py`](../../scripts/run_s2_drill.py) and `scripts/tests/test_s2_drill.py`; standing post-run meter `$0.00/day`).
 - **Tracks:** `avd-swarm#43` ([spec.md](../spec.md) §5, §5a, §9a step 3; [governance.md](../governance.md) §2.1, §2.3, §2.4, §2.5; [core-and-adapters.md](../core-and-adapters.md) WP4, WP7, WP8).

@@ -1,4 +1,4 @@
-# avd-swarm S1a spike agent API: hybrid RAG tool layer. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm S1a spike agent API: hybrid RAG tool layer. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Hybrid RAG tool layer for the S1a agent API (docs/spec.md sections 4 and 4a; avd-second-brain docs/v1-review.md section 4).
 
 Gives the Hosts specialist three deterministic, zero-standing-cost read legs alongside the Azure MCP Server:

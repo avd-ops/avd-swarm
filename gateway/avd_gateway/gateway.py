@@ -1,4 +1,4 @@
-# avd-swarm gateway: one metered, flag-checking path to every model. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm gateway: one metered, flag-checking path to every model. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """The gateway every model-calling process uses (core-and-adapters.md section 3.4; spend.md section 3.7).
 
 Before a call, in this order: the kill switch flag, the provider (known, its adapter on, the model

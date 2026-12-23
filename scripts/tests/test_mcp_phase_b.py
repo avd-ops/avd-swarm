@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """MCP Phase B conformance tests covering docs/mcp-server-spec.md section 10 rows 9-12."""
 
 from __future__ import annotations

@@ -10,4 +10,4 @@
 
 **What the kill switch can't reach.** The ServiceNow instance continues its own ticket lifecycle independently with zero Azure write credentials.
 
-Personal project, not for production, provided as is; not affiliated with the author's employer, ServiceNow, Liquidware or Microsoft.
+Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.

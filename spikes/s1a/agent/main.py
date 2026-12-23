@@ -1,5 +1,5 @@
 # avd-swarm S1a spike agent (optional Microsoft Foundry model-host adapter).
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Coordinator hands AVD questions to a Hosts specialist inside a Foundry hosted agent.
 
 Default model family is `openai` (cheapest available keyless Foundry models such as

@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Offline tests for the S1a hybrid RAG tool layer (spikes/s1a/agent_api/rag_tools.py): KQL catalog execution by ID,
 Concierge KB search and C11 fact lookups by C15 register ID, and deterministic citation verification (spec section 4a)."""
 

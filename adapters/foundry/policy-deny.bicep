@@ -1,5 +1,5 @@
 // avd-swarm adapters/foundry: Azure Policy deny keeping Foundry identities read-only (adapters/foundry/adapter.yml; red team P-5).
-// Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 //
 // Denies Microsoft.Authorization/roleAssignments/write when the assignee principalId belongs to a
 // Foundry project or hosted-agent identity and the roleDefinitionId is anything other than Reader,

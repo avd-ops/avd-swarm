@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Tests for scripts/check_agent_pr.py (spec section 6b, section 6e; governance section 2.1)."""
 
 import sys

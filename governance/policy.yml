@@ -1,5 +1,5 @@
 # avd-swarm governance gate policy (governance.md section 2.1; core-and-adapters.md WP7; red team V1-6).
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 #
 # Protected path: agent-authored PRs cannot touch this file, and any capability-raising change
 # (adding an allow rule, removing a deny rule, widening a scope glob, or raising a cap) requires

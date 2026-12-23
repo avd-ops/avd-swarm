@@ -1,4 +1,4 @@
-# avd-swarm gateway: the kill switch flag check. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm gateway: the kill switch flag check. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Every model call reads the switch position first (governance section 2.3 layer 6, red team R21).
 
 The position is a tag on the swarm's resource group (layer 1), set by the switch's Logic App or a

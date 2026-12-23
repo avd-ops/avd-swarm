@@ -1,4 +1,4 @@
-// Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. MIT.
+// Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

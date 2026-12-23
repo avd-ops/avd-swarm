@@ -1,5 +1,5 @@
 /* avd-buddy service worker (docs/buddy-app.md section 5).
-   Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+   Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
    Precaches the app shell only; network-only for /api/* and /.auth/*; deletes old caches on activate;
    never caches estate data; notifies clients with "Update ready, reload" instead of reloading mid-conversation. */
 

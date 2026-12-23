@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Checks every runbook against the repo (core-and-adapters.md section 3.2; spec section 3c).
 
 Per runbook: its own shape (runner/avd_runner/runbook.py), its path matches its ID, every tool read is in its

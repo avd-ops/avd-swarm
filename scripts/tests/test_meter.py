@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Tests for the gateway's token spend meter, gateway/avd_gateway/meter.py, priced from governance/model-prices.yml
 (spend.md section 3.7; red team R21, R22)."""
 

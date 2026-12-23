@@ -1,4 +1,4 @@
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 <#
 .SYNOPSIS
     Read-only diagnostic probe runner for avd-remediate across all 5 control planes.

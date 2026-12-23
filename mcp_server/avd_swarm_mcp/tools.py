@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Frozen 11-tool allowlist, 5 Resources, and 8 Prompts for `avd-swarm-mcp` (mcp-server-spec.md section 4).
 
 Invariants:

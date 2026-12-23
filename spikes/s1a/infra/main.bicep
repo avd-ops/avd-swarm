@@ -1,4 +1,4 @@
-// avd-swarm S1a spike. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+// avd-swarm S1a spike. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 //
 // Everything the spike needs except the model deployments (deployed by name from what the region
 // offers, README step 4) and the hosted agent (deployed from code, README step 6).

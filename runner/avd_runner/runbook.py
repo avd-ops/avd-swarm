@@ -1,4 +1,4 @@
-# avd-swarm runner: runbooks as code. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm runner: runbooks as code. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Parse a runbook, check its shape, and evaluate its expected facts (core-and-adapters.md section 3.2).
 
 A runbook is runbooks/<agent>/<name>.md: Markdown a person reads under a YAML front matter code reads. The

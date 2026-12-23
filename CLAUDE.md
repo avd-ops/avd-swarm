@@ -17,5 +17,5 @@ Public (MIT) development repo for avd-swarm. Read [docs/spec.md](docs/spec.md) f
 - Every plan passes the governance gate; `governance/` and the observer registry are protected paths. No agent can trip or reset the kill switch ([docs/governance.md](docs/governance.md)).
 - Conversations feed the Improve workflow (spec §6b), which only opens draft PRs and can't touch governance, the observer registry, the kill switch, CI or write roles.
 - American English in docs, output and comments.
-- **Personal project, not for production, as is, not affiliated with the author's employer, Liquidware or Microsoft.** The LICENSE, the README warning and the notice at the top of every entry point stay.
+- **Personal project, not for production, as is, not affiliated with the author's employer or Microsoft.** The LICENSE, the README warning and the notice at the top of every entry point stay.
 - Public repo: nothing from private projects and no private evidence (spike outputs stay in Cloud Shell or the private evidence folder).

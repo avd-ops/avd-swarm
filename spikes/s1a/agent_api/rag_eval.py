@@ -1,4 +1,4 @@
-# avd-swarm S1a spike agent API: offline 3-leg RAG and citation evaluation harness. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm S1a spike agent API: offline 3-leg RAG and citation evaluation harness. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Offline evaluation harness for the 3-leg hybrid RAG tool layer and deterministic citation check
 (docs/spec.md sections 4 and 4a; evals/rag/cases.yml).
 

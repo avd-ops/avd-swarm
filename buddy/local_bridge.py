@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Hardened Tier 1 Local Desktop loopback bridge for AVD Workbench (docs/workbench-spec.md section 6).
 
 - Binds strictly to `127.0.0.1:0` (OS-assigned random high port; never `0.0.0.0`).

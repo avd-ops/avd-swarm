@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Tests for the gateway package, gateway/avd_gateway (core-and-adapters.md section 3.4; spend.md section 3.7;
 governance section 2.3 layer 6). Offline: the flag reader, the counter store and the table client are fakes."""
 

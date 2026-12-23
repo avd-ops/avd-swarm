@@ -5,7 +5,7 @@
 - **Related:** [governance.md](governance.md), [security-tooling.md](security-tooling.md), [redteam.md](redteam.md), [spec.md](spec.md), [catalog/actions/README.md](../catalog/actions/README.md)
 
 > [!NOTE]
-> Personal research project, not for production, provided as is, and not affiliated with the author's employer, Liquidware, or Microsoft.
+> Personal research project, not for production, provided as is, and not affiliated with the author's employer or Microsoft.
 
 ## 1. Purpose and Boundaries
 

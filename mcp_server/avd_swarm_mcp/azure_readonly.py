@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Reader-only Azure CLI and pinned retail pricing helpers (mcp-server-spec.md sections 4 and 6).
 
 - `fetch_azure_retail_price`: pinned strictly to `https://prices.azure.com/api/retail/prices`, rejects redirects,

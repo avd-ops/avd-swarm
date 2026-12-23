@@ -1,5 +1,5 @@
 /* AVD Workbench Phase 1 3-pane controller (docs/workbench-spec.md).
-   Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+   Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
    Zero innerHTML (Trusted Types native compliance); https:-only links; zero in-app approve buttons;
    handles Tier 1 #token= fragment exchange, CSRF token sharing, Ctrl+K dialog, Artifact tabs, and @-mentions. */
 

@@ -5,7 +5,7 @@ description: Plan, price, and hand over a sandbox run for avd-swarm using the la
 
 # Sandbox skill (`avd-swarm`)
 
-> **Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.**
+> **Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.**
 
 Use this skill whenever an agent working on `avd-swarm` needs something tested in the owner's sandbox subscription (a spike, a runbook run, a check runner test, or an adapter trial). Design background: [docs/sandbox-skill.md](../../../docs/sandbox-skill.md) and [docs/spend.md](../../../docs/spend.md).
 

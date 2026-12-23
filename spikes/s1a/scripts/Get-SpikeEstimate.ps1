@@ -1,4 +1,4 @@
-# avd-swarm S1a spike: price the Azure lines. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm S1a spike: price the Azure lines. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 <#
 .SYNOPSIS
 Prices the spike's Azure lines from the retail prices API and prints the amount and note for

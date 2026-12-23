@@ -12,8 +12,7 @@ operators can optionally add Microsoft's Azure CLI MCP Server (Azure/azure-api-m
 Deterministic collectors, validators, Bicep deployments and spike test harnesses (Invoke-Spike.ps1)
 never use MCP so they stay deterministic and cost $0 in LLM tokens.
 
-Personal project, not for production, as is; not affiliated with the author's employer,
-Liquidware or Microsoft.
+Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 """
 from __future__ import annotations
 

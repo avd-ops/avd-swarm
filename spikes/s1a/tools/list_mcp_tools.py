@@ -1,4 +1,4 @@
-# avd-swarm S1a spike: list the Azure MCP Server's tools. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm S1a spike: list the Azure MCP Server's tools. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Q3 evidence: every tool the server exposes, with its read-only and destructive hints.
 
 Runs in Cloud Shell as you, with a delegated token for the MCP server's Entra app (the app

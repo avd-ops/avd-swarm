@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Offline unit tests for Notification & Escalation Router (docs/notifications.md; decision 0011)."""
 
 from __future__ import annotations

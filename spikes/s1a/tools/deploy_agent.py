@@ -1,4 +1,4 @@
-# avd-swarm S1a spike: deploy the hosted agent from code. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm S1a spike: deploy the hosted agent from code. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Zips spikes/s1a/agent (+ avd_gateway + pinned model prices), creates a hosted agent version,
 routes all traffic to it, and prints the version's agent identity (Q5) as a JSON line.
 

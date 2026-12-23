@@ -1,5 +1,5 @@
 # avd-swarm gate: pre-execution live re-read, preconditions, and approved write runner (spec section 5, 5a, 6d, 6f).
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """The governance gate's pre-approval check and post-approval `apply` step (avd-swarm#43):
 1. Checks the kill switch first (`halt-actions` or `halt-all` refuses; an unreadable flag refuses).
 2. Validates the plan's evidence provenance (V1-4), Desktop DevOps data-loss guard (D1), and `why` block (C18).

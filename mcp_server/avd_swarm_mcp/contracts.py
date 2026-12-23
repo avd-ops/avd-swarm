@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Executable JSON Schema validator and recursive input sanitizer for avd-swarm-mcp (mcp-server-spec.md sections 4-5)."""
 
 from __future__ import annotations

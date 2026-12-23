@@ -1,4 +1,4 @@
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Tests for gate/avd_gate/apply.py and templates/workflows/approve.yml (spec section 5, 5a, 6d, 6f; avd-swarm#43)."""
 
 import json
@@ -335,7 +335,7 @@ class GateApplyTests(unittest.TestCase):
         good_rc["action"] = "host.restart-agent"
         good_rc["runCommand"] = {
             "script": "catalog/actions/scripts/Restart-AvdAgent.ps1",
-            "sha256": "e87b3b199e6fdedecd73bc4992b15ec436d9c91cecc2daa1e92c8aa5fc5b45d4",
+            "sha256": "1d9b4aae7ac8184909faeae7d8bcaa379a82277a2c11e4917101661006126848",
             "identity": "approve-restart-agent",
             "deleteRunCommandAfter": True,
         }

@@ -1,5 +1,5 @@
 # AVD Workbench / avd-buddy Container App image (docs/decisions/0010-avd-buddy-container-app-hosting.md, docs/workbench-spec.md).
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 #
 # Hardened 2-stage build (LASR execution minimalism, ADR 0038):
 # - Stage 1 installs pyyaml and generates PWA icons.

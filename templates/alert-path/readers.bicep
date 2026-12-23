@@ -1,5 +1,5 @@
 // avd-swarm alert path: the job identity's Reader on the swarm's resource group (the kill switch tag only).
-// Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 param principalId string
 param swarmResourceGroup string
 

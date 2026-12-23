@@ -3,7 +3,7 @@
 Status: proposed (2026-11-28).
 
 > [!NOTE]
-> Personal community research project, not for production, provided "as is" with no warranty, and not affiliated with the author's employer, Liquidware, ServiceNow, or Microsoft.
+> Personal community research project, not for production, provided "as is" with no warranty, and not affiliated with the author's employer or Microsoft.
 
 This specification defines a **near-zero-cost (~\$0.02–\$0.05/month)** external observer architecture for `avd-swarm` implementing [governance.md](governance.md) §2.2, §2.3, and §2.4 without requiring a billable Log Analytics workspace or Microsoft Sentinel ingestion.
 

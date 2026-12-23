@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Fails an agent-authored pull request that touches a protected path (spec section 6b, section 6e; governance section 2.1).
 
 A PR is agent-authored when its author or any commit's author is listed under `agents` in

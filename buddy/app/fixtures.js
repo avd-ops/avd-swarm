@@ -1,5 +1,5 @@
 /* avd-buddy simulation and test fixtures (docs/buddy-app.md section 12).
-   Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+   Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
    Uses contoso placeholder names only; holds no real tenant, subscription, object or client IDs. */
 
 (function (global) {

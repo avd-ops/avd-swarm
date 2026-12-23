@@ -1,6 +1,6 @@
 # Microsoft 365 Copilot Declarative Agent Adapter (Phase A1)
 
-Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware, ServiceNow, or Microsoft.
+Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 
 Pro-code, Git-controlled Declarative Agent adapter for hosted `avd-swarm-mcp` Mode B (`docs/mcp-server-spec.md`, `avd-ops` Decision `0057`).
 

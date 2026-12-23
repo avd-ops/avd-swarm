@@ -1,4 +1,4 @@
-# avd-swarm runner: run one runbook. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm runner: run one runbook. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Runs a runbook's fixed reads, checks its facts in code, and asks its agent only about what failed
 (core-and-adapters.md section 3.3; spec section 3c).
 

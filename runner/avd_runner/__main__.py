@@ -1,4 +1,4 @@
-# avd-swarm check runner. Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# avd-swarm check runner. Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 import sys
 
 from .cli import main

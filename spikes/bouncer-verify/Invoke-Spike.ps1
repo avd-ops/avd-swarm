@@ -1,5 +1,5 @@
 # avd-swarm bouncer verification spike: tests docs/bouncer.md section 6 assumptions in a disposable sandbox.
-# Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 <#
 .SYNOPSIS
 Verifies the six unverified assumptions in docs/bouncer.md section 6 using disposable Azure/Entra

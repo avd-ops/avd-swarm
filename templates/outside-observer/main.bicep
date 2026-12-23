@@ -1,5 +1,5 @@
 // avd-swarm 3-layer near-zero-cost hardened Outside Observer (docs/outside-observer-spec.md; governance.md §2.2-2.4).
-// Personal project, not for production, provided as is; not affiliated with the author's employer, Liquidware or Microsoft.
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 //
 // Isolated RG boundary:
 //   - Zero avd-swarm identities hold any RBAC role on this resource group.
