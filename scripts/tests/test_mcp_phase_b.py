@@ -360,6 +360,12 @@ class McpPhaseBConformanceTests(unittest.TestCase):
         self.assertIn("Return401", bicep)
         self.assertIn("SWARM_MCP_TRUST_EASY_AUTH", bicep)
         self.assertIn("enabled: false", bicep)
+        self.assertIn("param corsAllowedOrigins array = []", bicep)
+        self.assertIn("corsPolicy:", bicep)
+        self.assertIn("exposeHeaders:", bicep)
+        self.assertIn("'Mcp-Session-Id'", bicep)
+        self.assertIn("allowCredentials: false", bicep)
+        self.assertNotIn("'*'", bicep)
 
     def test_easy_auth_principal_parsing_trust_gate_and_v2_guid_aud(self) -> None:
         # Construct synthetic GUIDs dynamically so check-no-ids.sh stays clean.

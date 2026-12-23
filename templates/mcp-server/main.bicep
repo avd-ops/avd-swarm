@@ -29,6 +29,9 @@ param harnessAppIds string = ''
 @description('Comma-separated exact allowed CORS origins in addition to the computed M365 widget origin.')
 param allowedOrigins string = ''
 
+@description('Exact allowed CORS origins for ACA ingress.corsPolicy (e.g. computed 16-hex M365 widget origin https://<sha256(mcpHostname)[:16]>.widget-renderer.usercontent.microsoft plus explicit allowedOrigins). Empty array leaves ingress corsPolicy unset; never pass wildcard *.')
+param corsAllowedOrigins array = []
+
 @description('Kill-switch position (run, halt-actions, halt-agents, halt-all).')
 @allowed(['run', 'halt-actions', 'halt-agents', 'halt-all'])
 param switchPosition string = 'run'
@@ -62,6 +65,24 @@ resource mcpApp 'Microsoft.App/containerApps@2024-03-01' = {
         targetPort: 8080
         allowInsecure: false
         transport: 'auto'
+        corsPolicy: empty(corsAllowedOrigins) ? null : {
+          allowedOrigins: corsAllowedOrigins
+          allowedMethods: [
+            'GET'
+            'POST'
+            'OPTIONS'
+          ]
+          allowedHeaders: [
+            'Authorization'
+            'Content-Type'
+            'Mcp-Session-Id'
+          ]
+          exposeHeaders: [
+            'Mcp-Session-Id'
+          ]
+          maxAge: 600
+          allowCredentials: false
+        }
       }
     }
     template: {
