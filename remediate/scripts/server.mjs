@@ -678,13 +678,13 @@ export function createRemediationServer(options = {}) {
                 llmSynthesis: llmAnswer,
                 redaction: promptBundle.redaction
               });
-            } catch (llmErr) {
-              reply.fallbackReason = String(llmErr.message || llmErr);
+            } catch {
+              reply.fallbackReason = 'Outbound LLM call failed; fell back to deterministic offline reply.';
             }
           }
           return sendJson(res, 200, reply);
         } catch (e) {
-          return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+          return sendJson(res, 400, { ok: false, error: 'Request failed.' });
         }
       }
 
@@ -730,7 +730,7 @@ export function createRemediationServer(options = {}) {
             markdown: brief.markdown
           });
         } catch (e) {
-          return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+          return sendJson(res, 400, { ok: false, error: 'Request failed.' });
         }
       }
 
@@ -806,7 +806,7 @@ export function createRemediationServer(options = {}) {
             } : null
           });
         } catch (e) {
-          return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+          return sendJson(res, 400, { ok: false, error: 'Request failed.' });
         }
       }
 
@@ -851,7 +851,7 @@ export function createRemediationServer(options = {}) {
           }
           return sendJson(res, 200, { ok: true, output: Redact.maskSecrets(output).text });
         } catch (e) {
-          return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+          return sendJson(res, 400, { ok: false, error: 'Request failed.' });
         }
       }
 
@@ -896,7 +896,7 @@ export function createRemediationServer(options = {}) {
             state: parsed.latest
           });
         } catch (e) {
-          return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+          return sendJson(res, 400, { ok: false, error: 'Request failed.' });
         }
       }
 
@@ -947,7 +947,7 @@ export function createRemediationServer(options = {}) {
           fs.writeFileSync(path.join(inboxDir, `incident-${dateOnly}-${slug}.md`), inboxNote, 'utf8');
           return sendJson(res, 200, { ok: true, envName: resolvedEnvName, savedTo: filePath });
         } catch (e) {
-          return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+          return sendJson(res, 400, { ok: false, error: 'Request failed.' });
         }
       }
 
@@ -1000,7 +1000,7 @@ export function createRemediationServer(options = {}) {
             state: stateLine
           });
         } catch (e) {
-          return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+          return sendJson(res, 400, { ok: false, error: 'Request failed.' });
         }
       }
     }

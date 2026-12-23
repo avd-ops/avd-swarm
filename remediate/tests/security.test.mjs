@@ -33,9 +33,9 @@ test('portal HTML and CSS enforce strict CSP, token-only colors, and research no
   // Strict CSP meta tag, no inline style="" attributes, no inline <script> blocks
   assert.match(html, /http-equiv="Content-Security-Policy"/);
   assert.doesNotMatch(html, /\sstyle=/i);
-  const scripts = html.match(/<script\b[^>]*>([\s\S]*?)<\/script>/gi) || [];
-  for (const s of scripts) {
-    assert.match(s, /\bsrc="/, `Inline script prohibited: ${s}`);
+  const scriptOpenTags = [...html.matchAll(/<script\b[^>]*>/gi)].map((m) => m[0]);
+  for (const tag of scriptOpenTags) {
+    assert.match(tag, /\bsrc="/, `Inline script prohibited: ${tag}`);
   }
 
   // Dev mode toggle button and friendly contract labels
@@ -264,7 +264,7 @@ test('BYO-LLM adapter in /api/chat scrubs all tenant data before outbound call, 
     const fallbackJson = await fallbackRes.json();
     assert.equal(fallbackJson.mode, 'deterministic-offline');
     assert.equal(fallbackJson.playbookId, 'pb-fsx-kerberos-smb-auth');
-    assert.match(fallbackJson.fallbackReason, /Simulated local LLM timeout/);
+    assert.match(fallbackJson.fallbackReason, /Outbound LLM call failed/);
 
     // /api/inbox/file promotes raw inbox notes to lessons/ and removes the filed inbox item
     const inboxDir = path.join(tmpDir, 'inbox');
