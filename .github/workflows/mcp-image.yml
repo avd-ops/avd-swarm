@@ -1,0 +1,149 @@
+name: Build and Push avd-swarm-mcp Image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mcp_server/**'
+      - 'governance/**'
+      - 'catalog/**'
+      - 'contracts/**'
+      - 'gate/**'
+      - '.github/workflows/mcp-image.yml'
+  pull_request:
+    paths:
+      - 'mcp_server/**'
+      - 'governance/**'
+      - 'catalog/**'
+      - 'contracts/**'
+      - 'gate/**'
+      - '.github/workflows/mcp-image.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-smoke:
+    name: Build, smoke-test, and push mcp_server/Dockerfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build container image
+        id: build
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE="ghcr.io/${OWNER_LOWER}/avd-swarm-mcp"
+          TAG_SHA="sha-${GITHUB_SHA::12}"
+          docker build -f mcp_server/Dockerfile -t "${IMAGE}:${TAG_SHA}" -t "${IMAGE}:latest" .
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "tag_sha=${TAG_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Trivy container image CVE gate (HIGH,CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: '${{ steps.build.outputs.image }}:${{ steps.build.outputs.tag_sha }}'
+          severity: 'HIGH,CRITICAL'
+          ignore-unfixed: true
+          exit-code: '1'
+          format: 'table'
+
+      - name: Smoke-test hardened read-only distroless container
+        run: |
+          CID=$(docker run -d \
+            --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            -e SWARM_MCP_HOSTNAME=mcp.contoso.example \
+            -e MCP_EGRESS_MODE=redacted \
+            -p 18081:8080 \
+            "${{ steps.build.outputs.image }}:${{ steps.build.outputs.tag_sha }}")
+          trap 'docker logs "$CID" || true; docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
+
+          python3 - <<'PY'
+          import hashlib, json, time, urllib.error, urllib.request
+
+          base = "http://127.0.0.1:18081"
+
+          # 1. Readiness /healthz
+          for _ in range(20):
+              try:
+                  with urllib.request.urlopen(f"{base}/healthz", timeout=2) as r:
+                      if r.status == 200:
+                          health = json.loads(r.read().decode("utf-8"))
+                          break
+              except Exception:
+                  time.sleep(0.5)
+          else:
+              raise RuntimeError("Container did not become ready on /healthz")
+          assert health == {"ok": True, "service": "avd-swarm-mcp"}, health
+
+          # 2. OAuth metadata (DCR disabled, PKCE S256, harness scopes)
+          with urllib.request.urlopen(f"{base}/.well-known/oauth-authorization-server", timeout=5) as r:
+              assert r.status == 200, r.status
+              meta = json.loads(r.read().decode("utf-8"))
+          assert "S256" in meta.get("code_challenge_methods_supported", []), meta
+          scopes = set(meta.get("scopes_supported", []))
+          assert {"Mcp.Tools.Harness.Read", "Mcp.Tools.Harness.Propose"}.issubset(scopes), meta
+          assert "registration_endpoint" not in meta, meta
+
+          # 3. DCR disabled (POST /register -> 403 dcr-disabled)
+          req = urllib.request.Request(f"{base}/register", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+          try:
+              urllib.request.urlopen(req, timeout=5)
+              raise AssertionError("Expected 403 on POST /register")
+          except urllib.error.HTTPError as e:
+              body = json.loads(e.read().decode("utf-8"))
+              assert e.code == 403 and body.get("error") == "dcr-disabled", (e.code, body)
+
+          # 4. Exact M365 widget-origin CORS allowlist (first 16 hex chars of SHA-256)
+          host_hash = hashlib.sha256(b"mcp.contoso.example").hexdigest()[:16]
+          widget_origin = f"https://{host_hash}.widget-renderer.usercontent.microsoft"
+          req = urllib.request.Request(f"{base}/mcp", headers={"Origin": widget_origin}, method="OPTIONS")
+          with urllib.request.urlopen(req, timeout=5) as r:
+              assert r.status == 204, r.status
+              assert r.headers.get("Access-Control-Allow-Origin") == widget_origin, dict(r.headers)
+              assert r.headers.get("Vary") == "Origin", dict(r.headers)
+
+          req = urllib.request.Request(f"{base}/mcp", headers={"Origin": "https://evil.example"}, method="OPTIONS")
+          try:
+              urllib.request.urlopen(req, timeout=5)
+              raise AssertionError("Expected 403 on untrusted CORS Origin")
+          except urllib.error.HTTPError as e:
+              assert e.code == 403, e.code
+
+          # 5. Fail-closed POST /mcp without Bearer token (401 missing-bearer)
+          req = urllib.request.Request(
+              f"{base}/mcp",
+              data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          try:
+              urllib.request.urlopen(req, timeout=5)
+              raise AssertionError("Expected 401 on unauthenticated POST /mcp")
+          except urllib.error.HTTPError as e:
+              body = json.loads(e.read().decode("utf-8"))
+              assert e.code == 401 and body.get("error") == "missing-bearer", (e.code, body)
+
+          print("Container smoke PASS: /healthz, oauth metadata, DCR 403, M365 widget CORS 204/403, POST /mcp 401")
+          PY
+
+      - name: Push digest-pinned image to GHCR
+        if: github.event_name != 'pull_request'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          IMAGE="${{ steps.build.outputs.image }}"
+          TAG_SHA="${{ steps.build.outputs.tag_sha }}"
+          docker push "${IMAGE}:${TAG_SHA}"
+          docker push "${IMAGE}:latest"
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "${IMAGE}:${TAG_SHA}")
+          echo "### Published avd-swarm-mcp image" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Tag: \`${IMAGE}:${TAG_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Digest: \`${DIGEST}\`" >> "$GITHUB_STEP_SUMMARY"
