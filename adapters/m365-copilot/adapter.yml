@@ -1,0 +1,51 @@
+# Optional adapter for Microsoft 365 Copilot Declarative Agent (Phase A1, avd-ops Decision 0057).
+# Checked by scripts/check_adapters.py. Off by default; pins the exact 11 read/propose MCP tools
+# with zero tenant SharePoint/Graph/Dataverse/Email/Teams knowledge sources ($0 Copilot Chat baseline).
+
+name: m365-copilot
+kind: gateway
+status: built
+addsTo: tool-governance
+replaces: []
+default: off
+
+meters:
+  - service: Microsoft 365 Copilot Chat (no-PAYG baseline)
+    meter: Included with eligible Microsoft 365 license (no metered Azure consumption when PAYG is disabled)
+    standing: false
+    monthlyUsdIdle: 0
+    source: https://learn.microsoft.com/en-us/microsoft-365-copilot/
+  - service: Microsoft 365 Copilot Pay-as-you-go (optional)
+    meter: Message-pack / PAYG metering only if an adopter explicitly enables PAYG (unsupported in GCC/GCCH)
+    standing: false
+    monthlyUsdIdle: 0
+    source: https://learn.microsoft.com/en-us/microsoft-365-copilot/
+
+identity:
+  runsAs: interactive-harness (azp-mapped Entra App Registration with Mcp.Tools.Harness.Read/Propose only)
+  mustNotHold:
+    - Owner
+    - Contributor
+    - User Access Administrator
+    - Role Based Access Control Administrator
+    - Global Administrator
+    - Intune Administrator
+  policyDeny: >-
+    Hosted avd-swarm-mcp enforces RFC 8707 audience, DCR disabled, zero token passthrough,
+    and returns HTTP 403 when an interactive-harness client presents Mcp.Tools.ReadWrite.
+  watchdog: governance/watchdog.yml refuses interactive-harness at halt-agents and halt-all while browser Workbench reads stay open.
+
+switch:
+  run: Allowed through Mode B Streamable HTTP with OAuth 2.1 + PKCE S256 and exact M365 widget-origin CORS
+  halt-actions: Refuses metered queries; propose_* calls return non-persisted previews (approvable=false)
+  halt-agents: Refused at the hosted MCP HTTP layer (403 halt-agents-harness-blocked)
+  halt-all: Refused at the hosted MCP HTTP layer (503 halt-all)
+  residual: "$0/month idle in no-PAYG Copilot Chat baseline"
+
+events:
+  - m365copilot.tool.called
+  - m365copilot.tool.denied
+
+writes: none
+
+exitTests: []

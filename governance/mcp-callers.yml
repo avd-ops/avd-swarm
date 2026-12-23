@@ -62,3 +62,14 @@ callers:
     allowedPositions:
       - run
       - halt-actions
+  interactive-harness:
+    isPerson: false
+    appRole: mcp.interactive-harness
+    allowlists:
+      - hosts
+      - cost
+      - intune
+    allowPropose: true
+    allowedPositions:
+      - run
+      - halt-actions
