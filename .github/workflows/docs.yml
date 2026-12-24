@@ -16,7 +16,7 @@ jobs:
   docs:
     permissions:
       contents: read
-    uses: avd-ops/avd-ops/.github/workflows/reusable-docs-check.yml@c21a214c956badcc1e754c2829c64418fdfa54e9
+    uses: avd-ops/avd-ops/.github/workflows/reusable-docs-check.yml@579d561ab6e31aa2ffb881c1b62384de6c42bfe9
     with:
       repo-name: avd-swarm
-      brain-ref: c21a214c956badcc1e754c2829c64418fdfa54e9
+      brain-ref: 579d561ab6e31aa2ffb881c1b62384de6c42bfe9

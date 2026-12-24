@@ -5,7 +5,7 @@
   "name": "avd-ops/avd-swarm",
   "documentNamespace": "https://github.com/avd-ops/avd-swarm/sbom/spdx-2.3",
   "creationInfo": {
-    "created": "2026-12-23T01:36:52Z",
+    "created": "2026-12-24T19:38:24Z",
     "creators": [
       "Organization: avd-ops",
       "Tool: avd-ops-sbom-generator-1.1.0"
@@ -82,6 +82,23 @@
       ]
     },
     {
+      "SPDXID": "SPDXRef-Package-actions-setup-node-v7.2.0--8fccf151e3ba",
+      "name": "actions/setup-node",
+      "versionInfo": "v7.2.0 (8fccf151e3ba)",
+      "downloadLocation": "https://github.com/actions/setup-node",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+        }
+      ]
+    },
+    {
       "SPDXID": "SPDXRef-Package-actions-setup-python-v7.1.0--6d4fd22b2046",
       "name": "actions/setup-python",
       "versionInfo": "v7.1.0 (6d4fd22b2046)",
@@ -133,9 +150,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-avd-ops-avd-ops-main--636583d80597",
+      "SPDXID": "SPDXRef-Package-avd-ops-avd-ops-main--579d561ab6e3",
       "name": "avd-ops/avd-ops",
-      "versionInfo": "main (636583d80597)",
+      "versionInfo": "main (579d561ab6e3)",
       "downloadLocation": "https://github.com/avd-ops/avd-ops",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -145,58 +162,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:github/avd-ops/avd-ops@636583d805976b950acbd2b28c88bcb159135a58"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-Package-avd-ops-avd-ops-main--84a0630c4efa",
-      "name": "avd-ops/avd-ops",
-      "versionInfo": "main (84a0630c4efa)",
-      "downloadLocation": "https://github.com/avd-ops/avd-ops",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:github/avd-ops/avd-ops@84a0630c4efab5bca3fcb0606c8cb8efce3dfac9"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-Package-avd-ops-avd-ops-main--ff85a2a5c73c",
-      "name": "avd-ops/avd-ops",
-      "versionInfo": "main (ff85a2a5c73c)",
-      "downloadLocation": "https://github.com/avd-ops/avd-ops",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:github/avd-ops/avd-ops@ff85a2a5c73c44f2429ff58636548b90817f977b"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-Package-avd-ops-avd-second-brain-8545639a4ac5--8545639a4ac5",
-      "name": "avd-ops/avd-second-brain",
-      "versionInfo": "8545639a4ac5",
-      "downloadLocation": "https://github.com/avd-ops/avd-second-brain",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:github/avd-ops/avd-second-brain@8545639a4ac56429b7e9142fec1b63987cb0f5ad"
+          "referenceLocator": "pkg:github/avd-ops/avd-ops@579d561ab6e31aa2ffb881c1b62384de6c42bfe9"
         }
       ]
     },
@@ -631,6 +597,11 @@
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
     {
+      "spdxElementId": "SPDXRef-Package-actions-setup-node-v7.2.0--8fccf151e3ba",
+      "relationshipType": "BUILD_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
+    },
+    {
       "spdxElementId": "SPDXRef-Package-actions-setup-python-v7.1.0--6d4fd22b2046",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
@@ -646,22 +617,7 @@
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--636583d80597",
-      "relationshipType": "BUILD_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--84a0630c4efa",
-      "relationshipType": "BUILD_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--ff85a2a5c73c",
-      "relationshipType": "BUILD_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-avd-ops-avd-second-brain-8545639a4ac5--8545639a4ac5",
+      "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--579d561ab6e3",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
