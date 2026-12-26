@@ -5,7 +5,7 @@
   "name": "avd-ops/avd-swarm",
   "documentNamespace": "https://github.com/avd-ops/avd-swarm/sbom/spdx-2.3",
   "creationInfo": {
-    "created": "2026-12-24T19:38:24Z",
+    "created": "2026-12-26T06:32:33Z",
     "creators": [
       "Organization: avd-ops",
       "Tool: avd-ops-sbom-generator-1.1.0"
@@ -163,6 +163,23 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:github/avd-ops/avd-ops@579d561ab6e31aa2ffb881c1b62384de6c42bfe9"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-avd-ops-avd-ops-ec800deafe37--ec800deafe37",
+      "name": "avd-ops/avd-ops",
+      "versionInfo": "ec800deafe37",
+      "downloadLocation": "https://github.com/avd-ops/avd-ops",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/avd-ops/avd-ops@ec800deafe37127109536de2cf96e19a1e45d172"
         }
       ]
     },
@@ -618,6 +635,11 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--579d561ab6e3",
+      "relationshipType": "BUILD_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-ec800deafe37--ec800deafe37",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
