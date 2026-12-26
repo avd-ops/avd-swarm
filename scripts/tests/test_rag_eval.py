@@ -4,6 +4,7 @@ spikes/s1a/agent_api/rag_eval.py, docs/spec.md sections 4 and 4a)."""
 
 import asyncio
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -70,10 +71,16 @@ class RagEvalSuiteTests(unittest.TestCase):
         self.assertEqual(outcome.shield_evidence["marked"], "flagged")
 
     def test_in_process_concierge_parity_when_second_brain_checkout_present(self):
-        brain_root = ROOT.parent / "avd-second-brain"
+        env_brain = os.environ.get("AVD_SECOND_BRAIN_PATH", "").strip()
+        candidates = (
+            [Path(env_brain)]
+            if env_brain
+            else [ROOT.parent / "avd-ops" / "brain", ROOT.parent / "avd-second-brain"]
+        )
+        brain_root = next((p for p in candidates if (p / "concierge").is_dir()), None)
+        if brain_root is None:
+            self.skipTest("avd-ops/brain (or avd-second-brain) checkout not present alongside avd-swarm")
         concierge_dir = brain_root / "concierge"
-        if not concierge_dir.is_dir():
-            self.skipTest("avd-second-brain checkout not present alongside avd-swarm")
         if str(concierge_dir) not in sys.path:
             sys.path.insert(0, str(concierge_dir))
         from avd_concierge import Concierge

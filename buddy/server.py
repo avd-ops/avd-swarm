@@ -70,10 +70,10 @@ PERMISSIONS_POLICY = (
 
 SLASH_COMMAND_TABS = {
     "/assess": "posture",
-    "/deploy": "posture",
+    "/deploy": "deploy",
     "/triage": "posture",
-    "/benchmark": "posture",
-    "/optimize": "posture",
+    "/benchmark": "benchmark",
+    "/optimize": "benchmark",
     "/redteam": "plan",
     "/cost": "posture",
     "/why": "evidence",
@@ -185,6 +185,10 @@ def load_static_files(app_dir: Path = APP_DIR) -> dict[str, tuple[str, bytes]]:
     return table
 
 
+class Tier2PostureUnavailableError(RuntimeError):
+    """Raised when Tier 2 Posture data cannot be fetched or schema-validated from agent_api."""
+
+
 class BuddyState:
     """In-memory state for the avd-buddy server process."""
 
@@ -245,7 +249,7 @@ class BuddyState:
         brain_sha = str(
             (self.index_cfg.get("sources") or {}).get("avd-second-brain", {}).get("pinned_sha", "0000000")
         )
-        sb_dir = second_brain_dir or Path(os.environ.get("AVD_SECOND_BRAIN_PATH") or (ROOT.parent / "avd-second-brain"))
+        sb_dir = second_brain_dir or Path(os.environ.get("AVD_SECOND_BRAIN_PATH") or (ROOT.parent / "avd-ops" / "brain"))
         as_dir = assess_dir or Path(os.environ.get("AVD_ASSESS_PATH") or (ROOT.parent / "avd-assess"))
         default_rem = ROOT / "remediate" if (ROOT / "remediate").is_dir() else (ROOT.parent / "avd-remediate")
         rem_dir = remediate_dir or Path(os.environ.get("AVD_REMEDIATE_PATH") or default_rem)
@@ -344,9 +348,29 @@ class BuddyState:
             "azureMonthlyCapUsd": float(budget_gate.get("monthlyCapUsd", 150.0)),
         }
 
-    def build_artifact(self, kind: str) -> dict[str, Any]:
+    def build_artifact(self, kind: str, *, operator_claim: dict[str, str] | None = None) -> dict[str, Any]:
         """Build a schema-validated, Ghost-Trap-excluded 0-token artifact via shared avd_swarm_mcp core."""
         if kind == "posture":
+            if self.agent_api_url and not self.sim_mode:
+                try:
+                    status, env = self._agent_api_request(
+                        "/api/artifacts/posture",
+                        method="GET",
+                        operator_claim=operator_claim,
+                    )
+                except Exception as exc:
+                    raise Tier2PostureUnavailableError(f"agent_api posture request failed: {exc}") from exc
+                if status != 200 or not isinstance(env, dict):
+                    raise Tier2PostureUnavailableError(f"agent_api posture returned status {status}")
+                if env.get("schemaVersion") != "estate-posture/v1":
+                    raise Tier2PostureUnavailableError(
+                        f"unexpected posture schemaVersion: {env.get('schemaVersion')!r}"
+                    )
+                try:
+                    self.mcp_core.schemas.validate_envelope(env)
+                except Exception as exc:
+                    raise Tier2PostureUnavailableError(f"invalid estate-posture/v1 envelope: {exc}") from exc
+                return env
             res = self.mcp_core.call_tool("avd_posture_get", {"maxRows": 200})
             env = res["structuredContent"]
             if self.mcp_core.vault_dir is None:
@@ -1232,7 +1256,16 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 if art_kind not in ("posture", "plan", "evidence", "deploy", "benchmark"):
                     self._send_json(404, {"error": "artifact-not-found"})
                     return
-                self._send_json(200, state.build_artifact(art_kind), no_store=True)
+                try:
+                    artifact = state.build_artifact(art_kind, operator_claim=principal)
+                except Tier2PostureUnavailableError as exc:
+                    self._send_json(
+                        502,
+                        {"error": "tier2-posture-unavailable", "detail": str(exc)},
+                        no_store=True,
+                    )
+                    return
+                self._send_json(200, artifact, no_store=True)
                 return
 
             if path == "/api/history":

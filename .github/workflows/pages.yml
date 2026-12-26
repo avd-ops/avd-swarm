@@ -1,6 +1,6 @@
 name: pages
 
-# Publishes buddy/app/ (the avd-buddy public demo simulation, docs/buddy-app.md) to GitHub Pages (served at avd-ops.app/assistant/).
+# Publishes buddy/app/ (the AVD Workbench public demo simulation, docs/workbench-spec.md) to GitHub Pages (served at avd-ops.app/workbench/; legacy /assistant/ redirects).
 # Static files and client-side fixtures only; nothing here touches Azure.
 on:
   push:
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Generate avd-buddy icons and stage static site for GitHub Pages subpath
+      - name: Generate AVD Workbench icons and stage static site for GitHub Pages subpath
         run: |
           python3 scripts/build_buddy_icons.py
           rm -rf _site

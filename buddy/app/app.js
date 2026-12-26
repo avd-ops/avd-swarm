@@ -1642,8 +1642,44 @@
     }
   }
 
+  const DISABLE_ROOT_SW_V1 = true;
+
+  function isRootServiceWorkerScope() {
+    try {
+      return new URL("./", window.location.href).pathname === "/";
+    } catch (_err) {
+      return true;
+    }
+  }
+
+  function unregisterRootServiceWorkers() {
+    if (!("serviceWorker" in navigator) || typeof navigator.serviceWorker.getRegistrations !== "function") {
+      return;
+    }
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => {
+        regs.forEach((reg) => {
+          try {
+            const scopePath = new URL(reg.scope, window.location.origin).pathname;
+            if (scopePath === "/") {
+              reg.unregister();
+            }
+          } catch (_err) {
+            // Ignore malformed registration scopes
+          }
+        });
+      })
+      .catch(() => {});
+  }
+
   function registerServiceWorker() {
     if (!("serviceWorker" in navigator) || window.location.protocol === "file:") {
+      return;
+    }
+    // ADR 0055: no root-scoped sw.js in v1 (avoids caching/intercepting /api/* or /.auth/*).
+    if (DISABLE_ROOT_SW_V1 && isRootServiceWorkerScope()) {
+      unregisterRootServiceWorkers();
       return;
     }
     let swUrl = "sw.js";
@@ -1658,7 +1694,7 @@
       }
     }
     navigator.serviceWorker
-      .register(swUrl)
+      .register(swUrl, { scope: "./" })
       .then((reg) => {
         if (reg.waiting) {
           state.waitingServiceWorker = reg.waiting;
