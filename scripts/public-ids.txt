@@ -119,3 +119,7 @@ aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
 22222222-2222-2222-2222-222222222222
 # aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa  synthetic GUID regexVector placeholder
 aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+
+# Foundry P1 deny-reference role GUIDs (adapters/foundry/roles.py, bootstrap_access.py negative checks only)
+# 53ca6127-db72-4b80-b1b0-d745d6d5456d  built-in role: Foundry User (deny-reference only; never granted to hosted agents)
+53ca6127-db72-4b80-b1b0-d745d6d5456d

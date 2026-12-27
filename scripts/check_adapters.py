@@ -193,7 +193,7 @@ def foundry_hardening_errors(name: str, manifest: dict) -> list[str]:
     if h.get("toolbox") or h.get("toolboxes"):
         errors.append("FR24: toolboxes are forbidden in P1")
 
-    # 5. FR14: hosted-agent egress must be Enforced with defaultAction Deny.
+    # 5. FR14: hosted-agent egress must be Enforced with defaultAction Deny (plus HTTPS:443 & GitHub deny on foundry).
     if name == "foundry" or "egress" in h:
         egress = h.get("egress")
         if not isinstance(egress, dict):
@@ -203,14 +203,100 @@ def foundry_hardening_errors(name: str, manifest: dict) -> list[str]:
                 errors.append("FR14: hardening.egress.mode must be 'Enforced'")
             if egress.get("defaultAction") != "Deny":
                 errors.append("FR14: hardening.egress.defaultAction must be 'Deny'")
+            if name == "foundry":
+                if egress.get("protocol") != "https":
+                    errors.append("FR14: foundry hardening.egress.protocol must be 'https'")
+                port = egress.get("port")
+                if isinstance(port, bool) or port != 443:
+                    errors.append("FR14: foundry hardening.egress.port must be integer 443")
+                for flag in ("requirePurpose", "forbidWildcards", "forbidIps", "forbidUrls"):
+                    if egress.get(flag) is not True:
+                        errors.append(f"FR14: foundry hardening.egress.{flag} must be true")
+                denied = egress.get("deniedDestinations")
+                required_denied = {"github.com", "githubusercontent.com", "github.io"}
+                if not isinstance(denied, list) or not required_denied <= {str(d).lower() for d in denied}:
+                    errors.append(
+                        f"FR10: foundry hardening.egress.deniedDestinations must include {sorted(required_denied)}"
+                    )
 
-    # 6. FR9 reuse: conversation/session reuse forbidden, and protocol must be invocations on foundry.
+    # 6. FR9 reuse: conversation/session reuse forbidden, and protocol must be invocations v1.0.0 on foundry.
     if h.get("reuseConversationOrSession") is not False:
         errors.append("FR9: hardening.reuseConversationOrSession must be false")
     if h.get("reuseConversation") or h.get("reuseSession"):
         errors.append("FR9: conversation or session reuse is forbidden")
-    if name == "foundry" and h.get("protocol") != "invocations":
-        errors.append("FR9: foundry hardening.protocol must be 'invocations'")
+    if name == "foundry":
+        if h.get("protocol") != "invocations":
+            errors.append("FR9: foundry hardening.protocol must be 'invocations'")
+        if h.get("protocolVersion") != "1.0.0" or not isinstance(h.get("protocolVersion"), str):
+            errors.append("FR9: foundry hardening.protocolVersion must be quoted string '1.0.0'")
+
+        # 6a. Container resources must use quoted strings (Foundry Go struct rejects numeric YAML/JSON).
+        res = h.get("containerResources")
+        if not isinstance(res, dict):
+            errors.append("hardening.containerResources mapping is required on foundry")
+        else:
+            if res.get("requireQuotedStrings") is not True:
+                errors.append("hardening.containerResources.requireQuotedStrings must be true")
+            cpu = res.get("cpu")
+            memory = res.get("memory")
+            if not isinstance(cpu, str) or cpu not in {"0.25", "0.5", "1", "2"}:
+                errors.append("hardening.containerResources.cpu must be a quoted string in {'0.25','0.5','1','2'}")
+            if not isinstance(memory, str) or memory not in {"0.5Gi", "1Gi", "2Gi", "4Gi"}:
+                errors.append("hardening.containerResources.memory must be a quoted string in {'0.5Gi','1Gi','2Gi','4Gi'}")
+
+        # 6b. Runtime env guards (IMDS/statsbeat crash fixes, content-capture contract, reserved prefixes).
+        runtime_env = h.get("runtimeEnv")
+        if not isinstance(runtime_env, dict):
+            errors.append("hardening.runtimeEnv mapping is required on foundry")
+        else:
+            req = runtime_env.get("required")
+            expected_req = {
+                "OTEL_EXPERIMENTAL_RESOURCE_DETECTORS": "",
+                "APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL": "true",
+                "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT": "false",
+            }
+            if not isinstance(req, dict):
+                errors.append("hardening.runtimeEnv.required mapping is required")
+            else:
+                for rk, rv in expected_req.items():
+                    if rk not in req or not isinstance(req[rk], str) or req[rk] != rv:
+                        errors.append(
+                            f"hardening.runtimeEnv.required.{rk} must be quoted string {rv!r}"
+                        )
+            forbidden_exact = runtime_env.get("forbiddenExact")
+            required_forbidden_exact = {
+                "AZURE_TRACING_GEN_AI_CONTENT_RECORDING_ENABLED",
+                "OTEL_INSTRUMENTATION_GENAI_CONTENT_RECORDING_ENABLED",
+                "APPLICATIONINSIGHTS_CONNECTION_STRING",
+            }
+            if not isinstance(forbidden_exact, list) or not required_forbidden_exact <= set(forbidden_exact):
+                errors.append(
+                    f"hardening.runtimeEnv.forbiddenExact must include {sorted(required_forbidden_exact)}"
+                )
+            forbidden_prefixes = runtime_env.get("forbiddenPrefixes")
+            required_prefixes = {"FOUNDRY_", "AGENT_"}
+            if not isinstance(forbidden_prefixes, list) or not required_prefixes <= set(forbidden_prefixes):
+                errors.append(
+                    f"hardening.runtimeEnv.forbiddenPrefixes must include {sorted(required_prefixes)}"
+                )
+            endpoint_var = runtime_env.get("projectEndpointEnvVar")
+            if (
+                not isinstance(endpoint_var, str)
+                or not endpoint_var.strip()
+                or any(endpoint_var.upper().startswith(p) for p in required_prefixes)
+            ):
+                errors.append(
+                    "hardening.runtimeEnv.projectEndpointEnvVar must be non-empty and not use a forbidden prefix"
+                )
+
+        # 6c. Immutable sha256 image digest pinning (forbid remote_build & mutable tags).
+        pinning = h.get("imagePinning")
+        if not isinstance(pinning, dict):
+            errors.append("hardening.imagePinning mapping is required on foundry")
+        else:
+            for flag in ("requireSha256Digest", "forbidRemoteBuild", "forbidMutableTags"):
+                if pinning.get(flag) is not True:
+                    errors.append(f"hardening.imagePinning.{flag} must be true")
 
     # 7. FR9 trace capture: trace content recording and estate text tracing are forbidden.
     tracing = h.get("tracing")
@@ -277,12 +363,13 @@ def foundry_policy_bicep_errors(root: Path) -> list[str]:
         )
 
     for meta_block in _all_bicep_blocks(body, "metadata"):
-        if "allowedScopeIds" in meta_block or "projectAllowedScopeIds" in meta_block:
-            errors.append(
-                "adapters/foundry/policy-deny.bicep: FR5 forbids metadata-only allowedScopeIds; "
-                "enforce scopes in policyRule"
-            )
-            break
+        for scope_key in ("allowedScopeIds", "allowedAvdScopeIds", "allowedModelScopeIds", "projectAllowedScopeIds"):
+            if scope_key in meta_block:
+                errors.append(
+                    f"adapters/foundry/policy-deny.bicep: FR5 forbids metadata-only {scope_key}; "
+                    "enforce scopes in policyRule"
+                )
+                break
 
     policy_rule = _extract_bicep_block(body, "policyRule")
     if policy_rule is None:
@@ -290,15 +377,21 @@ def foundry_policy_bicep_errors(root: Path) -> list[str]:
     else:
         if "field('id')" not in policy_rule and "field(\\'id\\')" not in policy_rule:
             errors.append("adapters/foundry/policy-deny.bicep: FR5 policyRule must extract scope from field('id')")
-        if "allowedScopeIds" not in policy_rule:
-            errors.append("adapters/foundry/policy-deny.bicep: FR5 policyRule must enforce allowedScopeIds")
-        if "projectAllowedScopeIds" not in policy_rule:
-            errors.append("adapters/foundry/policy-deny.bicep: FR5 policyRule must enforce projectAllowedScopeIds")
+        for scope_token in ("allowedAvdScopeIds", "allowedModelScopeIds", "projectAllowedScopeIds"):
+            if scope_token not in policy_rule:
+                errors.append(f"adapters/foundry/policy-deny.bicep: FR5 policyRule must enforce {scope_token}")
+        if "trim(" not in policy_rule:
+            errors.append("adapters/foundry/policy-deny.bicep: FR5 policyRule must trim() scope entries")
+        if "/resourcegroups/" not in policy_rule.lower():
+            errors.append(
+                "adapters/foundry/policy-deny.bicep: FR5 policyRule must require /resourcegroups/ scope prefix"
+            )
         for required_token in (
             "foundryPrincipalIds",
-            "agentAllowedRoleDefinitionIds",
+            "agentAvdAllowedRoleDefinitionIds",
             "costAgentPrincipalIds",
-            "costAgentAllowedRoleDefinitionIds",
+            "costAgentAvdAllowedRoleDefinitionIds",
+            "modelAllowedRoleDefinitionIds",
             "projectPrincipalIds",
             "projectAllowedRoleDefinitionIds",
         ):
@@ -307,10 +400,10 @@ def foundry_policy_bicep_errors(root: Path) -> list[str]:
                     f"adapters/foundry/policy-deny.bicep: FR5 policyRule missing per-identity enforcement token {required_token!r}"
                 )
 
-    agent_block = _extract_bicep_block(body, "agentAllowedRoleDefinitionIds")
+    agent_block = _extract_bicep_block(body, "agentAvdAllowedRoleDefinitionIds")
     if agent_block and "costManagementReaderRoleGuid" in agent_block:
         errors.append(
-            "adapters/foundry/policy-deny.bicep: FR5 general agentAllowedRoleDefinitionIds must not include costManagementReaderRoleGuid"
+            "adapters/foundry/policy-deny.bicep: FR5 general agentAvdAllowedRoleDefinitionIds must not include costManagementReaderRoleGuid"
         )
     project_block = _extract_bicep_block(body, "projectAllowedRoleDefinitionIds")
     if project_block:

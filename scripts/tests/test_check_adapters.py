@@ -263,19 +263,19 @@ class FoundryHardening(unittest.TestCase):
     def test_fr5_policy_deny_bicep_enforces_scope_and_role_allowlist(self):
         self.assertEqual(check_adapters.foundry_policy_bicep_errors(ROOT), [])
 
-        # 1. Metadata-only allowedScopeIds (removed from policyRule / placed in metadata)
+        # 1. Metadata-only allowedAvdScopeIds (removed from policyRule / placed in metadata)
         tmp = self.copy_repo()
         bicep = tmp / "adapters/foundry/policy-deny.bicep"
         text_orig = bicep.read_text(encoding="utf-8")
         bicep.write_text(
             text_orig.replace(
                 "    notScopes: []",
-                "    notScopes: []\n    metadata: {\n      allowedScopeIds: allowedScopeIds\n    }",
+                "    notScopes: []\n    metadata: {\n      allowedAvdScopeIds: allowedAvdScopeIds\n    }",
             ),
             encoding="utf-8",
         )
         errors = check_adapters.foundry_policy_bicep_errors(tmp)
-        self.assertTrue(any("metadata-only allowedScopeIds" in e for e in errors), errors)
+        self.assertTrue(any("metadata-only allowedAvdScopeIds" in e for e in errors), errors)
 
         # 2. Missing field('id') scope extraction in policyRule
         tmp2 = self.copy_repo()
@@ -310,16 +310,67 @@ class FoundryHardening(unittest.TestCase):
         errors4 = check_adapters.check(tmp4)
         self.assertTrue(any("b7e6dc6d-f1e8-4753-8033-0f276bb0955b" in e for e in errors4), errors4)
 
-        # 5. Missing costAgentPrincipalIds / projectPrincipalIds per-identity restriction in policyRule
+        # 5. Missing costAgentPrincipalIds / projectPrincipalIds / allowedModelScopeIds restriction in policyRule
         tmp5 = self.copy_repo()
         bicep5 = tmp5 / "adapters/foundry/policy-deny.bicep"
         bicep5.write_text(
-            text_orig.replace("costAgentPrincipalIds", "otherIds").replace("projectPrincipalIds", "otherProjIds"),
+            text_orig.replace("costAgentPrincipalIds", "otherIds")
+            .replace("projectPrincipalIds", "otherProjIds")
+            .replace("allowedModelScopeIds", "otherModelScopes"),
             encoding="utf-8",
         )
         errors5 = check_adapters.foundry_policy_bicep_errors(tmp5)
         self.assertTrue(any("costAgentPrincipalIds" in e for e in errors5), errors5)
         self.assertTrue(any("projectPrincipalIds" in e for e in errors5), errors5)
+        self.assertTrue(any("allowedModelScopeIds" in e for e in errors5), errors5)
+
+    def test_runtime_env_resources_pinning_and_egress_guards(self):
+        # Numeric cpu/memory rejected
+        bad_res = dict(FOUNDRY_GOOD["hardening"]["containerResources"], cpu=0.5)
+        errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(containerResources=bad_res))
+        self.assertTrue(any("containerResources.cpu" in e for e in errors), errors)
+
+        bad_mem = dict(FOUNDRY_GOOD["hardening"]["containerResources"], memory=1)
+        errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(containerResources=bad_mem))
+        self.assertTrue(any("containerResources.memory" in e for e in errors), errors)
+
+        # Unquoted YAML boolean false parsed as bool rejected
+        bad_env = copy.deepcopy(FOUNDRY_GOOD["hardening"]["runtimeEnv"])
+        bad_env["required"]["OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"] = False
+        errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(runtimeEnv=bad_env))
+        self.assertTrue(any("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT" in e for e in errors), errors)
+
+        # Missing IMDS / statsbeat vars rejected
+        bad_env2 = copy.deepcopy(FOUNDRY_GOOD["hardening"]["runtimeEnv"])
+        bad_env2["required"].pop("APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL")
+        errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(runtimeEnv=bad_env2))
+        self.assertTrue(any("APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL" in e for e in errors), errors)
+
+        # Missing forbiddenExact conflict var rejected
+        bad_env3 = copy.deepcopy(FOUNDRY_GOOD["hardening"]["runtimeEnv"])
+        bad_env3["forbiddenExact"].remove("OTEL_INSTRUMENTATION_GENAI_CONTENT_RECORDING_ENABLED")
+        errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(runtimeEnv=bad_env3))
+        self.assertTrue(any("forbiddenExact" in e for e in errors), errors)
+
+        # Reserved FOUNDRY_ prefix in projectEndpointEnvVar rejected
+        bad_env4 = copy.deepcopy(FOUNDRY_GOOD["hardening"]["runtimeEnv"])
+        bad_env4["projectEndpointEnvVar"] = "FOUNDRY_PROJECT_ENDPOINT"
+        errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(runtimeEnv=bad_env4))
+        self.assertTrue(any("projectEndpointEnvVar" in e for e in errors), errors)
+
+        # Remote build allowed rejected
+        bad_pin = dict(FOUNDRY_GOOD["hardening"]["imagePinning"], forbidRemoteBuild=False)
+        errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(imagePinning=bad_pin))
+        self.assertTrue(any("forbidRemoteBuild" in e for e in errors), errors)
+
+        # Missing denied GitHub suffix or boolean port rejected
+        bad_egress = dict(FOUNDRY_GOOD["hardening"]["egress"], deniedDestinations=["github.com"])
+        errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(egress=bad_egress))
+        self.assertTrue(any("deniedDestinations" in e for e in errors), errors)
+
+        bad_port = dict(FOUNDRY_GOOD["hardening"]["egress"], port=True)
+        errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(egress=bad_port))
+        self.assertTrue(any("egress.port" in e for e in errors), errors)
 
     def test_gateway_foundry_claude_is_fail_closed_and_azure_openai_is_priced(self):
         book = PriceBook.load(ROOT / "governance/model-prices.yml")
