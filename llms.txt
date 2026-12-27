@@ -1,0 +1,52 @@
+# avd-swarm: Desktop DevOps execution and AVD Workbench
+
+> Agent-based Desktop DevOps execution plane, AVD Workbench UI (`buddy/`), `avd-swarm-mcp` server (`mcp_server/`), and folded read-only diagnostics (`remediate/`) for Azure Virtual Desktop, Windows 365, and Microsoft Intune.
+
+Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desktop. Personal community research project, provided "as is" under the MIT License without warranty of any kind, not for production use, and not affiliated with, endorsed by, or supported by the author's employer or Microsoft. Agents read freely and propose plans; no write path runs in this public repo, and no cloud or model spend occurs without explicit human approval.
+
+## Architecture and specs
+
+- [README](README.md): Overview, build order, lab S1a spike, and sibling repo connections
+- [Platform spec](docs/spec.md): End-to-end architecture for coordinator/specialist agents, plans, and human approval gates
+- [AVD Workbench spec](docs/workbench-spec.md): Single-pane-of-glass operations workbench design (`buddy/app/`)
+- [avd-swarm-mcp spec](docs/mcp-server-spec.md): Dual-mode MCP server and harness integration specification
+- [Workbench parity checklist](docs/workbench-parity-checklist.md): Phase 1 release gates, byte budgets, and parity verification
+- [Core and adapters](docs/core-and-adapters.md): Open-source core boundaries and optional adapters
+- [Governance](docs/governance.md): Approval gate, protected paths, kill switch, and watchdog rules
+- [Outside observer spec](docs/outside-observer-spec.md): Independent failsafe observer watching change workflows and security signals
+- [Spend guard](docs/spend.md): Token and Azure sandbox spend caps, estimates, and teardown guarantees
+- [Standing cost ledger](docs/standing-cost-ledger.json): Machine-readable standing cost ceiling ledger for hosted components
+- [Identities](docs/identities.md): Read, plan, approve, and workload identity boundaries
+- [Recovery](docs/recovery.md): Recovery drills and failover design
+
+## Workbench, remediate, and MCP
+
+- [AVD Workbench README](buddy/README.md): Static demo (`avd-ops.app/workbench/`) and Container App hosting under `buddy/`
+- [AVD Workbench shell](buddy/app/index.html): Zero-build installable Workbench HTML entry point
+- [Buddy app guide](docs/buddy-app.md): PWA behavior, simulation mode, and Easy Auth relay
+- [Remediate README](remediate/README.md): Folded `avd-remediate` 5-step diagnostics portal, `C24` probes, and remediation playbooks
+- [Remediate spec](remediate/docs/spec.md): Architecture for host-level telemetry collection and human-approved remediation plans
+- [Playbook catalog](remediate/playbooks/catalog.json): Deterministic diagnostic playbook definitions
+- [Python package manifest](pyproject.toml): `avd-swarm-mcp` package metadata and pinned runtime dependencies
+
+## Contracts and catalog
+
+- [Contract pins](contracts/PINS.json): Pinned upstream `avd-assess` contract manifest and commit metadata
+- [C26 bindings](contracts/c26-bindings.json): Contract `C26` agent and workbench bindings
+- [Cloud environments](contracts/cloud-environments.json): Supported Azure cloud environment metadata
+- [Fact register](contracts/fact-register.json): Pinned `C15` fact register for `C11`/`C12` cited evidence
+- [Envelope schema](contracts/artifacts/envelope.v1.schema.json): Layer 0 artifact envelope schema (`v1`)
+- [Estate posture schema](contracts/artifacts/estate-posture.v1.schema.json): Estate posture artifact schema (`v1`)
+- [Plan gate inspector schema](contracts/artifacts/plan-gate-inspector.v1.schema.json): Plan-gate inspector artifact schema (`v1`)
+- [Deploy blueprint schema](contracts/artifacts/deploy-blueprint.v1.schema.json): Deploy blueprint artifact schema (`v1`)
+- [Action catalog](catalog/actions/README.md): Precondition-checked host action definitions
+- [KQL catalog](catalog/kql/catalog.yml): Allowlisted Azure Monitor / Log Analytics KQL queries
+
+## Operations and spikes
+
+- [Spend guard CLI](spend/README.md): Local spend run open, cap enforcement, and teardown closure
+- [S1a spike runbook](docs/spikes/s1a.md): Spend-capped S1a lab validation walkthrough
+- [S1a spike entrypoint](spikes/s1a/Invoke-Spike.ps1): End-to-end S1a spike PowerShell runner
+- [Changelog](CHANGELOG.md): Release history and merged change log
+- [Security](SECURITY.md): Security policy and vulnerability reporting
+- [License](LICENSE): MIT License
