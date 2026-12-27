@@ -115,6 +115,28 @@ class WorkbenchPhase1StaticTests(unittest.TestCase):
         self.assertIn('id="setting-font"', html)
         self.assertIn("prignano.ai", html)
 
+    def test_option_a_header_icon_tools_and_mobile_only_menu(self) -> None:
+        html = (ROOT / "buddy/app/index.html").read_text(encoding="utf-8")
+        self.assertIn("wb-top-tools", html)
+        self.assertIn('id="wb-rail-toggle"', html)
+        self.assertIn('id="wb-settings-btn"', html)
+        self.assertIn('id="menu-devmode-btn"', html)
+        self.assertIn("wb-mobile-only", html)
+        self.assertIn('data-cmd="nav:settings"', html)
+        self.assertNotIn('<a href="deploy/" class="menu-item">', html)
+
+        css = (ROOT / "buddy/app/app.css").read_text(encoding="utf-8")
+        self.assertIn(".wb-icon-btn", css)
+        self.assertIn(".wb-mobile-only", css)
+        self.assertIn('html[data-dev="on"] .dev-id', css)
+        css_nc = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+        self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b", css_nc), "Raw hex found in app.css")
+
+        app_js = (ROOT / "buddy/app/app.js").read_text(encoding="utf-8")
+        self.assertIn('ev.key !== "Escape"', app_js)
+        self.assertNotIn("menuDevBtn.textContent", app_js)
+        self.assertIn('brandBtn.addEventListener("click", () => showScreen("chat"))', app_js)
+
     def test_hardened_dockerfile_and_bicep_invariants(self) -> None:
         dockerfile = (ROOT / "buddy/Dockerfile").read_text(encoding="utf-8")
         self.assertIn("FROM gcr.io/distroless/python3-debian13:nonroot", dockerfile)

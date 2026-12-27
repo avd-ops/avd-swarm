@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="assets/avd-ops.css">
   <link rel="stylesheet" href="assets/avd-ops-shell.css">
   <link rel="stylesheet" href="assets/adopter-palettes.css">
-  <link rel="stylesheet" href="app.css?v=12">
+  <link rel="stylesheet" href="app.css?v=14">
   <script src="assets/theme.js"></script>
 </head>
 <body class="buddy-body">
@@ -36,83 +36,121 @@
 
   <!-- Top Layer 0 Safety, Scope & Binding-Cap Bar -->
   <header class="buddy-top wb-top" role="banner">
-    <button type="button" id="brand-settings-btn" class="buddy-brand-btn" aria-label="AVD Workbench, open settings">
-      <img src="assets/brand/mark.svg" alt="" class="buddy-avatar" width="32" height="32">
-      <span class="buddy-title">AVD Workbench</span>
-    </button>
-
-    <span id="wb-env-badge" class="wb-scope-pill" title="Active environment scope">Env: demo-eus2</span>
-
-    <button type="button" id="switch-pill" class="switch-pill pos-run" aria-label="Kill switch position: run. Open status">
-      <span class="switch-dot" aria-hidden="true"></span>
-      <span class="switch-label">Switch: <strong id="switch-pill-text">Run</strong></span>
-    </button>
-
-    <span id="wb-binding-cap" class="wb-cap-pill" title="Binding remaining LLM allowance and Azure budgetGate caps">Cap: $0.25 mode · AZ $20/$150</span>
-
-    <button type="button" id="wb-cmdk-btn" class="wb-top-btn" command="show-modal" commandfor="command-palette" aria-label="Open command palette (Ctrl+K)">Search</button>
-
-    <button type="button" id="wb-artifacts-toggle" class="wb-top-btn wb-art-toggle" aria-expanded="false" aria-controls="artifact-pane" aria-label="Toggle live artifacts pane">Artifacts</button>
-
-    <details id="mode-pill-wrap" class="header-mode-pill">
-      <summary class="switch-pill mode-pill" aria-label="Assistant mode: Chief of Staff">
-        <span class="mode-dot" aria-hidden="true"></span>
-        <span class="switch-label"><strong id="mode-pill-text">Chief of Staff</strong></span>
-      </summary>
-      <div class="buddy-dropdown mode-dropdown" role="menu" aria-label="Choose assistant mode">
-        <button type="button" class="menu-item" data-mode="chief_of_staff" aria-pressed="true">Chief of Staff</button>
-        <button type="button" class="menu-item" data-mode="red_team" aria-pressed="false">Red Team</button>
-        <button type="button" class="menu-item" data-mode="guru" aria-pressed="false">Guru</button>
-        <button type="button" class="menu-item" data-mode="buddy" aria-pressed="false">Buddy</button>
-      </div>
-    </details>
-
-    <details id="sim-bar" class="header-sim-pill" aria-label="Public demo simulation controls" hidden>
-      <summary class="header-pill-btn">Sim</summary>
-      <div class="header-install-pop">
-        <div class="sim-actions" role="group" aria-label="Demo scenario presets">
-          <button type="button" class="sim-chip" data-preset="idle-hosts">Idle hosts</button>
-          <button type="button" class="sim-chip" data-preset="drain-host">Plan card</button>
-          <button type="button" class="sim-chip" data-preset="deploy-failed">Failed deploy</button>
-          <button type="button" class="sim-chip" data-preset="security-finding">Defender alert</button>
-        </div>
-        <div class="sim-actions" role="group" aria-label="Demo switch and network states">
-          <button type="button" class="sim-chip" data-sim-switch="run">Run</button>
-          <button type="button" class="sim-chip" data-sim-switch="halt-actions">Halt actions</button>
-          <button type="button" class="sim-chip" data-sim-switch="halt-agents">Halt agents</button>
-          <button type="button" class="sim-chip" data-sim-switch="halt-all">Halt all</button>
-          <button type="button" class="sim-chip" id="sim-offline-toggle" aria-pressed="false">Offline</button>
-        </div>
-      </div>
-    </details>
-
-    <details id="install-hint" class="header-install-pill" hidden>
-      <summary class="header-pill-btn">Install</summary>
-      <div class="header-install-pop">
-        <p id="install-hint-body" class="install-hint-body">
-          Install AVD Workbench as a full-screen app. Only the app shell is cached; estate records stay on the server.
-        </p>
-        <div class="install-hint-actions">
-          <button type="button" id="install-pwa-btn" class="cta" hidden>Install app</button>
-          <button type="button" id="dismiss-install-btn" class="buddy-small-btn" aria-label="Dismiss install hint">Dismiss</button>
-        </div>
-      </div>
-    </details>
-
-    <div class="buddy-menu-wrap">
-      <button type="button" id="menu-btn" class="buddy-icon-btn" aria-expanded="false" aria-controls="top-menu" aria-label="Open menu">
-        Menu
+    <div class="wb-top-brand">
+      <button type="button" id="wb-rail-toggle" class="wb-icon-btn wb-mobile-only" aria-expanded="false" aria-controls="history-panel" aria-label="Open missions and inbox" title="Missions &amp; inbox">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2"/>
+          <line x1="9" y1="4" x2="9" y2="20"/>
+        </svg>
       </button>
-      <nav id="top-menu" class="buddy-dropdown" aria-label="App menu" hidden>
-        <button type="button" data-nav="chat" class="menu-item">Command thread</button>
-        <button type="button" data-nav="history" class="menu-item">Missions &amp; inbox</button>
-        <button type="button" data-nav="status" class="menu-item">Status &amp; switch</button>
-        <a href="deploy/" class="menu-item">Deploy stepper</a>
-        <button type="button" data-nav="settings" class="menu-item">Settings</button>
-        <button type="button" id="menu-install-btn" class="menu-item">Install app</button>
-        <button type="button" id="menu-devmode-btn" class="menu-item" aria-pressed="false">Dev Mode: Off</button>
-        <button type="button" id="menu-signout-btn" class="menu-item menu-danger">Sign out</button>
-      </nav>
+      <button type="button" id="brand-settings-btn" class="buddy-brand-btn" aria-label="AVD Workbench, return to command thread" title="Return to command thread">
+        <img src="assets/brand/mark.svg" alt="" class="buddy-avatar" width="32" height="32">
+        <span class="buddy-title">AVD Workbench</span>
+      </button>
+      <span id="wb-env-badge" class="wb-scope-pill" title="Active environment scope">Env: demo-eus2</span>
+    </div>
+
+    <div class="wb-top-status">
+      <button type="button" id="switch-pill" class="switch-pill pos-run" aria-label="Kill switch position: run. Open status">
+        <span class="switch-dot" aria-hidden="true"></span>
+        <span class="switch-label">Switch: <strong id="switch-pill-text">Run</strong></span>
+      </button>
+
+      <span id="wb-binding-cap" class="wb-cap-pill" title="Binding remaining LLM allowance and Azure budgetGate caps">Cap: $0.25 mode · AZ $20/$150</span>
+
+      <details id="mode-pill-wrap" class="header-mode-pill">
+        <summary class="switch-pill mode-pill" aria-label="Assistant mode: Chief of Staff">
+          <span class="mode-dot" aria-hidden="true"></span>
+          <span class="switch-label"><strong id="mode-pill-text">Chief of Staff</strong></span>
+        </summary>
+        <div class="buddy-dropdown mode-dropdown" role="menu" aria-label="Choose assistant mode">
+          <button type="button" class="menu-item" data-mode="chief_of_staff" aria-pressed="true">Chief of Staff</button>
+          <button type="button" class="menu-item" data-mode="red_team" aria-pressed="false">Red Team</button>
+          <button type="button" class="menu-item" data-mode="guru" aria-pressed="false">Guru</button>
+          <button type="button" class="menu-item" data-mode="buddy" aria-pressed="false">Buddy</button>
+        </div>
+      </details>
+
+      <details id="sim-bar" class="header-sim-pill" aria-label="Public demo simulation controls" hidden>
+        <summary class="header-pill-btn">Sim</summary>
+        <div class="header-install-pop">
+          <div class="sim-actions" role="group" aria-label="Demo scenario presets">
+            <button type="button" class="sim-chip" data-preset="idle-hosts">Idle hosts</button>
+            <button type="button" class="sim-chip" data-preset="drain-host">Plan card</button>
+            <button type="button" class="sim-chip" data-preset="deploy-failed">Failed deploy</button>
+            <button type="button" class="sim-chip" data-preset="security-finding">Defender alert</button>
+          </div>
+          <div class="sim-actions" role="group" aria-label="Demo switch and network states">
+            <button type="button" class="sim-chip" data-sim-switch="run">Run</button>
+            <button type="button" class="sim-chip" data-sim-switch="halt-actions">Halt actions</button>
+            <button type="button" class="sim-chip" data-sim-switch="halt-agents">Halt agents</button>
+            <button type="button" class="sim-chip" data-sim-switch="halt-all">Halt all</button>
+            <button type="button" class="sim-chip" id="sim-offline-toggle" aria-pressed="false">Offline</button>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <div class="wb-top-tools" role="group" aria-label="Workbench tools">
+      <button type="button" id="wb-cmdk-btn" class="wb-icon-btn" command="show-modal" commandfor="command-palette" aria-label="Open command palette (Ctrl+K)" title="Command palette (Ctrl+K)">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"/>
+          <line x1="20" y1="20" x2="16.2" y2="16.2"/>
+        </svg>
+      </button>
+
+      <button type="button" id="wb-artifacts-toggle" class="wb-icon-btn wb-art-toggle" aria-expanded="false" aria-controls="artifact-pane" aria-label="Toggle live artifacts pane" title="Live artifacts">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2"/>
+          <line x1="15" y1="4" x2="15" y2="20"/>
+        </svg>
+      </button>
+
+      <button type="button" id="menu-devmode-btn" class="wb-icon-btn wb-dev-btn" aria-pressed="false" aria-label="Developer mode: Off (show contract and decision IDs)" title="Developer mode: Off">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="8 7 3 12 8 17"/>
+          <polyline points="16 7 21 12 16 17"/>
+          <line x1="14" y1="5" x2="10" y2="19"/>
+        </svg>
+      </button>
+
+      <button type="button" id="wb-settings-btn" class="wb-icon-btn" data-nav="settings" aria-label="Open settings" title="Settings">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
+
+      <details id="install-hint" class="header-install-pill" hidden>
+        <summary class="header-pill-btn">Install</summary>
+        <div class="header-install-pop">
+          <p id="install-hint-body" class="install-hint-body">
+            Install AVD Workbench as a full-screen app. Only the app shell is cached; estate records stay on the server.
+          </p>
+          <div class="install-hint-actions">
+            <button type="button" id="install-pwa-btn" class="cta" hidden>Install app</button>
+            <button type="button" id="dismiss-install-btn" class="buddy-small-btn" aria-label="Dismiss install hint">Dismiss</button>
+          </div>
+        </div>
+      </details>
+
+      <div class="buddy-menu-wrap wb-mobile-only">
+        <button type="button" id="menu-btn" class="wb-icon-btn" aria-expanded="false" aria-controls="top-menu" aria-label="More actions" title="More actions">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+            <circle cx="12" cy="5" r="1.8"/>
+            <circle cx="12" cy="12" r="1.8"/>
+            <circle cx="12" cy="19" r="1.8"/>
+          </svg>
+        </button>
+        <nav id="top-menu" class="buddy-dropdown" aria-label="More actions" hidden>
+          <button type="button" data-nav="chat" class="menu-item">Command thread</button>
+          <button type="button" data-nav="history" class="menu-item">Missions &amp; inbox</button>
+          <button type="button" data-nav="status" class="menu-item">Status &amp; switch</button>
+          <button type="button" data-nav="settings" class="menu-item">Settings</button>
+          <button type="button" id="menu-install-btn" class="menu-item">Install app</button>
+          <button type="button" id="menu-signout-btn" class="menu-item menu-danger">Sign out</button>
+        </nav>
+      </div>
     </div>
   </header>
 
@@ -483,7 +521,9 @@
       </div>
 
       <div id="panel-deploy" class="wb-tabpanel" role="tabpanel" aria-labelledby="tab-deploy" hidden>
-        <div id="wb-deploy-body" class="wb-panel-inner"></div>
+        <div id="wb-deploy-body" class="wb-panel-inner">
+          <a href="deploy/" class="buddy-small-btn wb-route-link">Open FederalAVD deploy stepper</a>
+        </div>
       </div>
 
       <div id="panel-benchmark" class="wb-tabpanel" role="tabpanel" aria-labelledby="tab-benchmark" hidden>
@@ -512,6 +552,7 @@
       <li><button type="button" class="wb-cmd-item" data-cmd="slash:/cost">Run /cost (0 tokens)</button></li>
       <li><button type="button" class="wb-cmd-item" data-cmd="slash:/why">Run /why (0 tokens)</button></li>
       <li><button type="button" class="wb-cmd-item" data-cmd="nav:status">Open Status &amp; kill switch</button></li>
+      <li><button type="button" class="wb-cmd-item" data-cmd="nav:settings">Open Settings</button></li>
     </ul>
   </dialog>
 
@@ -523,7 +564,7 @@
   </footer>
 
   <script src="fixtures.js"></script>
-  <script src="app.js?v=12"></script>
-  <script src="workbench.js?v=3"></script>
+  <script src="app.js?v=13"></script>
+  <script src="workbench.js?v=4"></script>
 </body>
 </html>

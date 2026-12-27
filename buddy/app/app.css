@@ -183,6 +183,7 @@ body.buddy-body {
   padding: 0 var(--space-3);
   font: 500 0.9rem var(--body);
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
 }
 .menu-item:hover {
@@ -1320,7 +1321,62 @@ body.buddy-body {
 
 .wb-top {
   flex-wrap: wrap;
+  justify-content: flex-start;
   gap: var(--space-2);
+}
+
+.wb-top-brand,
+.wb-top-status,
+.wb-top-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.wb-top-brand {
+  min-width: 0;
+  flex: none;
+}
+
+.wb-top-status {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.wb-top-tools {
+  margin-left: auto;
+  gap: var(--space-1);
+  flex: none;
+}
+
+.wb-icon-btn {
+  width: var(--tap);
+  height: var(--tap);
+  min-width: var(--tap);
+  min-height: var(--tap);
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid var(--shell-line);
+  background: transparent;
+  color: var(--shell-fg);
+  cursor: pointer;
+  flex: none;
+}
+.wb-icon-btn:hover {
+  background: var(--shell-hover);
+}
+.wb-icon-btn[aria-pressed="true"],
+.wb-icon-btn[aria-current="page"] {
+  background: var(--shell-hover);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.wb-icon-btn svg {
+  width: 20px;
+  height: 20px;
+  display: block;
 }
 
 .wb-scope-pill,
@@ -1355,7 +1411,8 @@ body.buddy-body {
   color: var(--muted);
   font: 500 0.75rem var(--mono);
 }
-html[data-devmode="on"] .dev-id {
+html[data-devmode="on"] .dev-id,
+html[data-dev="on"] .dev-id {
   display: inline;
 }
 
@@ -1489,14 +1546,14 @@ html[data-devmode="on"] .dev-id {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3) 0;
+  padding: var(--space-1) var(--space-2) 0;
   border-bottom: 1px solid var(--line);
 }
 .wb-tablist {
   display: flex;
   overflow-x: auto;
   scrollbar-width: none;
-  gap: 0.15rem;
+  gap: 0.1rem;
   flex: 1;
   min-width: 0;
 }
@@ -1507,11 +1564,11 @@ html[data-devmode="on"] .dev-id {
   position: relative;
   flex: none;
   min-height: var(--tap);
-  padding: 0 var(--space-2);
+  padding: 0 0.35rem;
   border: 0;
   background: transparent;
   color: var(--muted);
-  font: 600 0.82rem var(--body);
+  font: 600 0.78rem var(--body);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -1664,7 +1721,7 @@ dialog.wb-dialog::backdrop {
 }
 
 /* Breakpoints: 390 / 768 / 1024 / 1200 px (workbench-spec.md section 2) */
-@media (max-width: 1180px) {
+@media (max-width: 1240px) {
   .wb-cap-pill {
     display: none;
   }
@@ -1678,6 +1735,9 @@ dialog.wb-dialog::backdrop {
 }
 
 @media (min-width: 768px) {
+  .wb-mobile-only {
+    display: none;
+  }
   .wb-workspace {
     grid-template-columns: 15rem minmax(0, 1fr);
   }
@@ -1705,10 +1765,10 @@ dialog.wb-dialog::backdrop {
 
 @media (min-width: 1024px) {
   .wb-workspace {
-    grid-template-columns: 13.75rem minmax(0, 1fr) 21.25rem;
+    grid-template-columns: 13.75rem minmax(0, 1fr) 23.5rem;
   }
   .wb-workspace.history-collapsed {
-    grid-template-columns: 2.75rem minmax(0, 1fr) 21.25rem;
+    grid-template-columns: 2.75rem minmax(0, 1fr) 23.5rem;
   }
   .wb-right-pane {
     position: static;
@@ -1725,10 +1785,10 @@ dialog.wb-dialog::backdrop {
 
 @media (min-width: 1200px) {
   .wb-workspace {
-    grid-template-columns: 16.25rem minmax(0, 1fr) 23.75rem;
+    grid-template-columns: 16.25rem minmax(0, 1fr) 25rem;
   }
   .wb-workspace.history-collapsed {
-    grid-template-columns: 2.75rem minmax(0, 1fr) 23.75rem;
+    grid-template-columns: 2.75rem minmax(0, 1fr) 25rem;
   }
 }
 
