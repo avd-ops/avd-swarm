@@ -216,6 +216,26 @@ class FoundryReaperTests(unittest.TestCase):
             handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/")
         ctx.exception.close()
 
+    def test_token_audience_exact_hostname_allowlist(self):
+        self.assertEqual(
+            foundry_reaper._token_audience_for("https://management.azure.com"),
+            "https://management.azure.com",
+        )
+        self.assertEqual(
+            foundry_reaper._token_audience_for("https://management.usgovcloudapi.net"),
+            "https://management.usgovcloudapi.net",
+        )
+        for url in (
+            "https://evil-management.azure.com",
+            "https://evil-management.usgovcloudapi.net",
+            "https://myaccount.services.ai.azure.com/api/projects/p1",
+        ):
+            self.assertEqual(
+                foundry_reaper._token_audience_for(url),
+                foundry_reaper.FOUNDRY_TOKEN_RESOURCE,
+                url,
+            )
+
 
 class FoundryWatchdogTests(unittest.TestCase):
     def test_clean_dataplane_passes_with_routines_disabled_by_default(self):

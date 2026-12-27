@@ -57,11 +57,15 @@ def _validate_segment(value: object, field: str) -> str:
     return value
 
 
+_ARM_AUDIENCES = {
+    "management.azure.com": "https://management.azure.com",
+    "management.usgovcloudapi.net": "https://management.usgovcloudapi.net",
+}
+
+
 def _token_audience_for(endpoint: str) -> str:
-    host = urllib.parse.urlsplit(endpoint).netloc.lower()
-    if host.endswith("management.azure.com") or host.endswith("management.usgovcloudapi.net"):
-        return f"https://{host}"
-    return FOUNDRY_TOKEN_RESOURCE
+    host = (urllib.parse.urlsplit(endpoint).hostname or "").lower()
+    return _ARM_AUDIENCES.get(host, FOUNDRY_TOKEN_RESOURCE)
 
 
 def _default_send(method: str, url: str, headers: dict[str, str], timeout: int = 30) -> bytes:
