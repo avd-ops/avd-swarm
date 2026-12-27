@@ -1,0 +1,240 @@
+{
+  "schema": "federalavd-schema-snapshot/v1",
+  "source": "https://github.com/Azure/FederalAVD",
+  "ref": "83fd7b29e25311a0761f48c06b45209946de55cf",
+  "anfPoolSizeTiBDefault": 4,
+  "templates": {
+    "networking": {
+      "path": "deployments/networking/networking.json",
+      "totalParams": 43,
+      "requiredParams": [],
+      "secureStringParams": [],
+      "identitySolutionAllowed": [],
+      "allowedValues": {
+        "defaultRouting": [
+          "default",
+          "nva",
+          "nat"
+        ]
+      },
+      "tagParamShape": "flat",
+      "billedDefaults": {
+        "defaultRouting": "nat",
+        "deployDDoSNetworkProtection": false,
+        "virtualNetworkGatewayOnHub": false
+      },
+      "outputs": [
+        "privateDnsZoneResourceIds",
+        "subnetResourceIds",
+        "vnetResourceId"
+      ]
+    },
+    "sharedServices": {
+      "path": "deployments/sharedServices/sharedServices.json",
+      "totalParams": 58,
+      "requiredParams": [],
+      "secureStringParams": [
+        "domainJoinUserPassword",
+        "domainJoinUserPrincipalName",
+        "virtualMachineAdminPassword",
+        "virtualMachineAdminUserName"
+      ],
+      "identitySolutionAllowed": [],
+      "allowedValues": {},
+      "tagParamShape": "scoped-resourceGroups",
+      "billedDefaults": {
+        "keyVaultEnablePurgeProtection": true,
+        "keyVaultRetentionInDays": 90
+      },
+      "outputs": [
+        "avdControlPlaneResourceGroupName",
+        "avdControlPlaneResourceGroupResourceId",
+        "avdInsightsDataCollectionRuleResourceId",
+        "avdWorkspaceResourceId",
+        "azureMonitorPrivateLinkScopeResourceId",
+        "dataCollectionEndpointResourceId",
+        "fslogixBackupPolicyName",
+        "fslogixBackupPolicyResourceId",
+        "fslogixBackupVaultResourceId",
+        "globalFeedPrivateEndpointResourceId",
+        "globalFeedWorkspaceResourceId",
+        "keyVaultResourceId",
+        "logAnalyticsWorkspaceName",
+        "logAnalyticsWorkspaceResourceId",
+        "monitoringResourceGroupName",
+        "resourceGroupName",
+        "workspaceFeedPrivateEndpointResourceId"
+      ]
+    },
+    "hostpoolPoc": {
+      "path": "deployments/hostpoolPoc/hostpoolPoc.json",
+      "totalParams": 17,
+      "requiredParams": [
+        "appGroupSecurityGroups",
+        "identifier",
+        "virtualMachineAdminPassword",
+        "virtualMachineAdminUserName",
+        "virtualMachineNamePrefix"
+      ],
+      "secureStringParams": [
+        "virtualMachineAdminPassword",
+        "virtualMachineAdminUserName"
+      ],
+      "identitySolutionAllowed": [],
+      "allowedValues": {},
+      "tagParamShape": "scoped-resourceGroups",
+      "billedDefaults": {
+        "deployFSLogixStorage": true,
+        "enableMonitoring": false,
+        "virtualMachineSize": "Standard_D4ads_v5"
+      },
+      "outputs": [
+        "avdInsightsDataCollectionRuleResourceId",
+        "dataCollectionEndpointResourceId",
+        "fslogixLocalOfficeStorageAccountResourceIds",
+        "fslogixLocalProfileStorageAccountResourceIds",
+        "hostPoolResourceId",
+        "hostResourceGroupId",
+        "logAnalyticsWorkspaceResourceId",
+        "sessionHostSubnetResourceId",
+        "virtualMachineNames",
+        "virtualNetworkResourceId",
+        "workspaceResourceId"
+      ]
+    },
+    "hostpool": {
+      "path": "deployments/hostpools/hostpool.json",
+      "totalParams": 159,
+      "requiredParams": [
+        "identifier",
+        "identitySolution",
+        "virtualMachineNamePrefix",
+        "virtualMachineSubnetResourceId"
+      ],
+      "secureStringParams": [
+        "domainJoinUserPassword",
+        "domainJoinUserPrincipalName",
+        "virtualMachineAdminPassword",
+        "virtualMachineAdminUserName"
+      ],
+      "identitySolutionAllowed": [
+        "ActiveDirectoryDomainServices",
+        "EntraDomainServices",
+        "EntraKerberos-Hybrid",
+        "EntraKerberos-CloudOnly",
+        "EntraId"
+      ],
+      "allowedValues": {
+        "keyManagementDisks": [
+          "PlatformManaged",
+          "CustomerManaged",
+          "CustomerManagedHSM",
+          "PlatformManagedAndCustomerManaged",
+          "PlatformManagedAndCustomerManagedHSM"
+        ]
+      },
+      "tagParamShape": "scoped-resourceGroups",
+      "billedDefaults": {
+        "deployFSLogixStorage": false,
+        "keyVaultEnablePurgeProtection": true,
+        "keyManagementDisks": "PlatformManaged",
+        "keyVaultRetentionInDays": 90,
+        "enableMonitoring": true,
+        "sessionHostCount": 1,
+        "virtualMachineSize": "Standard_D4ads_v5"
+      },
+      "outputs": [
+        "avdInsightsDataCollectionRuleResourceId",
+        "credentialsKeyVaultResourceId",
+        "dataCollectionEndpointResourceId",
+        "encryptionKeyVaultResourceId",
+        "fslogixBackupPolicyName",
+        "fslogixBackupPolicyResourceId",
+        "fslogixBackupVaultResourceId",
+        "fslogixLocalOfficeStorageAccountResourceIds",
+        "fslogixLocalProfileStorageAccountResourceIds",
+        "fslogixRemoteOfficeStorageAccountResourceIds",
+        "fslogixRemoteProfileStorageAccountResourceIds",
+        "globalFeedPrivateEndpointResourceId",
+        "globalFeedWorkspaceResourceId",
+        "hostPoolResourceId",
+        "hostResouceGroupId",
+        "logAnalyticsWorkspaceResourceId",
+        "virtualMachineNames",
+        "workspaceFeedPrivateEndpointResourceId",
+        "workspaceResourceId"
+      ]
+    },
+    "automatedHostPool": {
+      "path": "deployments/automatedHostPools/automatedHostPool.json",
+      "totalParams": 152,
+      "requiredParams": [
+        "identifier",
+        "identitySolution",
+        "location",
+        "virtualMachineNamePrefix",
+        "virtualMachineSubnetResourceId"
+      ],
+      "secureStringParams": [
+        "domainJoinUserPassword",
+        "domainJoinUserPrincipalName",
+        "virtualMachineAdminPassword",
+        "virtualMachineAdminUserName"
+      ],
+      "identitySolutionAllowed": [
+        "ActiveDirectoryDomainServices",
+        "EntraDomainServices",
+        "EntraKerberos-Hybrid",
+        "EntraKerberos-CloudOnly"
+      ],
+      "allowedValues": {
+        "keyManagementDisks": [
+          "CustomerManaged",
+          "CustomerManagedHSM",
+          "PlatformManagedAndCustomerManaged",
+          "PlatformManagedAndCustomerManagedHSM"
+        ],
+        "fslogixKeyManagementStorage": [
+          "PlatformManaged",
+          "CustomerManaged",
+          "CustomerManagedHSM"
+        ],
+        "failedSessionHostCleanupPolicy": [
+          "KeepAll",
+          "KeepOne",
+          "KeepNone"
+        ]
+      },
+      "tagParamShape": "scoped-resourceGroups",
+      "billedDefaults": {
+        "deployFSLogixStorage": true,
+        "keyVaultEnablePurgeProtection": true,
+        "keyManagementDisks": "CustomerManagedHSM",
+        "fslogixKeyManagementStorage": "PlatformManaged",
+        "keyVaultRetentionInDays": 90,
+        "failedSessionHostCleanupPolicy": "KeepOne",
+        "enableMonitoring": false,
+        "sessionHostCount": 1,
+        "virtualMachineSize": "Standard_D4ads_v5"
+      },
+      "outputs": [
+        "applicationGroupResourceId",
+        "fslogixLocalOfficeStorageAccountResourceIds",
+        "fslogixLocalProfileStorageAccountResourceIds",
+        "fslogixRemoteOfficeStorageAccountResourceIds",
+        "fslogixRemoteProfileStorageAccountResourceIds",
+        "globalFeedPrivateEndpointResourceId",
+        "globalFeedWorkspaceResourceId",
+        "hostPoolPrivateEndpointResourceId",
+        "hostPoolResourceId",
+        "policyIdentityResourceId",
+        "scalingPlanResourceId",
+        "sessionHostConfigurationResourceId",
+        "sessionHostManagementResourceId",
+        "sessionHostResourceGroupId",
+        "workspaceFeedPrivateEndpointResourceId",
+        "workspaceResourceId"
+      ]
+    }
+  }
+}

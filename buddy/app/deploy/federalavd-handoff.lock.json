@@ -1,0 +1,7 @@
+{
+  "description": "site/deploy/federalavd-handoff.schema.json is a byte-identical copy of avd-assess's contracts/schemas/federalavd-handoff.schema.json (federalavd-handoff/v1) at commit; tests/deploy-snapshot.test.mjs checks the hash. To update: copy the file from avd-assess at a new commit, then update commit and sha256 in the same PR.",
+  "source": "https://github.com/avd-ops/avd-assess",
+  "commit": "f26e6c7d80fa1a04040793a4d013d2a3b54bb71a",
+  "path": "contracts/schemas/federalavd-handoff.schema.json",
+  "sha256": "7c8257350adc309e9b06d44464f37e66577f6d753260a112a49736706071406c"
+}

@@ -277,6 +277,9 @@
     }
     root.appendChild(card);
     root.appendChild(el("p", "wb-art-sub", "Zero write path in UI; export creates an allowlisted draft PR bundle only."));
+    const link = el("a", "cta ghost wb-route-link", "Open FederalAVD deploy stepper");
+    link.setAttribute("href", "deploy/");
+    root.appendChild(link);
   }
 
   function renderBenchmark(env) {

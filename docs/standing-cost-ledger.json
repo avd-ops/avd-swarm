@@ -1,0 +1,179 @@
+{
+  "schemaVersion": "standing-cost-ledger/v1",
+  "pricingDate": "2026-12-26",
+  "region": "centralus",
+  "currency": "USD",
+  "pricingSource": "azure-mcp/pricing_get",
+  "idleMonthlyTotalUsd": 0.0,
+  "postGrantWorstCaseMonthlyUsd": 0.56,
+  "maxAllowedIdleMonthlyUsd": 1.0,
+  "unitRates": {
+    "standardVcpuActivePerSec": 0.000024,
+    "standardVcpuIdlePerSec": 0.000003,
+    "standardMemoryActivePerGibSec": 0.000003,
+    "standardMemoryIdlePerGibSec": 0.000003,
+    "standardRequestsPerMillion": 0.4
+  },
+  "disabledAddonMeters": {
+    "Environment Private Endpoint": {
+      "enabled": false,
+      "monthlyUsd": 0.0,
+      "reason": "External HTTPS ingress with Easy Auth; no VNet private endpoint deployed."
+    },
+    "Environment Planned Maintenance Hour": {
+      "enabled": false,
+      "monthlyUsd": 0.0,
+      "reason": "Standard Consumption environment with no planned maintenance schedule add-on."
+    },
+    "Environment Management Hour": {
+      "enabled": false,
+      "monthlyUsd": 0.0,
+      "reason": "Consumption plan only; zero environment management surcharge."
+    },
+    "Dedicated Plan Management": {
+      "enabled": false,
+      "monthlyUsd": 0.0,
+      "reason": "Zero dedicated workload profiles configured."
+    }
+  },
+  "subscriptionFreeGrant": {
+    "vcpuSecondsPerMonth": 180000,
+    "gibSecondsPerMonth": 360000,
+    "requestsPerMonth": 2000000,
+    "sharedAcrossSubscription": true,
+    "caveat": "Azure Container Apps Consumption free grants apply once per subscription per calendar month and are shared across all ACA apps in the subscription (buddy, agentsApp, mcpServer, optional Mode B avd-swarm-mcp, and any co-resident workloads), subject to active subscription billing eligibility."
+  },
+  "items": [
+    {
+      "resource": "ca-avdswarm-buddy (Container App vCPU)",
+      "region": "centralus",
+      "sku": "Consumption 0.25 vCPU (minReplicas 0, maxReplicas 2)",
+      "quantity": 0.25,
+      "unitPriceUsd": 0.000024,
+      "billingUnit": "vCPU-second active ($0.000003/vCPU-second idle)",
+      "monthlyRecurringUsd": 0.0,
+      "pricingTimestamp": "2026-12-26",
+      "freeGrantAssumptions": "minReplicas=0 scales to zero at $0 idle; periodic scanner/healthz wake-ups consume shared subscription grant (180,000 vCPU-s/mo).",
+      "status": "priced"
+    },
+    {
+      "resource": "ca-avdswarm-buddy (Container App Memory)",
+      "region": "centralus",
+      "sku": "Consumption 0.5 GiB (minReplicas 0, maxReplicas 2)",
+      "quantity": 0.5,
+      "unitPriceUsd": 0.000003,
+      "billingUnit": "GiB-second active and idle",
+      "monthlyRecurringUsd": 0.0,
+      "pricingTimestamp": "2026-12-26",
+      "freeGrantAssumptions": "minReplicas=0 scales to zero at $0 idle; periodic scanner/healthz wake-ups consume shared subscription grant (360,000 GiB-s/mo).",
+      "status": "priced"
+    },
+    {
+      "resource": "ca-avdswarm-buddy (HTTP Requests)",
+      "region": "centralus",
+      "sku": "Consumption External HTTPS Ingress",
+      "quantity": 1,
+      "unitPriceUsd": 0.4,
+      "billingUnit": "1,000,000 requests",
+      "monthlyRecurringUsd": 0.0,
+      "pricingTimestamp": "2026-12-26",
+      "freeGrantAssumptions": "Covered by shared subscription grant (2,000,000 requests/mo); unauthenticated requests fail at Easy Auth.",
+      "status": "priced"
+    },
+    {
+      "resource": "cae-avdswarm-ops (Container Apps Environment)",
+      "region": "centralus",
+      "sku": "Consumption (--logs-destination none)",
+      "quantity": 1,
+      "unitPriceUsd": 0.0,
+      "billingUnit": "environment/month",
+      "monthlyRecurringUsd": 0.0,
+      "pricingTimestamp": "2026-12-26",
+      "freeGrantAssumptions": "No dedicated workload profile, no Private Endpoint, no Planned Maintenance, and no Log Analytics workspace attached.",
+      "status": "priced"
+    },
+    {
+      "resource": "id-avdswarm-buddy (User-Assigned Managed Identity)",
+      "region": "centralus",
+      "sku": "Standard UAMI (0 Azure RBAC roles, FIC auth)",
+      "quantity": 1,
+      "unitPriceUsd": 0.0,
+      "billingUnit": "identity/month",
+      "monthlyRecurringUsd": 0.0,
+      "pricingTimestamp": "2026-12-26",
+      "freeGrantAssumptions": "No recurring Azure charge; zero Graph permissions and zero Azure RBAC assignments.",
+      "status": "priced"
+    },
+    {
+      "resource": "Entra Single-Tenant App Registration (Easy Auth)",
+      "region": "centralus",
+      "sku": "AzureADMyOrg (assignmentRequired=true, 0 secrets)",
+      "quantity": 1,
+      "unitPriceUsd": 0.0,
+      "billingUnit": "app/month",
+      "monthlyRecurringUsd": 0.0,
+      "pricingTimestamp": "2026-12-26",
+      "freeGrantAssumptions": "Built-in ACA Easy Auth with tokenStore.enabled=false and UAMI federated credential; zero Entra ID P1/P2 SaaS add-on required.",
+      "status": "priced"
+    },
+    {
+      "resource": "Application Insights / Log Analytics",
+      "region": "centralus",
+      "sku": "Disabled (APPINSIGHTS_DISABLED=true)",
+      "quantity": 0,
+      "unitPriceUsd": 0.0,
+      "billingUnit": "workspace/month",
+      "monthlyRecurringUsd": 0.0,
+      "pricingTimestamp": "2026-12-26",
+      "freeGrantAssumptions": "Disabled in templates/buddy/main.bicep so zero ingestion or retention charges accrue.",
+      "status": "priced"
+    }
+  ],
+  "scannerNoiseModel": {
+    "description": "Models periodic unauthenticated internet scanner / healthz probes waking 1 ca-avdswarm-buddy replica (0.25 vCPU, 0.5 GiB) for a 300s ACA cooldown window at 8 wake-ups/day (240 windows/month) and 50,000 HTTP requests/month.",
+    "replicaVcpu": 0.25,
+    "replicaMemoryGib": 0.5,
+    "cooldownWindowSeconds": 300,
+    "wakeupsPerMonth": 240,
+    "requestsPerMonth": 50000,
+    "monthlyConsumption": {
+      "vcpuSeconds": 18000.0,
+      "gibSeconds": 36000.0,
+      "requests": 50000
+    },
+    "withinFreeGrant": {
+      "vcpuGrantUtilizationPct": 10.0,
+      "gibGrantUtilizationPct": 10.0,
+      "requestsGrantUtilizationPct": 2.5,
+      "monthlyUsd": 0.0
+    },
+    "postGrantWorstCase": {
+      "assumption": "Subscription monthly free grant 100% exhausted by co-resident workloads; entire 300s cooldown window billed conservatively at active vCPU rate.",
+      "vcpuUsd": 0.432,
+      "memoryUsd": 0.108,
+      "requestsUsd": 0.02,
+      "totalMonthlyUsd": 0.56
+    },
+    "postGrantActiveIdleSplit": {
+      "assumption": "Subscription monthly free grant 100% exhausted; 10s active + 290s idle per 300s cooldown window.",
+      "activeSecondsPerWake": 10,
+      "idleSecondsPerWake": 290,
+      "activeVcpuUsd": 0.0144,
+      "idleVcpuUsd": 0.0522,
+      "memoryUsd": 0.108,
+      "requestsUsd": 0.02,
+      "totalMonthlyUsd": 0.1946
+    }
+  },
+  "bicepAssertions": {
+    "templatePath": "templates/buddy/main.bicep",
+    "minReplicas": 0,
+    "maxReplicas": 2,
+    "cpu": 0.25,
+    "memory": "0.5Gi",
+    "privateEndpointEnabled": false,
+    "plannedMaintenanceEnabled": false,
+    "appInsightsDisabled": true,
+    "tokenStoreEnabled": false
+  }
+}

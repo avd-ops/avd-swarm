@@ -1,0 +1,308 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://assess.avd-ops.dev/schemas/federalavd-handoff/v1.json",
+  "title": "federalavd-handoff/v1: Azure/FederalAVD deployment handoff contract",
+  "description": "Portable handoff produced by the avd-ops FederalAVD paste-back stepper and AVD Workbench deploy-blueprint/v1 for optional control-plane overlays, avd-current-state documentation, and non-production avd-benchmark ExternalAttach. Requires an explicit exportMode separating local-attach (real ARM IDs) from public-redacted (no raw GUIDs).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "exportMode",
+    "federalAvdRef",
+    "path",
+    "cloud",
+    "identitySolution",
+    "isLab",
+    "deployedAtUtc",
+    "outputs"
+  ],
+  "$defs": {
+    "guid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "noRawGuid": {
+      "type": "string",
+      "not": {
+        "pattern": "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+      }
+    },
+    "armResourceId": {
+      "type": "string",
+      "pattern": "^/subscriptions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/resourceGroups/[A-Za-z0-9._()-]{1,90}(/providers/[^\\s]+)?$"
+    }
+  },
+  "properties": {
+    "schema": {
+      "const": "federalavd-handoff/v1"
+    },
+    "exportMode": {
+      "type": "string",
+      "enum": [
+        "local-attach",
+        "public-redacted"
+      ]
+    },
+    "federalAvdRef": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "description": "Immutable 40-character lowercase Azure/FederalAVD commit SHA."
+    },
+    "path": {
+      "type": "string",
+      "enum": [
+        "poc",
+        "standard",
+        "automated"
+      ]
+    },
+    "cloud": {
+      "type": "string",
+      "enum": [
+        "commercial",
+        "usgov",
+        "ussec",
+        "usnat"
+      ]
+    },
+    "identitySolution": {
+      "type": "string",
+      "enum": [
+        "ActiveDirectoryDomainServices",
+        "EntraDomainServices",
+        "EntraKerberos-Hybrid",
+        "EntraKerberos-CloudOnly",
+        "EntraId"
+      ]
+    },
+    "isLab": {
+      "type": "boolean"
+    },
+    "deployedAtUtc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "teardownDeadlineUtc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "externalAttachEligible": {
+      "type": "boolean",
+      "description": "Static eligibility flag for non-production avd-benchmark ExternalAttach; must be false when isLab is false."
+    },
+    "automatedHostPool": {
+      "type": "boolean"
+    },
+    "outputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hostPoolResourceId": {
+          "type": "string"
+        },
+        "workspaceResourceId": {
+          "type": "string"
+        },
+        "hostResourceGroupId": {
+          "type": "string"
+        },
+        "vnetResourceId": {
+          "type": "string"
+        },
+        "subnetResourceIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "logAnalyticsWorkspaceResourceId": {
+          "type": "string"
+        },
+        "fslogixLocalProfileStorageAccountResourceIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "createdResourceGroups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "subscriptionIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "roleAssignmentIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "policyAssignmentIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "policyDefinitionIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "labRunId": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "extensions": {
+      "type": "object",
+      "description": "Optional extension namespace object per contracts/README.md."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "exportMode": {
+            "const": "local-attach"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "outputs": {
+            "required": [
+              "hostPoolResourceId",
+              "hostResourceGroupId",
+              "subscriptionIds"
+            ],
+            "properties": {
+              "hostPoolResourceId": {
+                "$ref": "#/$defs/armResourceId"
+              },
+              "hostResourceGroupId": {
+                "$ref": "#/$defs/armResourceId"
+              },
+              "subscriptionIds": {
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/guid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "exportMode": {
+            "const": "public-redacted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "outputs": {
+            "properties": {
+              "hostPoolResourceId": {
+                "$ref": "#/$defs/noRawGuid"
+              },
+              "workspaceResourceId": {
+                "$ref": "#/$defs/noRawGuid"
+              },
+              "hostResourceGroupId": {
+                "$ref": "#/$defs/noRawGuid"
+              },
+              "vnetResourceId": {
+                "$ref": "#/$defs/noRawGuid"
+              },
+              "subnetResourceIds": {
+                "items": {
+                  "$ref": "#/$defs/noRawGuid"
+                }
+              },
+              "logAnalyticsWorkspaceResourceId": {
+                "$ref": "#/$defs/noRawGuid"
+              },
+              "fslogixLocalProfileStorageAccountResourceIds": {
+                "items": {
+                  "$ref": "#/$defs/noRawGuid"
+                }
+              },
+              "createdResourceGroups": {
+                "items": {
+                  "$ref": "#/$defs/noRawGuid"
+                }
+              },
+              "subscriptionIds": {
+                "items": {
+                  "$ref": "#/$defs/noRawGuid"
+                }
+              },
+              "roleAssignmentIds": {
+                "items": {
+                  "$ref": "#/$defs/noRawGuid"
+                }
+              },
+              "policyAssignmentIds": {
+                "items": {
+                  "$ref": "#/$defs/noRawGuid"
+                }
+              },
+              "policyDefinitionIds": {
+                "items": {
+                  "$ref": "#/$defs/noRawGuid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "path": {
+            "const": "automated"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "cloud": {
+            "const": "commercial"
+          },
+          "identitySolution": {
+            "not": {
+              "const": "EntraId"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "isLab": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "externalAttachEligible": {
+            "const": false
+          }
+        }
+      }
+    }
+  ]
+}
