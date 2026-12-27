@@ -330,43 +330,62 @@ class ServerPerRouteCspTests(unittest.TestCase):
                 httpd.server_close()
 
     def test_tier2_posture_fails_closed_when_agent_api_url_unconfigured(self) -> None:
-        for tier in ("hosted", "demo"):
+        principal = base64.b64encode(
+            json.dumps(
+                {
+                    "claims": [
+                        {"typ": "oid", "val": "op-tier2-1"},
+                        {"typ": "preferred_username", "val": "operator@contoso.com"},
+                    ]
+                }
+            ).encode("utf-8")
+        ).decode("ascii")
+
+        for require_easy_auth, hdrs_req in (
+            (False, None),
+            (True, {"X-MS-CLIENT-PRINCIPAL": principal}),
+        ):
             state = buddy_server.BuddyState(
-                require_easy_auth=False,
+                require_easy_auth=require_easy_auth,
                 sim_mode=False,
                 agent_api_url="",
-                runtime_tier=tier,
+                runtime_tier="hosted",
             )
             httpd = ThreadingHTTPServer(("127.0.0.1", 0), buddy_server.make_handler(state))
             thread = threading.Thread(target=httpd.serve_forever, daemon=True)
             thread.start()
             try:
                 base = f"http://127.0.0.1:{httpd.server_address[1]}"
-                st, hdrs, body = _http_req(base, "/api/artifacts/posture")
-                self.assertEqual(st, 502, tier)
-                self.assertEqual(hdrs.get("cache-control"), "no-store", tier)
-                self.assertEqual(json.loads(body.decode("utf-8"))["error"], "tier2-posture-unavailable", tier)
+                st, hdrs, body = _http_req(base, "/api/artifacts/posture", headers=hdrs_req)
+                self.assertEqual(st, 502, require_easy_auth)
+                self.assertEqual(hdrs.get("cache-control"), "no-store", require_easy_auth)
+                self.assertEqual(
+                    json.loads(body.decode("utf-8"))["error"],
+                    "tier2-posture-unavailable",
+                    require_easy_auth,
+                )
             finally:
                 httpd.shutdown()
                 httpd.server_close()
 
-        local_state = buddy_server.BuddyState(
-            require_easy_auth=False,
-            sim_mode=False,
-            agent_api_url="",
-            runtime_tier="local",
-        )
-        local_httpd = ThreadingHTTPServer(("127.0.0.1", 0), buddy_server.make_handler(local_state))
-        local_thread = threading.Thread(target=local_httpd.serve_forever, daemon=True)
-        local_thread.start()
-        try:
-            base = f"http://127.0.0.1:{local_httpd.server_address[1]}"
-            st_ok, _, body_ok = _http_req(base, "/api/artifacts/posture")
-            self.assertEqual(st_ok, 200)
-            self.assertEqual(json.loads(body_ok.decode("utf-8"))["schemaVersion"], "estate-posture/v1")
-        finally:
-            local_httpd.shutdown()
-            local_httpd.server_close()
+        for tier in ("demo", "local"):
+            local_state = buddy_server.BuddyState(
+                require_easy_auth=False,
+                sim_mode=False,
+                agent_api_url="",
+                runtime_tier=tier,
+            )
+            local_httpd = ThreadingHTTPServer(("127.0.0.1", 0), buddy_server.make_handler(local_state))
+            local_thread = threading.Thread(target=local_httpd.serve_forever, daemon=True)
+            local_thread.start()
+            try:
+                base = f"http://127.0.0.1:{local_httpd.server_address[1]}"
+                st_ok, _, body_ok = _http_req(base, "/api/artifacts/posture")
+                self.assertEqual(st_ok, 200, tier)
+                self.assertEqual(json.loads(body_ok.decode("utf-8"))["schemaVersion"], "estate-posture/v1", tier)
+            finally:
+                local_httpd.shutdown()
+                local_httpd.server_close()
 
     def test_deploy_post_error_responses_enforce_deploy_csp(self) -> None:
         state = buddy_server.BuddyState(require_easy_auth=True, sim_mode=True, enforce_csrf=True)

@@ -342,7 +342,7 @@ class BuddyState:
     def build_artifact(self, kind: str, *, operator_claim: dict[str, str] | None = None) -> dict[str, Any]:
         """Build a schema-validated, Ghost-Trap-excluded 0-token artifact via shared avd_swarm_mcp core."""
         if kind == "posture":
-            if not self.sim_mode and self.runtime_tier != "local":
+            if not self.sim_mode and (bool(self.agent_api_url) or self.runtime_tier == "hosted" or self.require_easy_auth):
                 if not self.agent_api_url:
                     raise Tier2PostureUnavailableError("AGENT_API_URL is not configured")
                 try:
