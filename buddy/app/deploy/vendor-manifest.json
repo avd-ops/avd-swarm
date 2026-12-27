@@ -1,0 +1,129 @@
+{
+  "schemaVersion": "deploy-vendor-manifest/v1",
+  "sourceRepo": "avd-ops/avd-ops",
+  "sourceCommit": "72cf2a619502b1627a275ceee7ee4c135f4b98f5",
+  "sourcePaths": [
+    "site/deploy",
+    "site/assets/engine"
+  ],
+  "files": {
+    "deploy/deploy-checkpoint.schema.json": {
+      "upstreamPath": "site/deploy/deploy-checkpoint.schema.json",
+      "upstreamSha256": "9593cb0224df77f3bb9edb226bfe4eb91d265656f974b92b74e39e6b2c0a746d",
+      "vendoredSha256": "9593cb0224df77f3bb9edb226bfe4eb91d265656f974b92b74e39e6b2c0a746d",
+      "modified": false
+    },
+    "deploy/deploy-config.schema.json": {
+      "upstreamPath": "site/deploy/deploy-config.schema.json",
+      "upstreamSha256": "3eb2e0ad935ff1e047ce04f264bef478524daee5800cf5626cfa26603ae0120e",
+      "vendoredSha256": "3eb2e0ad935ff1e047ce04f264bef478524daee5800cf5626cfa26603ae0120e",
+      "modified": false
+    },
+    "deploy/deploy-contract.json": {
+      "upstreamPath": "site/deploy/deploy-contract.json",
+      "upstreamSha256": "9c873e924b9d2803211639d4c9ab8d1f91dd1b67d9ecea8bc40c11f9d9fd4f13",
+      "vendoredSha256": "9c873e924b9d2803211639d4c9ab8d1f91dd1b67d9ecea8bc40c11f9d9fd4f13",
+      "modified": false
+    },
+    "deploy/deploy-core.js": {
+      "upstreamPath": "site/deploy/deploy-core.js",
+      "upstreamSha256": "7627743245cb7ed3ee0e00edae0c314c72b56c50fa66dcb9b162d6e6e79715f9",
+      "vendoredSha256": "7627743245cb7ed3ee0e00edae0c314c72b56c50fa66dcb9b162d6e6e79715f9",
+      "modified": false
+    },
+    "deploy/deploy-data.js": {
+      "upstreamPath": "site/deploy/deploy-data.js",
+      "upstreamSha256": "7f2d0b899223a4cc7e35e0b6140beb54b4519268c9d6c54fa49da59bf2ed2865",
+      "vendoredSha256": "7f2d0b899223a4cc7e35e0b6140beb54b4519268c9d6c54fa49da59bf2ed2865",
+      "modified": false
+    },
+    "deploy/deploy-page.js": {
+      "upstreamPath": "site/deploy/deploy-page.js",
+      "upstreamSha256": "4bb767f807dbf0934313a533381338e396d160a92b98bc7f104c1bae0420a0a0",
+      "vendoredSha256": "4bb767f807dbf0934313a533381338e396d160a92b98bc7f104c1bae0420a0a0",
+      "modified": false
+    },
+    "deploy/deploy-theme.js": {
+      "upstreamPath": "site/deploy/deploy-theme.js",
+      "upstreamSha256": "94df7b2cd7761d29c967cf059316059723e46382915803a97ab9b6e5238fb6f0",
+      "vendoredSha256": "94df7b2cd7761d29c967cf059316059723e46382915803a97ab9b6e5238fb6f0",
+      "modified": false
+    },
+    "deploy/deploy.css": {
+      "upstreamPath": "site/deploy/deploy.css",
+      "upstreamSha256": "1e8d9edfdd1b3e46a60f749776e4d4f24ce901a1e97c75145c0e6e9c4e492114",
+      "vendoredSha256": "1e8d9edfdd1b3e46a60f749776e4d4f24ce901a1e97c75145c0e6e9c4e492114",
+      "modified": false
+    },
+    "deploy/federalavd-handoff.lock.json": {
+      "upstreamPath": "site/deploy/federalavd-handoff.lock.json",
+      "upstreamSha256": "8180be4613d0ddeef0f71429d2cfe7067d589a50ac4fb36fad60fa8413fb974b",
+      "vendoredSha256": "8180be4613d0ddeef0f71429d2cfe7067d589a50ac4fb36fad60fa8413fb974b",
+      "modified": false
+    },
+    "deploy/federalavd-handoff.schema.json": {
+      "upstreamPath": "site/deploy/federalavd-handoff.schema.json",
+      "upstreamSha256": "7c8257350adc309e9b06d44464f37e66577f6d753260a112a49736706071406c",
+      "vendoredSha256": "7c8257350adc309e9b06d44464f37e66577f6d753260a112a49736706071406c",
+      "modified": false
+    },
+    "deploy/federalavd-schema-snapshot.json": {
+      "upstreamPath": "site/deploy/federalavd-schema-snapshot.json",
+      "upstreamSha256": "8f062a9487a0083ec47399e2cad60a85dfe36d01a3f0cbbd0e7e38dc58bbffa6",
+      "vendoredSha256": "8f062a9487a0083ec47399e2cad60a85dfe36d01a3f0cbbd0e7e38dc58bbffa6",
+      "modified": false
+    },
+    "deploy/index.html": {
+      "upstreamPath": "site/deploy/index.html",
+      "upstreamSha256": "1546baec7cf1424672506fc9527fdf263bf5e8932a83d53d54e93f0e87a82226",
+      "vendoredSha256": "4678fa91e0cf24b6dc6905e460c719d412f50a8a84c61fd97da64032eb564827",
+      "modified": true,
+      "localAdaptations": [
+        "Switcher Workbench link set to relative ../ (Zone A -> Zone B navigation)",
+        "Switcher Deploy link set to relative ./ (aria-current=\"true\")"
+      ]
+    },
+    "deploy/package.json": {
+      "upstreamPath": "site/deploy/package.json",
+      "upstreamSha256": "8005a3491db7d92f36ac66369861589f9c47123d3a7c71e643fc2c06168cd45a",
+      "vendoredSha256": "8005a3491db7d92f36ac66369861589f9c47123d3a7c71e643fc2c06168cd45a",
+      "modified": false
+    },
+    "deploy/retail-prices.snapshot.json": {
+      "upstreamPath": "site/deploy/retail-prices.snapshot.json",
+      "upstreamSha256": "3ba97fd4a20f863c3204f9f60691416c345ba380cbb3e4744104347abc9d4186",
+      "vendoredSha256": "3ba97fd4a20f863c3204f9f60691416c345ba380cbb3e4744104347abc9d4186",
+      "modified": false
+    },
+    "assets/engine/core.js": {
+      "upstreamPath": "site/assets/engine/core.js",
+      "upstreamSha256": "44df4bcf549db221e4d521db633b357d326b6405cc4bf153b31cbff84b01c24b",
+      "vendoredSha256": "44df4bcf549db221e4d521db633b357d326b6405cc4bf153b31cbff84b01c24b",
+      "modified": false
+    },
+    "assets/engine/blocks.js": {
+      "upstreamPath": "site/assets/engine/blocks.js",
+      "upstreamSha256": "c68501f2d0f609b8d6fbfb6afd332469504ae1dec5dbd45920dd3950e64e17ef",
+      "vendoredSha256": "c68501f2d0f609b8d6fbfb6afd332469504ae1dec5dbd45920dd3950e64e17ef",
+      "modified": false
+    },
+    "assets/engine/runin.js": {
+      "upstreamPath": "site/assets/engine/runin.js",
+      "upstreamSha256": "06b7caacc3b2071c0d11945523a4b01dc494a215836e4756faa76585e48ca60e",
+      "vendoredSha256": "06b7caacc3b2071c0d11945523a4b01dc494a215836e4756faa76585e48ca60e",
+      "modified": false
+    },
+    "assets/engine/statelines.js": {
+      "upstreamPath": "site/assets/engine/statelines.js",
+      "upstreamSha256": "9d4305a8e8423c355a0fe1d45c2346de79c4b04584ff5d2b2a6406e0d84d8f1b",
+      "vendoredSha256": "9d4305a8e8423c355a0fe1d45c2346de79c4b04584ff5d2b2a6406e0d84d8f1b",
+      "modified": false
+    },
+    "assets/engine/redact.js": {
+      "upstreamPath": "site/assets/engine/redact.js",
+      "upstreamSha256": "7f7c1df194bd8575d385f9bb3a32b961fc2b66a8830f69031ce8c57641f6aba3",
+      "vendoredSha256": "7f7c1df194bd8575d385f9bb3a32b961fc2b66a8830f69031ce8c57641f6aba3",
+      "modified": false
+    }
+  }
+}

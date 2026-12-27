@@ -1,0 +1,876 @@
+<!doctype html>
+<!-- avd-ops FederalAVD paste-back deployment stepper (ADR 0064). Design system v3.1.0, Portal Engine v1.2.0.
+     Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. MIT. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'self'; object-src 'none'">
+<title>FederalAVD deploy stepper | avd-ops</title>
+<link rel="canonical" href="https://avd-ops.app/deploy/">
+<meta name="description" content="Zero-credential, zero-network paste-back deployment stepper for Azure/FederalAVD. Runs commands in your own shell; nothing leaves this browser.">
+<link rel="icon" href="../assets/brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/avd-ops.css">
+<link rel="stylesheet" href="../assets/avd-ops-portal.css">
+<link rel="stylesheet" href="../assets/avd-ops-shell.css">
+<link rel="stylesheet" href="deploy.css">
+<script src="deploy-theme.js"></script>
+</head>
+<body class="portal shell">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="../assets/brand/mark.svg" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">See, then act</span></span></a>
+<nav class="switcher" aria-label="avd-ops tools"><a href="https://avd-ops.dev/">Docs</a><a href="../">Workbench</a><a href="./" aria-current="true">Deploy</a><a href="https://avd-ops.app/assess/">Assess</a><a href="https://avd-ops.app/benchmark/">Benchmark</a><a href="https://avd-ops.dev/blog/index.html">Blog</a><a href="https://avd-ops.app/status/">Status</a></nav>
+<!-- shell:notice -->
+<details class="notice" id="disclaimer"><summary><strong class="long">Community research project. Use at your own risk. No warranty.</strong><strong class="short">Use at your own risk</strong></summary>
+<div class="full"><ul><li>Built on my own time for research and learning. Not affiliated with, endorsed by or supported by my employer or Microsoft.</li>
+<li>Don't run any of it in production or against tenants that matter. Test in a dedicated lab subscription and tenant first.</li>
+<li>Provided "as is", without warranty of any kind, under each repo's license. You use it at your own risk and own the Azure charges it incurs.</li>
+<li><strong>Contributions and forks are welcome and encouraged.</strong> See <a href="https://avd-ops.dev/index.html#contribute">Contribute</a>.</li></ul></div></details>
+<!-- /shell:notice -->
+<div class="tools"><button class="iconbtn theme" id="header-theme-btn" type="button" aria-label="Switch color theme"><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.8v2.2M10 16v2.2M1.8 10H4M16 10h2.2M4.2 4.2l1.6 1.6M14.2 14.2l1.6 1.6M4.2 15.8l1.6-1.6M14.2 5.8l1.6-1.6"/></svg><svg class="moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 12.4A7 7 0 0 1 7.6 3.5a7 7 0 1 0 8.9 8.9Z"/></svg></button></div></div></header>
+
+<div class="host-banner" id="public-host-banner">
+  <div class="warn" role="note">
+    <strong>Public host warning: do not paste production IDs here</strong>
+    <p>This page has zero network access (<code>connect-src 'none'</code>), stores pasted outputs only in memory, and never uploads anything. Still, avoid pasting real production tenant, subscription, or resource IDs on a public host. For sensitive runs, <a href="federalavd-deploy-offline.zip" download="federalavd-deploy-offline.zip">download the offline archive (.zip)</a> and open <code>index.html</code> locally.</p>
+    <p>Looking for the legacy maintenance-mode landing zone portal? <a href="https://avd-ops.github.io/avd-landing-zone/portal/">Open legacy avd-landing-zone portal</a>.</p>
+  </div>
+</div>
+
+<main class="wz-layout" id="main">
+  <header class="top wz-rail">
+    <div class="title">
+      <h1>Azure/FederalAVD deploy stepper<span class="dev-tag">ADR 0064</span></h1>
+      <p class="purpose">Copy a standalone command, run it in your own shell, paste the state line back, and unlock the next step. Zero browser credentials.</p>
+    </div>
+    <ol class="wz-list" id="steps" aria-label="Deployment progress"></ol>
+    <ol class="wz-progress" id="steps-bar" aria-label="Deployment progress"></ol>
+    <div class="toplinks wz-tools">
+      <button type="button" class="wz-tool" id="settings-link" command="show-modal" commandfor="settings-dialog" title="Settings"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4h7M13 4h1M2 12h1M7 12h7"/><circle cx="11" cy="4" r="2"/><circle cx="5" cy="12" r="2"/></svg><span class="t">Settings</span></button>
+      <button type="button" class="wz-tool" id="report-link" command="show-modal" commandfor="report-dialog" title="Report a problem"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14V2.5h8.5l-1.8 3 1.8 3H3"/></svg><span class="t">Report a problem</span></button>
+    </div>
+  </header>
+
+  <div class="wz-main">
+    <noscript><div class="callout danger"><p>This stepper requires JavaScript to generate PowerShell blocks and parse pasted state lines offline in your browser.</p></div></noscript>
+
+    <!-- Step 0: Optional Intake -->
+    <section class="wz-stage" id="stage-0" data-step="0" aria-labelledby="s0-title">
+      <h2 id="s0-title">Start blank or import intake JSON<span class="dev-tag">Step 0</span></h2>
+      <p class="purpose">Optionally pre-fill cloud, path, identity, region, and sizing hints from a local JSON file. Nothing is uploaded.</p>
+
+      <label class="filedrop" id="intake-drop" for="intake-file">
+        <input type="file" id="intake-file" accept=".json,application/json">
+        <span class="what">Drop an intake or brownfield facts JSON file, or choose a file</span>
+        <span class="hint">Supports avd-assess interrogation/intake JSON or avd-current-state redacted facts (&lt;= 512 KB, depth &lt;= 12). Read in browser memory only.</span>
+        <span class="file" id="intake-file-name"></span>
+        <span class="error" id="intake-error" role="alert"></span>
+      </label>
+
+      <div id="intake-preview" class="panel gap hidden">
+        <h3>Imported hints (masked)</h3>
+        <div class="kv-grid" id="intake-kv"></div>
+        <div class="actions">
+          <button type="button" class="secondary" id="intake-clear">Clear import</button>
+        </div>
+      </div>
+
+      <details class="more">
+        <summary>About pinned Azure/FederalAVD version and zero-network boundary</summary>
+        <p>Commands pin an exact immutable 40-character commit SHA from <code>Azure/FederalAVD</code> (<code id="pinned-sha-label">loading</code>) matching the bundled offline schema snapshot. This page makes zero HTTP requests (<code>connect-src 'none'</code>), never stores your IDs in <code>localStorage</code>, and excludes browser network probe modules (use <a href="https://avd-ops.app/linecheck/">avd-linecheck</a> separately for client network checks).</p>
+      </details>
+    </section>
+
+    <!-- Step 1: Path, Cloud, Identity, VNet -->
+    <section class="wz-stage hidden" id="stage-1" data-step="1" aria-labelledby="s1-title">
+      <h2 id="s1-title">Choose path, cloud, and identity<span class="dev-tag">Step 1</span></h2>
+      <p class="purpose">Pick one of the three subscription-scoped Azure/FederalAVD v1 deployment paths. Unsupported combinations are hidden or disabled automatically.</p>
+
+      <fieldset>
+        <legend>Deployment path</legend>
+        <div class="path-cards">
+          <label class="path-card" for="path-poc">
+            <span class="path-card-head"><input type="radio" id="path-poc" name="deploy-path" value="poc">PoC fast-path</span>
+            <p class="desc">Disposable evaluation using <code>hostpoolPoc.json</code> with built-in NAT VNet and shared services.</p>
+            <p class="meta">Commercial &amp; US Gov · Steps 3–4 skipped</p>
+          </label>
+          <label class="path-card" for="path-standard">
+            <span class="path-card-head"><input type="radio" id="path-standard" name="deploy-path" value="standard" checked>Standard host pool</span>
+            <p class="desc">Production-style reference deployment using <code>hostpools/hostpool.json</code>.</p>
+            <p class="meta">Commercial &amp; US Gov · All 5 identity models</p>
+          </label>
+          <label class="path-card" for="path-automated">
+            <span class="path-card-head"><input type="radio" id="path-automated" name="deploy-path" value="automated">Automated host pool</span>
+            <p class="desc">Managed host pool preview API using <code>automatedHostPool.json</code>.</p>
+            <p class="meta">Commercial pooled only · 4 identity models</p>
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="stage-grid">
+        <label class="field" for="cfg-cloud">
+          <span>Cloud environment</span>
+          <select id="cfg-cloud">
+            <option value="commercial">Azure Commercial (AzureCloud)</option>
+            <option value="usgov">Azure US Government (AzureUSGovernment)</option>
+          </select>
+          <small id="cloud-help">Standard and PoC support Commercial and US Gov. Automated is Commercial only.</small>
+        </label>
+
+        <label class="field" for="cfg-identity">
+          <span>Identity solution</span>
+          <select id="cfg-identity">
+            <option value="ActiveDirectoryDomainServices">Active Directory Domain Services</option>
+            <option value="EntraDomainServices">Microsoft Entra Domain Services</option>
+            <option value="EntraKerberos-Hybrid">Entra Kerberos (Hybrid)</option>
+            <option value="EntraKerberos-CloudOnly" selected>Entra Kerberos (Cloud-only)</option>
+            <option value="EntraId">Entra ID (storage-key mode)</option>
+          </select>
+          <small id="identity-help">Automated host pools exclude Entra ID storage-key mode.</small>
+        </label>
+
+        <label class="field" for="cfg-vnet-mode">
+          <span>Networking source</span>
+          <select id="cfg-vnet-mode">
+            <option value="new">Deploy new networking.json (Step 3)</option>
+            <option value="existing">Use existing VNet (referenced-not-owned)</option>
+          </select>
+          <small id="vnet-mode-help">Pre-existing VNets and RGs are marked referenced-not-owned and excluded from teardown.</small>
+        </label>
+
+        <label class="field" for="cfg-image-source">
+          <span>Session host image source</span>
+          <select id="cfg-image-source">
+            <option value="marketplace">Azure Marketplace image</option>
+            <option value="gallery">Existing Azure Compute Gallery image</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="stage-grid">
+        <label class="field" for="cfg-existing-vnet" id="existing-vnet-wrap">
+          <span>Existing VNet resource ID</span>
+          <input type="text" id="cfg-existing-vnet" autocomplete="off" spellcheck="false" placeholder="/subscriptions/.../resourceGroups/.../providers/Microsoft.Network/virtualNetworks/..." data-error="existing-vnet-error">
+          <span class="field-error" id="existing-vnet-error">Enter a valid ARM virtual network resource ID.</span>
+        </label>
+
+        <label class="field" for="cfg-disk-keys" id="disk-keys-wrap">
+          <span>OS disk key management</span>
+          <select id="cfg-disk-keys">
+            <option value="PlatformManaged">Platform-managed keys (recommended for labs)</option>
+            <option value="CustomerManagedHSM">Customer-managed HSM (upstream Automated default)</option>
+          </select>
+        </label>
+      </div>
+
+      <label class="switch" for="cfg-is-lab">
+        <input type="checkbox" id="cfg-is-lab" checked>
+        <span><strong>Disposable lab mode</strong><br><span class="muted">Permits <code>keyVaultEnablePurgeProtection: false</code> strictly on newly created lab resource groups (never on pre-existing Key Vaults).</span></span>
+      </label>
+
+      <label class="switch" for="cfg-reuse-kv">
+        <input type="checkbox" id="cfg-reuse-kv">
+        <span><strong>Reusing an existing Key Vault</strong><br><span class="muted">Forces purge protection on and protects the existing vault from lab teardown.</span></span>
+      </label>
+
+      <div class="callout caution hidden" id="hsm-warning" role="note">
+        <p><strong>Managed HSM permanent soft-delete warning:</strong> Soft-delete cannot be disabled on Azure Managed HSM and keeps billing hourly until purged (up to 90 days if purge protection is enabled, unoverridable even by Microsoft). Pinned <code>Azure/FederalAVD</code> <code>automatedHostPool.bicep</code> omits pure <code>PlatformManaged</code> and requires <code>CustomerManagedHSM</code>; use <code>poc</code> or <code>standard</code> with <code>PlatformManaged</code> for disposable labs without Managed HSM billing.</p>
+      </div>
+
+      <div class="callout hidden" id="poc-note" role="note">
+        <p><strong>PoC fast-path:</strong> Networking (Step 3) and Shared Services (Step 4) are built into <code>hostpoolPoc.json</code> and will be skipped automatically. Default <code>deployFSLogixStorage: true</code> provisions 2 session hosts and a NAT Gateway.</p>
+      </div>
+    </section>
+
+    <!-- Step 2: Sizing, Spend Gate, Preflight -->
+    <section class="wz-stage hidden" id="stage-2" data-step="2" aria-labelledby="s2-title">
+      <h2 id="s2-title">Sizing, spend checklist, and preflight<span class="dev-tag">Step 2</span></h2>
+      <p class="purpose">Lock your approved subscription allowlist, confirm cost ceilings for any unpriced mandatory meters, and run the Cloud Shell preflight check.</p>
+
+      <fieldset>
+        <legend>Subscription, tenant, and naming</legend>
+        <div class="stage-grid">
+          <label class="field" for="cfg-sub">
+            <span>Target subscription ID</span>
+            <input type="text" id="cfg-sub" required autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000" data-error="cfg-sub-error">
+            <span class="field-error" id="cfg-sub-error">Enter a valid 36-character subscription GUID.</span>
+          </label>
+          <label class="field" for="cfg-tenant">
+            <span>Tenant ID</span>
+            <input type="text" id="cfg-tenant" required autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000" data-error="cfg-tenant-error">
+            <span class="field-error" id="cfg-tenant-error">Enter a valid 36-character tenant GUID.</span>
+          </label>
+          <label class="field" for="cfg-location">
+            <span>Azure region</span>
+            <input type="text" id="cfg-location" value="eastus2" required autocomplete="off" spellcheck="false" data-error="cfg-location-error">
+            <span class="field-error" id="cfg-location-error">Enter a lowercase Azure region name (e.g. eastus2, usgovvirginia).</span>
+          </label>
+          <label class="field" for="cfg-runid">
+            <span>Lab run ID (RG ownership tag)</span>
+            <input type="text" id="cfg-runid" value="lab-001" required autocomplete="off" spellcheck="false" data-error="cfg-runid-error">
+            <span class="field-error" id="cfg-runid-error">2–48 alphanumeric, dot, underscore, or hyphen characters.</span>
+          </label>
+          <label class="field" for="cfg-identifier">
+            <span>Identifier prefix</span>
+            <input type="text" id="cfg-identifier" value="avdlab" required autocomplete="off" spellcheck="false" data-error="cfg-identifier-error">
+            <span class="field-error" id="cfg-identifier-error">2–16 chars starting with a letter (letters, digits, hyphens).</span>
+          </label>
+          <label class="field" for="cfg-vmprefix">
+            <span>VM name prefix</span>
+            <input type="text" id="cfg-vmprefix" value="avdl" required autocomplete="off" spellcheck="false" data-error="cfg-vmprefix-error">
+            <span class="field-error" id="cfg-vmprefix-error">2–16 chars starting with a letter (letters, digits, hyphens).</span>
+          </label>
+        </div>
+        <label class="field gap-sm" for="cfg-approved-subs">
+          <span>Approved-subscription allowlist (comma or newline separated GUIDs)</span>
+          <textarea class="prose" id="cfg-approved-subs" rows="2" autocomplete="off" spellcheck="false" placeholder="Leave blank to allow only the target subscription ID above."></textarea>
+          <small>Any pasted state or teardown target outside this allowlist is rejected fail-closed.</small>
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Sizing, storage, monitoring, and shutdown</legend>
+        <div class="stage-grid">
+          <label class="field" for="cfg-vmsize">
+            <span>Session host VM SKU</span>
+            <select id="cfg-vmsize">
+              <option value="Standard_D4ads_v5" selected>Standard_D4ads_v5 (4 vCPU)</option>
+              <option value="Standard_D2ads_v5">Standard_D2ads_v5 (2 vCPU)</option>
+              <option value="Standard_B2s">Standard_B2s (2 vCPU, light lab)</option>
+            </select>
+          </label>
+          <label class="field" for="cfg-hostcount">
+            <span>Session host count</span>
+            <input type="number" id="cfg-hostcount" min="1" max="500" value="1">
+            <small id="hostcount-help">PoC fast-path with FSLogix enabled provisions 2 hosts by default.</small>
+          </label>
+          <label class="field" for="cfg-storage">
+            <span>Profile storage backend</span>
+            <select id="cfg-storage">
+              <option value="azureFiles" selected>Azure Files</option>
+              <option value="anf">Azure NetApp Files (4 TiB template default)</option>
+            </select>
+            <small>Azure/FederalAVD pins ANF capacity pools to <code>sizeTiB = 4</code> (upstream Azure minimum is 1 TiB + Flexible throughput).</small>
+          </label>
+          <label class="field" for="cfg-deadline">
+            <span>Teardown deadline (UTC ISO-8601)</span>
+            <input type="text" id="cfg-deadline" autocomplete="off" spellcheck="false" placeholder="2026-12-25T23:59:00Z">
+            <small>Applied post-deploy as a tag on every created resource group alongside VM auto-shutdown.</small>
+          </label>
+        </div>
+
+        <div class="stage-grid">
+          <label class="field" for="cfg-subnet-id" id="subnet-id-wrap">
+            <span>Session host subnet resource ID (for existing VNet)</span>
+            <input type="text" id="cfg-subnet-id" autocomplete="off" spellcheck="false" placeholder="/subscriptions/.../subnets/snet-hosts">
+          </label>
+          <label class="field" for="cfg-appgroups" id="appgroups-wrap">
+            <span>App group security groups (PoC, comma-separated object IDs or names)</span>
+            <input type="text" id="cfg-appgroups" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000">
+          </label>
+        </div>
+
+        <div class="stage-grid">
+          <label class="switch" for="cfg-monitoring">
+            <input type="checkbox" id="cfg-monitoring" checked>
+            <span><strong>Enable monitoring (Log Analytics)</strong><br><span class="muted">Labs default to <code>dailyQuotaGb: 0.05</code> (above Azure's 0.023 GB/day minimum). Daily cap stops ingestion until reset.</span></span>
+          </label>
+          <label class="switch" for="cfg-fslogix">
+            <input type="checkbox" id="cfg-fslogix" checked>
+            <span><strong>Deploy FSLogix storage</strong><br><span class="muted">Triggers 14-day soft-delete retention meters on Azure Files.</span></span>
+          </label>
+        </div>
+        <div class="stage-grid">
+          <label class="field" for="cfg-autoshutdown">
+            <span>VM auto-shutdown schedule (UTC)</span>
+            <input type="time" id="cfg-autoshutdown" value="22:00">
+            <small>Auto-shutdown stops VM compute only; standing meters (NAT GW, PIP, ANF, HSM) keep billing.</small>
+          </label>
+          <label class="field" for="cfg-hsm-days" id="hsm-days-wrap">
+            <span>HSM soft-delete retention days (lab min 7, purge-protected default 90)</span>
+            <input type="number" id="cfg-hsm-days" min="7" max="90" value="90">
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="panel" id="cost-panel">
+        <div class="actions">
+          <h3 id="cost-heading">Estimated monthly cost (active + standing + usage)</h3>
+          <span class="pill" id="cost-snapshot-pill">Snapshot age: checking</span>
+        </div>
+        <p class="form-note" id="cost-stale-note"></p>
+        <div class="cost-summary">
+          <div class="cost-kpi"><span class="lbl">Priced monthly (USD)</span><span class="val" id="cost-priced">$0.00</span></div>
+          <div class="cost-kpi"><span class="lbl">Max cleanup overrun (USD)</span><span class="val" id="cost-overrun">$5.00</span></div>
+          <div class="cost-kpi"><span class="lbl">Total ceiling (USD)</span><span class="val" id="cost-total">$5.00</span></div>
+        </div>
+        <div class="table-wrap">
+          <table class="kv">
+            <thead>
+              <tr>
+                <th scope="col">Meter</th>
+                <th scope="col">Category</th>
+                <th scope="col">Unit / qty</th>
+                <th scope="col">Monthly USD</th>
+                <th scope="col">Status / ceiling</th>
+              </tr>
+            </thead>
+            <tbody id="cost-rows"></tbody>
+          </table>
+        </div>
+        <div id="cost-warnings" class="gap-sm"></div>
+        <p class="form-note gap-sm" id="cost-disclaimer"></p>
+        <label class="switch gap-sm" for="cfg-consent">
+          <input type="checkbox" id="cfg-consent">
+          <span><strong>I understand this is an informed-consent checklist only</strong><br><span class="muted">Under <code>connect-src 'none'</code>, this browser cannot enforce live Azure spend. Azure Budgets lag 8–24 hours (alert-only). Any maintainer- or agent-executed live run still requires <code>AGENTS.md</code> <code>go batch &lt;id&gt; $&lt;total&gt;</code>.</span></span>
+        </label>
+        <p class="form-note" id="spend-gate-status" role="status" aria-live="polite"></p>
+      </div>
+
+      <div class="panel gap" id="cli-bridge-panel">
+        <h3>Run single-command PowerShell 7 CLI harness (optional)</h3>
+        <p class="form-note">Export a strict <code>deploy-config/v1</code> JSON file (zero secrets) to run Steps 0–6 in one PowerShell 7 session via <code>Invoke-FederalAvdDeploy.ps1</code> without copy-pasting per-step state lines.</p>
+        <div class="actions">
+          <button type="button" class="secondary" id="dl-cli-config">Export CLI config (deploy-config.json)</button>
+          <span class="muted" id="cli-config-status" role="status" aria-live="polite"></span>
+        </div>
+        <div class="term gap-sm" data-shell="pwsh">
+          <div class="term-head">
+            <span class="term-label">Local checkout (pwsh 7)</span>
+            <span class="copy-wrap">
+              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-cli-local" aria-label="Copy local CLI harness command">Copy</button>
+              <span class="copy-tip" role="status"></span>
+            </span>
+          </div>
+          <pre id="cmd-cli-local" tabindex="0">pwsh -NoProfile -File scripts/deploy/Invoke-FederalAvdDeploy.ps1 -ConfigFile ./deploy-config.json</pre>
+        </div>
+        <details class="more gap-sm">
+          <summary>Standalone Azure Cloud Shell (hardened pinned SHA)</summary>
+          <p class="form-note">Upload <code>deploy-config.json</code> via Cloud Shell <strong>Manage files &rarr; Upload</strong> to <code>./deploy-config.json</code>, verify <code>$avdOpsSha</code> against the signed <code>avd-ops</code> release notes, then run:</p>
+          <div class="term gap-sm" data-shell="pwsh">
+            <div class="term-head">
+              <span class="term-label">Cloud Shell (hardened pinned SHA)</span>
+              <span class="copy-wrap">
+                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-cli-cloudshell" aria-label="Copy hardened Cloud Shell CLI harness command">Copy</button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+            </div>
+            <pre id="cmd-cli-cloudshell" tabindex="0">$avdOpsSha = '&lt;pinned-avd-ops-40-char-sha-from-signed-release&gt;'
+$nullDev = if ($IsWindows) { 'NUL' } else { '/dev/null' }
+$env:GIT_CONFIG_NOSYSTEM = '1'; $env:GIT_CONFIG_GLOBAL = $nullDev; $env:GIT_TERMINAL_PROMPT = '0'
+$gitBase = @('-c',"core.hooksPath=$nullDev",'-c','core.fsmonitor=false','-c','core.useBuiltinFSMonitor=false','-c','core.pager=cat','-c','filter.lfs.process=','-c','filter.lfs.smudge=','-c','filter.lfs.required=false','-c','credential.helper=','-c','core.symlinks=false','-c','submodule.recurse=false','-c','fetch.recurseSubmodules=false','-c','protocol.allow=never','-c','protocol.https.allow=always','-c','http.sslVerify=true')
+$repoDir = [IO.Path]::GetFullPath((Join-Path (Get-Location).Path 'avd-ops'))
+$cfgPath = [IO.Path]::GetFullPath((Join-Path (Get-Location).Path 'deploy-config.json'))
+if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf)) { throw 'deploy-config.json must be a regular file.' }
+if (-not (Test-Path -LiteralPath $repoDir)) {
+  &amp; git @gitBase clone --no-checkout https://github.com/avd-ops/avd-ops.git $repoDir
+  if ($LASTEXITCODE -ne 0) { throw 'git clone failed.' }
+  &amp; git -C $repoDir @gitBase fetch --depth 1 origin $avdOpsSha
+  if ($LASTEXITCODE -ne 0) { throw 'git fetch failed.' }
+  &amp; git -C $repoDir @gitBase checkout --detach $avdOpsSha
+  if ($LASTEXITCODE -ne 0) { throw 'git checkout failed.' }
+}
+$repoItem = Get-Item -LiteralPath $repoDir -Force
+$gitItem = Get-Item -LiteralPath (Join-Path $repoDir '.git') -Force
+if ($repoItem.Attributes -band [IO.FileAttributes]::ReparsePoint -or $gitItem.PSIsContainer -eq $false -or $gitItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Symlink/reparse point or non-directory .git rejected.' }
+$badCfg = &amp; git -C $repoDir @gitBase config --local --list | Where-Object { $_ -match '^(url\..*\.(insteadOf|pushInsteadOf)|filter\.|http\.extraHeader|http\..*proxy|include\.|credential\.)' }
+if ($badCfg) { throw "Forbidden local git config detected: $badCfg" }
+$origin = &amp; git -C $repoDir @gitBase remote get-url origin
+if ($LASTEXITCODE -ne 0 -or $origin -notmatch '\Ahttps://github\.com/avd-ops/avd-ops(\.git)?\z') { throw "Unexpected origin: $origin" }
+$head = &amp; git -C $repoDir @gitBase rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $head -cne $avdOpsSha) { throw "HEAD mismatch: $head" }
+$hidden = &amp; git -C $repoDir @gitBase ls-files -v | Where-Object { $_ -cmatch '^[hS] ' }
+if ($hidden) { throw 'assume-unchanged/skip-worktree entries detected.' }
+$dirty = &amp; git -C $repoDir @gitBase status --porcelain --ignored | Where-Object { $_ -notmatch '^!! (\.vscode/|\.DS_Store)$' }
+if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'Working tree is not clean.' }
+$scriptPath = [IO.Path]::GetFullPath((Join-Path $repoDir 'scripts/deploy/Invoke-FederalAvdDeploy.ps1'))
+pwsh -NoProfile -File $scriptPath -ConfigFile $cfgPath</pre>
+          </div>
+        </details>
+      </div>
+
+      <h3>Run preflight in your shell</h3>
+      <div class="runline"><span>For <strong class="runin-label">Cloud Shell, PowerShell</strong>.</span><button type="button" class="linkbtn open-settings">Change</button></div>
+      <div class="term" data-shell="pwsh">
+        <div class="term-head">
+          <span class="term-label">Step 2 preflight</span>
+          <span class="copy-wrap">
+            <button type="button" class="copy-btn" command="--copy" commandfor="cmd-preflight" aria-label="Copy Step 2 preflight command">Copy</button>
+            <span class="copy-tip" role="status"></span>
+          </span>
+        </div>
+        <pre id="cmd-preflight" tabindex="0">Enter a target subscription ID and tenant ID above to generate the preflight command.</pre>
+      </div>
+
+      <div class="gap">
+        <label class="field" for="paste-preflight">
+          <span>Paste the preflight output</span>
+          <textarea class="paste" id="paste-preflight" autocomplete="off" spellcheck="false" placeholder="Paste terminal output containing the AVDOPS-STATE line."></textarea>
+          <small>The paste box clears immediately after parsing. Browser memory and undo buffers are not a secure secret store.</small>
+        </label>
+        <div class="actions">
+          <button type="button" id="parse-preflight">Parse preflight output</button>
+          <button type="button" class="secondary" id="clear-paste-preflight">Clear box</button>
+        </div>
+        <div class="reply hidden" id="reply-preflight" role="status" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- Step 3: Networking (optional) -->
+    <section class="wz-stage hidden" id="stage-3" data-step="3" aria-labelledby="s3-title">
+      <h2 id="s3-title">Deploy networking<span class="dev-tag">Step 3</span></h2>
+      <p class="purpose">Subscription-scoped <code>deployments/networking/networking.json</code> with flat <code>tags</code>, exact 40-character commit check, and post-deploy RG tagging.</p>
+
+      <div class="callout hidden" id="s3-skipped">
+        <p id="s3-skipped-text">Networking is skipped for this configuration. Press Next to continue.</p>
+      </div>
+
+      <div id="s3-active">
+        <div class="stage-grid">
+          <label class="field" for="cfg-routing">
+            <span>Default outbound routing</span>
+            <select id="cfg-routing">
+              <option value="nat" selected>NAT Gateway (fixed hourly + Public IP)</option>
+              <option value="nva">Existing NVA / firewall IP (nvaIpAddress)</option>
+              <option value="default">Default Azure outbound</option>
+            </select>
+          </label>
+          <label class="field hidden" for="cfg-nva-ip" id="nva-ip-wrap">
+            <span>NVA private IPv4 address</span>
+            <input type="text" id="cfg-nva-ip" autocomplete="off" spellcheck="false" placeholder="10.0.0.4" data-error="cfg-nva-ip-error">
+            <span class="field-error" id="cfg-nva-ip-error">Enter a valid IPv4 address for the existing NVA.</span>
+          </label>
+          <label class="field" for="cfg-local-param-networking">
+            <span>Local parameter file path (local pwsh mode)</span>
+            <input type="text" id="cfg-local-param-networking" value="./networking.parameters.json" autocomplete="off" spellcheck="false">
+          </label>
+        </div>
+        <label class="switch" for="s3-whatif">
+          <input type="checkbox" id="s3-whatif" checked>
+          <span><strong>Preview with <code>-WhatIf</code> first</strong><br><span class="muted">Uncheck only after reviewing the preview output.</span></span>
+        </label>
+        <div class="runline"><span>For <strong class="runin-label">Cloud Shell, PowerShell</strong>.</span><button type="button" class="linkbtn open-settings">Change</button></div>
+        <div class="term" data-shell="pwsh">
+          <div class="term-head">
+            <span class="term-label">Step 3 networking</span>
+            <span class="copy-wrap">
+              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-networking" aria-label="Copy Step 3 networking command">Copy</button>
+              <span class="copy-tip" role="status"></span>
+            </span>
+          </div>
+          <pre id="cmd-networking" tabindex="0">Complete Step 2 to generate the networking command.</pre>
+        </div>
+        <div class="actions">
+          <button type="button" class="secondary" id="dl-params-networking">Download networking.parameters.json</button>
+        </div>
+        <div class="gap">
+          <label class="field" for="paste-networking">
+            <span>Paste the networking output</span>
+            <textarea class="paste" id="paste-networking" autocomplete="off" spellcheck="false" placeholder="Paste terminal output containing the AVDOPS-STATE line."></textarea>
+            <small>Clears immediately after parsing. Never paste secrets.</small>
+          </label>
+          <div class="actions">
+            <button type="button" id="parse-networking">Parse networking output</button>
+          </div>
+          <div class="reply hidden" id="reply-networking" role="status" aria-live="polite"></div>
+        </div>
+        <details class="more">
+          <summary>Disconnected? Run ARM deployment-status resume check</summary>
+          <div class="term gap-sm" data-shell="pwsh">
+            <div class="term-head">
+              <span class="term-label">ARM resume check</span>
+              <span class="copy-wrap">
+                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-resume-3" aria-label="Copy resume check command">Copy</button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+            </div>
+            <pre id="cmd-resume-3" tabindex="0"></pre>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Step 4: Shared Services (optional) -->
+    <section class="wz-stage hidden" id="stage-4" data-step="4" aria-labelledby="s4-title">
+      <h2 id="s4-title">Deploy shared services<span class="dev-tag">Step 4</span></h2>
+      <p class="purpose">Optional standalone <code>deployments/sharedServices/sharedServices.json</code> using scoped <code>Microsoft.Resources/resourceGroups</code> tags.</p>
+
+      <div class="callout hidden" id="s4-skipped">
+        <p id="s4-skipped-text">Shared Services is skipped for PoC fast-path. Press Next to continue.</p>
+      </div>
+
+      <div id="s4-active">
+        <label class="switch" for="cfg-skip-shared">
+          <input type="checkbox" id="cfg-skip-shared">
+          <span><strong>Skip standalone Shared Services deployment</strong><br><span class="muted">For Automated host pools, skipping requires an existing Log Analytics workspace resource ID or monitoring disabled.</span></span>
+        </label>
+        <div id="s4-inner">
+          <div class="stage-grid">
+            <label class="switch" for="cfg-s4-helper">
+              <input type="checkbox" id="cfg-s4-helper">
+              <span><strong>Enable inline helper VM</strong><br><span class="muted">Prompts for <code>virtualMachineAdminUserName</code> / <code>Password</code> in-shell only.</span></span>
+            </label>
+            <label class="switch" for="cfg-s4-dj">
+              <input type="checkbox" id="cfg-s4-dj">
+              <span><strong>AD DS / Hybrid domain operations</strong><br><span class="muted">Prompts for domain join credentials in-shell only.</span></span>
+            </label>
+          </div>
+          <label class="switch" for="s4-whatif">
+            <input type="checkbox" id="s4-whatif" checked>
+            <span><strong>Preview with <code>-WhatIf</code> first</strong></span>
+          </label>
+          <div class="runline"><span>For <strong class="runin-label">Cloud Shell, PowerShell</strong>.</span><button type="button" class="linkbtn open-settings">Change</button></div>
+          <div class="term" data-shell="pwsh">
+            <div class="term-head">
+              <span class="term-label">Step 4 shared services</span>
+              <span class="copy-wrap">
+                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-shared" aria-label="Copy Step 4 shared services command">Copy</button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+            </div>
+            <pre id="cmd-shared" tabindex="0">Complete Step 2 to generate the shared services command.</pre>
+          </div>
+          <div class="actions">
+            <button type="button" class="secondary" id="dl-params-shared">Download sharedServices.parameters.json</button>
+          </div>
+          <div class="gap">
+            <label class="field" for="paste-shared">
+              <span>Paste the shared services output</span>
+              <textarea class="paste" id="paste-shared" autocomplete="off" spellcheck="false" placeholder="Paste terminal output containing the AVDOPS-STATE line."></textarea>
+              <small>Clears immediately after parsing. Never paste secrets.</small>
+            </label>
+            <div class="actions">
+              <button type="button" id="parse-shared">Parse shared services output</button>
+            </div>
+            <div class="reply hidden" id="reply-shared" role="status" aria-live="polite"></div>
+          </div>
+        </div>
+        <details class="more">
+          <summary>Disconnected? Run ARM deployment-status resume check</summary>
+          <div class="term gap-sm" data-shell="pwsh">
+            <div class="term-head">
+              <span class="term-label">ARM resume check</span>
+              <span class="copy-wrap">
+                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-resume-4" aria-label="Copy resume check command">Copy</button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+            </div>
+            <pre id="cmd-resume-4" tabindex="0"></pre>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Step 5: Host Pool -->
+    <section class="wz-stage hidden" id="stage-5" data-step="5" aria-labelledby="s5-title">
+      <h2 id="s5-title">Deploy host pool<span class="dev-tag">Step 5</span></h2>
+      <p class="purpose">Deploys the selected host pool template at subscription scope. Secrets are prompted strictly in-memory inside your shell via <code>Read-Host -AsSecureString</code> or Key Vault lookup.</p>
+
+      <div class="callout caution" id="timeout-advisory" role="note">
+        <p><strong>Cloud Shell 20-minute timeout advisory:</strong> Standard and Automated host pool deployments can outlast Azure Cloud Shell's 20-minute inactivity timeout. Switch to local PowerShell 7 for sustained runs, or use the ARM resume check below if disconnected.</p>
+        <div class="actions">
+          <button type="button" class="secondary" id="switch-local-pwsh">Switch to local Windows pwsh 7</button>
+          <button type="button" class="secondary" id="switch-local-macos">Switch to local macOS pwsh 7</button>
+        </div>
+      </div>
+
+      <fieldset>
+        <legend>Optional in-shell Key Vault secret lookup (names only, never secret values)</legend>
+        <label class="switch" for="cfg-use-kv-lookup">
+          <input type="checkbox" id="cfg-use-kv-lookup">
+          <span><strong>Read active <code>secureString</code> parameters via <code>(Get-AzKeyVaultSecret).SecretValue</code></strong><br><span class="muted">No <code>-AsPlainText</code> is ever emitted. Browser never sees secret values.</span></span>
+        </label>
+        <div class="stage-grid hidden" id="kv-lookup-fields">
+          <label class="field" for="cfg-kv-name">
+            <span>Key Vault name</span>
+            <input type="text" id="cfg-kv-name" autocomplete="off" spellcheck="false" placeholder="kv-avd-lab-01">
+          </label>
+          <label class="field" for="cfg-kv-admin-user">
+            <span>Secret name for VM admin username</span>
+            <input type="text" id="cfg-kv-admin-user" autocomplete="off" spellcheck="false" placeholder="vm-admin-user">
+          </label>
+          <label class="field" for="cfg-kv-admin-pass">
+            <span>Secret name for VM admin password</span>
+            <input type="text" id="cfg-kv-admin-pass" autocomplete="off" spellcheck="false" placeholder="vm-admin-pass">
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="stage-grid">
+        <label class="field" for="cfg-local-param-hostpool">
+          <span>Local parameter file path (local pwsh mode)</span>
+          <input type="text" id="cfg-local-param-hostpool" value="./hostpool.parameters.json" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="switch" for="s5-whatif">
+          <input type="checkbox" id="s5-whatif" checked>
+          <span><strong>Preview with <code>-WhatIf</code> first</strong></span>
+        </label>
+      </div>
+
+      <div class="runline"><span>For <strong class="runin-label">Cloud Shell, PowerShell</strong>.</span><button type="button" class="linkbtn open-settings">Change</button></div>
+      <div class="term" data-shell="pwsh">
+        <div class="term-head">
+          <span class="term-label" id="s5-term-label">Step 5 host pool</span>
+          <span class="copy-wrap">
+            <button type="button" class="copy-btn" command="--copy" commandfor="cmd-hostpool" aria-label="Copy Step 5 host pool command">Copy</button>
+            <span class="copy-tip" role="status"></span>
+          </span>
+        </div>
+        <pre id="cmd-hostpool" tabindex="0">Complete Step 2 to generate the host pool command.</pre>
+      </div>
+      <div class="actions">
+        <button type="button" class="secondary" id="dl-params-hostpool">Download hostpool.parameters.json</button>
+      </div>
+
+      <div class="gap">
+        <label class="field" for="paste-hostpool">
+          <span>Paste the host pool output</span>
+          <textarea class="paste" id="paste-hostpool" autocomplete="off" spellcheck="false" placeholder="Paste terminal output containing the AVDOPS-STATE line."></textarea>
+          <small>Clears immediately after parsing. Do not enable <code>Start-Transcript</code> while supplying secrets.</small>
+        </label>
+        <div class="actions">
+          <button type="button" id="parse-hostpool">Parse host pool output</button>
+        </div>
+        <div class="reply hidden" id="reply-hostpool" role="status" aria-live="polite"></div>
+      </div>
+
+      <details class="more">
+        <summary>Disconnected or hit 20-minute timeout? Run ARM resume check</summary>
+        <div class="term gap-sm" data-shell="pwsh">
+          <div class="term-head">
+            <span class="term-label">ARM resume check</span>
+            <span class="copy-wrap">
+              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-resume-5" aria-label="Copy resume check command">Copy</button>
+              <span class="copy-tip" role="status"></span>
+            </span>
+          </div>
+          <pre id="cmd-resume-5" tabindex="0"></pre>
+        </div>
+      </details>
+    </section>
+
+    <!-- Step 6: Verify & Handoff -->
+    <section class="wz-stage hidden" id="stage-6" data-step="6" aria-labelledby="s6-title">
+      <h2 id="s6-title">Verify and export handoff<span class="dev-tag">Step 6</span></h2>
+      <p class="purpose">Test client connectivity separately on <code>/linecheck/</code>, then export a <code>federalavd-handoff/v1</code> JSON bundle locally with explicit redaction mode.</p>
+
+      <div class="callout">
+        <p><strong>Browser network check lives separately:</strong> Because this page enforces <code>connect-src 'none'</code>, run client reachability, RTT, and jitter checks in <a href="https://avd-ops.app/linecheck/">avd-linecheck</a>.</p>
+      </div>
+
+      <div class="panel">
+        <h3>Export <code>federalavd-handoff/v1</code></h3>
+        <div class="stage-grid gap-sm">
+          <label class="field" for="cfg-export-mode">
+            <span>Export mode</span>
+            <select id="cfg-export-mode">
+              <option value="public-redacted" selected>public-redacted (safe for sharing or issues)</option>
+              <option value="local-attach">local-attach (preserves real IDs; never share publicly)</option>
+            </select>
+          </label>
+          <label class="switch" for="cfg-ext-attach">
+            <input type="checkbox" id="cfg-ext-attach">
+            <span><strong>Mark eligible for non-production <code>ExternalAttach</code></strong><br><span class="muted">Allowed only when disposable lab mode is enabled.</span></span>
+          </label>
+        </div>
+        <div class="actions">
+          <button type="button" id="dl-handoff">Download handoff JSON</button>
+          <span class="copy-wrap">
+            <button type="button" class="secondary copy-btn" command="--copy" commandfor="handoff-preview" aria-label="Copy handoff JSON preview">Copy JSON</button>
+            <span class="copy-tip light" role="status"></span>
+          </span>
+          <span class="muted" id="handoff-status" role="status"></span>
+        </div>
+        <pre class="handoff-pre" id="handoff-preview" tabindex="0"></pre>
+      </div>
+
+      <div class="next-cards">
+        <div class="panel">
+          <h3>Next steps across avd-ops</h3>
+          <p class="muted">Use your exported <code>local-attach</code> bundle offline with sibling repos:</p>
+          <ul class="reply-list">
+            <li><strong>Non-Azure overlays:</strong> Apply optional <code>avd-landing-zone/planes/</code> Entra, Intune, or monitoring overlays.</li>
+            <li><strong>Baseline discovery:</strong> Run read-only <code>avd-current-state</code> collection to record post-deploy <code>C11</code> facts.</li>
+            <li><strong>Benchmarking (lab only):</strong> Pass <code>local-attach</code> to non-production <code>avd-benchmark</code> <code>ExternalAttach</code> (never against production pools).</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Step 7: Lab Teardown -->
+    <section class="wz-stage hidden" id="stage-7" data-step="7" aria-labelledby="s7-title">
+      <h2 id="s7-title">Ordered multi-RG lab teardown<span class="dev-tag">Step 7</span></h2>
+      <p class="purpose">Remove only lab-created resources verified by live <code>avdops-lab-run</code> tags and exact captured IDs. Pre-existing Step 1 VNets/RGs are excluded.</p>
+
+      <div class="panel">
+        <h3>Captured lab inventory (in-memory)</h3>
+        <div class="kv-grid" id="teardown-inventory"></div>
+      </div>
+
+      <label class="switch" for="cfg-discard-last-copy">
+        <input type="checkbox" id="cfg-discard-last-copy">
+        <span><strong>Confirm sole-copy backup check (<code>-DiscardLastCopy</code>)</strong><br><span class="muted">Required by <code>AGENTS.md</code> before deleting lab logs, evidence, or backups.</span></span>
+      </label>
+
+      <label class="switch" for="cfg-teardown-execute">
+        <input type="checkbox" id="cfg-teardown-execute">
+        <span><strong>Execute deletion (disable default <code>-WhatIf</code>)</strong><br><span class="muted">Leave unchecked for dry-run preview.</span></span>
+      </label>
+
+      <div class="runline"><span>For <strong class="runin-label">Cloud Shell, PowerShell</strong>.</span><button type="button" class="linkbtn open-settings">Change</button></div>
+      <div class="term" data-shell="pwsh">
+        <div class="term-head">
+          <span class="term-label">Step 7 teardown</span>
+          <span class="copy-wrap">
+            <button type="button" class="copy-btn" command="--copy" commandfor="cmd-teardown" aria-label="Copy Step 7 teardown command">Copy</button>
+            <span class="copy-tip" role="status"></span>
+          </span>
+        </div>
+        <pre id="cmd-teardown" tabindex="0">Check the sole-copy backup confirmation above to generate the teardown command.</pre>
+      </div>
+
+      <div class="gap">
+        <label class="field" for="paste-cleanup">
+          <span>Paste the teardown output</span>
+          <textarea class="paste" id="paste-cleanup" autocomplete="off" spellcheck="false" placeholder="Paste terminal output containing the AVDOPS-STATE cleanup line."></textarea>
+          <small>Clears immediately after parsing. Verify zero soft-deleted Key Vaults or Managed HSMs remain in every approved subscription.</small>
+        </label>
+        <div class="actions">
+          <button type="button" id="parse-cleanup">Parse teardown output</button>
+        </div>
+        <div class="reply hidden" id="reply-cleanup" role="status" aria-live="polite"></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<nav class="wz-nav wide" aria-label="Step navigation">
+  <div class="in">
+    <button type="button" class="secondary" id="nav-back">Back</button>
+    <span class="where" id="nav-where">Step 0 of 7 · Intake</span>
+    <button type="button" id="nav-next">Next</button>
+  </div>
+</nav>
+
+<footer class="disclaimer">
+  <div class="wrap">
+    <p><!-- shell:disclaimer-footer -->
+Community research project. Use at your own risk. No warranty. Built on my own time for research and learning. Not affiliated with, endorsed by or supported by my employer or Microsoft. Provided "as is", without warranty of any kind, under each repo's license. You use it at your own risk and own the Azure charges it incurs. Zero network egress (<code>connect-src 'none'</code>). <a href="https://avd-ops.github.io/avd-landing-zone/portal/">Legacy avd-landing-zone portal</a> &middot; <a href="https://avd-ops.dev/docs/decisions/0064-federalavd-paste-back-deploy-stepper.html">ADR 0064</a>.
+<!-- /shell:disclaimer-footer --></p>
+  </div>
+</footer>
+
+<!-- Native <dialog> Settings Sheet (no role="dialog" / aria-modal per native modal semantics). -->
+<dialog class="sheet" id="settings-dialog" closedby="any" aria-labelledby="settings-title">
+  <div class="panel-head">
+    <h1 id="settings-title">Settings</h1>
+    <button type="button" class="linkbtn" command="close" commandfor="settings-dialog">Close</button>
+  </div>
+
+  <fieldset>
+    <legend>Run commands in</legend>
+    <p class="form-note">Saved as a non-sensitive UI preference in this browser. Local shells use interactive browser/WAM sign-in by default.</p>
+    <div class="radio-row" id="runin-options">
+      <label class="radio-pill"><input type="radio" name="runin" value="cloudshell-pwsh" checked autofocus>Cloud Shell (pwsh)</label>
+      <label class="radio-pill"><input type="radio" name="runin" value="cloudshell-bash">Cloud Shell (Bash)</label>
+      <label class="radio-pill"><input type="radio" name="runin" value="windows">Windows (pwsh 7)</label>
+      <label class="radio-pill"><input type="radio" name="runin" value="macos">macOS (pwsh 7)</label>
+    </div>
+    <label class="switch gap-sm" for="cfg-headless-device">
+      <input type="checkbox" id="cfg-headless-device">
+      <span><strong>Use device-code sign-in (headless terminals only)</strong><br><span class="muted">Off by default so local Windows/macOS uses browser/WAM sign-in.</span></span>
+    </label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Appearance &amp; developer mode</legend>
+    <div class="radio-row" id="theme-options">
+      <label class="radio-pill"><input type="radio" name="theme-mode" value="system" checked>System</label>
+      <label class="radio-pill"><input type="radio" name="theme-mode" value="light">Light</label>
+      <label class="radio-pill"><input type="radio" name="theme-mode" value="dark">Dark</label>
+    </div>
+    <label class="switch gap-sm" for="cfg-devmode">
+      <input type="checkbox" id="cfg-devmode">
+      <span><strong>Developer mode</strong><br><span class="muted">Show ADR and step reference tags inline.</span></span>
+    </label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Local JSON state (in-memory only)</legend>
+    <p class="form-note">Outputs and IDs are never written to <code>localStorage</code>. Save a local JSON file to pause and resume a long deployment.</p>
+    <div class="actions">
+      <button type="button" class="secondary" id="state-save">Save state JSON</button>
+      <label class="btnlink secondary" for="state-load-file">Load state JSON<input type="file" id="state-load-file" class="visually-hidden" accept=".json,application/json"></label>
+      <button type="button" class="secondary" id="state-reset">Start over</button>
+    </div>
+    <p class="form-note" id="state-status" role="status"></p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Offline multi-file static archive</legend>
+    <p class="form-note">Download the self-contained archive (built at publish time, zero network calls), unzip it locally, and open <code>index.html</code>:</p>
+    <div class="actions">
+      <a class="btnlink secondary" href="federalavd-deploy-offline.zip" download="federalavd-deploy-offline.zip">Download offline archive (.zip)</a>
+    </div>
+    <p class="form-note">Or build it yourself from an <code>avd-ops</code> checkout:</p>
+    <pre>node scripts/deploy/build-offline-archive.mjs --out ./federalavd-deploy-offline --zip ./federalavd-deploy-offline.zip</pre>
+  </fieldset>
+</dialog>
+
+<!-- Native <dialog> Report a Problem Sheet -->
+<dialog class="sheet" id="report-dialog" closedby="any" aria-labelledby="report-title">
+  <div class="panel-head">
+    <h1 id="report-title">Report a problem</h1>
+    <button type="button" class="linkbtn" command="close" commandfor="report-dialog">Close</button>
+  </div>
+  <p class="muted">This builds a link to open a <strong>public</strong> GitHub issue. Your browser redacts tenant names, GUIDs, sovereign hosts, IPs, and custom words first. Review the preview before submitting.</p>
+
+  <label class="field" for="report-desc">
+    <span>What happened?</span>
+    <textarea class="prose" id="report-desc" rows="3" autofocus placeholder="Describe the step and issue (avoid secrets)."></textarea>
+  </label>
+  <label class="switch" for="report-include-summary">
+    <input type="checkbox" id="report-include-summary" checked>
+    <span><strong>Include redacted step summary</strong><br><span class="muted">Never includes <code>local-attach</code> exports or subscription GUIDs.</span></span>
+  </label>
+  <label class="field" for="report-terms">
+    <span>Also redact (comma-separated private words)</span>
+    <input type="text" id="report-terms" autocomplete="off" spellcheck="false" placeholder="company, prefix, server-name">
+  </label>
+  <div class="actions">
+    <button type="button" class="secondary" id="report-refresh">Refresh redacted preview</button>
+  </div>
+  <label class="field" for="report-preview">
+    <span>Redacted preview (editable before opening GitHub)</span>
+    <textarea id="report-preview" rows="8" spellcheck="false"></textarea>
+  </label>
+  <p class="form-note" id="report-warnings" role="status"></p>
+  <label class="switch" for="report-confirm">
+    <input type="checkbox" id="report-confirm">
+    <span><strong>I have read the redacted preview and it holds nothing private</strong></span>
+  </label>
+  <div class="actions">
+    <button type="button" id="report-open" disabled>Open GitHub issue</button>
+    <span class="copy-wrap">
+      <button type="button" class="secondary copy-btn" command="--copy" commandfor="report-preview" aria-label="Copy redacted report">Copy report</button>
+      <span class="copy-tip light" role="status"></span>
+    </span>
+    <span class="muted" id="report-status" role="status"></span>
+  </div>
+</dialog>
+
+<div id="aria-announcer" class="visually-hidden" aria-live="polite"></div>
+
+<script src="../assets/engine/core.js"></script>
+<script src="../assets/engine/blocks.js"></script>
+<script src="../assets/engine/runin.js"></script>
+<script src="../assets/engine/statelines.js"></script>
+<script src="../assets/engine/redact.js"></script>
+<script src="deploy-data.js"></script>
+<script src="deploy-core.js"></script>
+<script src="deploy-page.js"></script>
+</body>
+</html>

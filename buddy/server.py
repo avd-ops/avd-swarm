@@ -41,27 +41,15 @@ import voice_check  # noqa: E402
 from avd_swarm_mcp import tools as mcp_tools  # noqa: E402
 from buddy import assistant_router  # noqa: E402
 from buddy import transcript_store  # noqa: E402
+from buddy.build_artifacts import (  # noqa: E402
+    CSP_HEADER,
+    DEPLOY_CSP_HEADER,
+    REFERRER_POLICY,
+)
 
 APP_DIR = ROOT / "buddy/app"
 VOICE_SETTINGS_PATH = ROOT / "governance/buddy-voice.yml"
 
-CSP_HEADER = (
-    "default-src 'self'; "
-    "connect-src 'self'; "
-    "img-src 'self'; "
-    "style-src 'self'; "
-    "script-src 'self'; "
-    "font-src 'self'; "
-    "worker-src 'self'; "
-    "manifest-src 'self'; "
-    "object-src 'none'; "
-    "frame-ancestors 'none'; "
-    "base-uri 'none'; "
-    "form-action 'self'; "
-    "require-trusted-types-for 'script'; "
-    "trusted-types default"
-)
-REFERRER_POLICY = "no-referrer"
 PERMISSIONS_POLICY = (
     "camera=(), microphone=(self), geolocation=()"
     if os.environ.get("BUDDY_ALLOW_VOICE", "false").lower() == "true"
@@ -96,6 +84,7 @@ MIME_OVERRIDES = {
     ".css": "text/css; charset=utf-8",
     ".html": "text/html; charset=utf-8",
     ".json": "application/json; charset=utf-8",
+    ".zip": "application/zip",
 }
 
 DEFAULT_FIXTURE_PLAN = {
@@ -215,11 +204,13 @@ class BuddyState:
         vault_dir: Path | None = None,
         switch_file: Path | None = None,
         runtime_tier: str = "demo",
+        app_dir: Path | None = None,
     ) -> None:
         self.require_easy_auth = require_easy_auth
         self.sim_mode = sim_mode
         self.enforce_csrf = enforce_csrf
         self.runtime_tier = runtime_tier
+        self.app_dir = (app_dir or APP_DIR).resolve()
         self._csrf_secret = secrets.token_bytes(32)
         self.switch_position = switch_position
         self.token_spend_usd = token_spend_usd
@@ -263,7 +254,7 @@ class BuddyState:
             self.brain_index = assistant_router.BrainIndex(pinned_sha=brain_sha)
         self.learn_search = learn_search if learn_search is not None else (os.environ.get("AVD_LEARN_SEARCH", "1").strip() != "0")
         self.learn_opener = learn_opener
-        self.static_files = load_static_files(APP_DIR)
+        self.static_files = load_static_files(self.app_dir)
         self.turns: dict[str, dict[str, Any]] = {}
         self.idempotency_turns: dict[str, str] = {}
         self.assistant_daily_spend_usd: dict[str, float] = {}
@@ -351,7 +342,9 @@ class BuddyState:
     def build_artifact(self, kind: str, *, operator_claim: dict[str, str] | None = None) -> dict[str, Any]:
         """Build a schema-validated, Ghost-Trap-excluded 0-token artifact via shared avd_swarm_mcp core."""
         if kind == "posture":
-            if self.agent_api_url and not self.sim_mode:
+            if not self.sim_mode and (bool(self.agent_api_url) or self.runtime_tier == "hosted" or self.require_easy_auth):
+                if not self.agent_api_url:
+                    raise Tier2PostureUnavailableError("AGENT_API_URL is not configured")
                 try:
                     status, env = self._agent_api_request(
                         "/api/artifacts/posture",
@@ -1135,16 +1128,30 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
             if os.environ.get("BUDDY_VERBOSE") == "1":
                 super().log_message(fmt, *args)
 
-        def _send_security_headers(self) -> None:
-            self.send_header("Content-Security-Policy", CSP_HEADER)
+        @staticmethod
+        def _is_deploy_route(path: str) -> bool:
+            return path == "/deploy" or path.startswith("/deploy/")
+
+        def _send_security_headers(self, *, csp: str = CSP_HEADER) -> None:
+            self.send_header("Content-Security-Policy", csp)
             self.send_header("Referrer-Policy", REFERRER_POLICY)
             self.send_header("Permissions-Policy", PERMISSIONS_POLICY)
             self.send_header("X-Content-Type-Options", "nosniff")
 
-        def _send_json(self, status_code: int, payload: dict[str, Any], *, no_store: bool = True) -> None:
+        def _send_json(
+            self,
+            status_code: int,
+            payload: dict[str, Any],
+            *,
+            no_store: bool = True,
+            csp: str | None = None,
+        ) -> None:
+            if csp is None:
+                req_path = urllib.parse.urlsplit(getattr(self, "path", "") or "").path
+                csp = DEPLOY_CSP_HEADER if self._is_deploy_route(req_path) else CSP_HEADER
             body = json.dumps(payload).encode("utf-8")
             self.send_response(status_code)
-            self._send_security_headers()
+            self._send_security_headers(csp=csp)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             if no_store:
@@ -1342,6 +1349,30 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+            if path == "/deploy":
+                self.send_response(302)
+                self._send_security_headers(csp=DEPLOY_CSP_HEADER)
+                self.send_header("Location", "/deploy/")
+                self.send_header("Content-Length", "0")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
+
+            if path.startswith("/deploy/"):
+                lookup_path = "/deploy/index.html" if path == "/deploy/" else path
+                entry = state.static_files.get(lookup_path)
+                if entry is None:
+                    self._send_json(404, {"error": "not-found"}, no_store=True, csp=DEPLOY_CSP_HEADER)
+                    return
+                content_type, data = entry
+                self.send_response(200)
+                self._send_security_headers(csp=DEPLOY_CSP_HEADER)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
                 return
