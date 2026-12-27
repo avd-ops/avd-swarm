@@ -5,7 +5,7 @@
 >
 > - This is a personal project built on personal time **for research and learning**. It is **not affiliated with, endorsed by, or supported by the author's employer or Microsoft**, and it does not represent their views, products, or guidance.
 > - Provided **"as is", without warranty of any kind**, under the [MIT License](../LICENSE). You are responsible for reviewing code before running it and for any Azure or model charges.
-> - **Status:** Proposed (`2026-12-22`, red-team fixes applied from `pro` 3-lens + `claude-opus-5.5`). Spec only: `spikes/s1a/agent_api/mcp_tool_server.py` provides the early policy/caller foundation; the full dual-mode `avd-swarm-mcp` package is not built yet, nothing runs, and zero spend is authorized.
+> - **Status:** Proposed (`2026-12-27`, red-team fixes applied from `pro` 3-lens + `claude-opus-5.5`; Phase A `avd-swarm-mcp` v0.2.1 stdio core, schema registry, and GitHub Release wheel/container packaging readiness verified offline). **Phase B / Mode B hosted prerequisites in §9 remain open blockers** (`spec.md` §9a Steps 1–3, ACA `--logs-destination none`, 72h solo-mode time-lock, `standing-cost-ledger.json`, `go batch`, and live drill); nothing runs in hosted ACA and zero Azure spend is authorized.
 
 ---
 
@@ -28,7 +28,7 @@
   Supported Harnesses: Antigravity · Claude Desktop · Claude Code · Codex · OpenCode · VS Code · Cursor · GitHub Copilot · M365 Copilot (Mode B)
             │                                                  │
             │ Mode A: Local stdio ($0 Azure hosting)           │ Mode B: Streamable HTTP (MCP Phase B)
-            │ uvx --require-hashes avd-swarm-mcp               │ Entra OAuth 2.1 + PKCE S256, RFC 8707 aud
+            │ Verified wheel + SHA-256 + attestation           │ Entra OAuth 2.1 + PKCE S256, RFC 8707 aud
             ▼                                                  ▼
   +--------------------------------+            +---------------------------------------------+
   | Local stdio Process (no writes)|            | Hosted ACA Container (minReplicas: 0)       |
@@ -154,18 +154,32 @@ All resource IDs strictly validated (`planId` = `^[0-9a-f]{64}$`; `id` = `^[A-Za
 
 ## 8. Packaging & Harness Configuration Examples
 
-- **Supply chain:** PyPI Trusted Publishing with **PEP 740 / Sigstore attestations**, hashed lockfile, **`uvx --require-hashes`** for Mode A; digest-pinned `ghcr.io/avd-ops/avd-swarm-mcp@sha256:<digest>` for Mode B.
+- **Supply chain:**
+  - **Mode A (`stdio`):** Distributed as a versioned Python wheel (`avd_swarm_mcp-<version>-py3-none-any.whl`) + `.sha256` sidecar on immutable GitHub Releases with a GitHub build provenance attestation (`actions/attest-build-provenance`). *(Note: `uvx` does not support `--require-hashes`, and PEP 740 attestations apply to PyPI index distributions rather than GitHub Release wheels; verify the downloaded wheel with `sha256sum -c` and `gh attestation verify` before installing.)*
+  - **Mode B (`Streamable HTTP`):** Digest-pinned `ghcr.io/avd-ops/avd-swarm-mcp@sha256:<digest>` built by `mcp_server/Dockerfile` (installs the built wheel + pinned `mcp==2.3.0` and `pyyaml==6.0.4` into `/opt/pydeps` during the builder stage for zero cold-start `pip install` at runtime).
+
+**Tested Mode A Install & Verify Procedure (GitHub Release wheel, `$0`):**
+```bash
+# 1. Download wheel + SHA-256 sidecar from the immutable GitHub Release
+gh release download v0.2.1 -R avd-ops/avd-swarm --pattern 'avd_swarm_mcp-*'
+
+# 2. Verify SHA-256 checksum (Linux/macOS; in PowerShell compare Get-FileHash -Algorithm SHA256)
+sha256sum -c avd_swarm_mcp-0.2.1-py3-none-any.whl.sha256
+
+# 3. Verify GitHub artifact build provenance attestation
+gh attestation verify avd_swarm_mcp-0.2.1-py3-none-any.whl --repo avd-ops/avd-swarm
+
+# 4. Install into an isolated uv tool environment (or use `uv pip install --require-hashes -r <hashed-lockfile>`)
+uv tool install ./avd_swarm_mcp-0.2.1-py3-none-any.whl
+```
 
 **Local `stdio` (Antigravity / Claude Desktop / Claude Code / Codex / OpenCode / VS Code / Cursor / GitHub Copilot CLI & VS Code):**
 ```json
 {
   "mcpServers": {
     "avd-swarm": {
-      "command": "uvx",
+      "command": "avd-swarm-mcp",
       "args": [
-        "--require-hashes",
-        "--from", "avd-swarm-mcp==<pinned-version>",
-        "avd-swarm-mcp",
         "--vault", "<path-to-redacted-export-or-avd-private>",
         "--egress-mode", "redacted"
       ]
@@ -221,7 +235,7 @@ All resource IDs strictly validated (`planId` = `^[0-9a-f]{64}$`; `id` = `^[A-Za
 | 5 | `M-A` · `stdio` · `integration` | `stdio` kill switch (`interactive-harness`, `isPerson: false`) refuses all tools/Resources/`prompts/get` at `halt-agents`, `halt-all`, or unreadable flag; `halt-actions` returns preview only (**non-persisted; `approvable: false` never flips to `true`**); `stdio` local bundles always `approvable: false`. |
 | 6 | `M-A` · `stdio` · `integration` | **Network-level GET-only ARM mock** fails on any non-GET call (covering `az`, `az rest`, `pwsh`, Python SDK, HTTP, `git push`); `avd_evidence_query_metered` makes zero Basic/Aux API calls without approved plan hash (`0 GB` default); `.parameters.json` rejects `[concat(...)]`, `[[x`, `$(...)`, backticks, `$schema`, `reference.keyVault`; `pr` bundle inline/allowlisted only. |
 | 7 | `M-A` · `stdio` · `integration` | Windows `GetFinalPathNameByHandle` (`\\?\` stripped) & POSIX `openat`/`O_NOFOLLOW` reject ADS/UNC/device/hardlink/junction/symlink escapes on reads **and** bundle writes; resource ID regex blocks traversal; FTS5 query escaping/timeout/row-cap holds; `stdout` contains strictly valid JSON-RPC frames. |
-| 8 | `M-A` · `stdio` · `unit` | `avd_benchmark_compare` deterministic statistical fixtures (equivalence, `inconclusive`, upper-CI SD, censoring, `7-QI`, `T+3d` lag); Prompt enum/ID-only args verified (no unframed free text); `uvx --require-hashes` & PEP 740 attestation check passes. |
+| 8 | `M-A` · `stdio` · `unit` | `avd_benchmark_compare` deterministic statistical fixtures (equivalence, `inconclusive`, upper-CI SD, censoring, `7-QI`, `T+3d` lag); Prompt enum/ID-only args verified (no unframed free text); GitHub Release wheel `.sha256` + `gh attestation verify` + `uv tool install` / `uv pip install --require-hashes` check passes. |
 | 9 | `M-B` · `HTTP` · `integration`/`live` | Distinct RFC 8707 `aud`, bad `iss`/`tid`/`scp`/expired JWT, **harness `azp` presenting `Mcp.Tools.ReadWrite` -> `403`**, DCR, non-pinned redirect URI, spoofed `requestedBy`, missing/wrong `Origin` (missing allowed only with valid bearer), mismatched `Mcp-Session-Id` (`oid`/`azp`), and wildcard CORS all fail closed; zero token passthrough verified. |
 | 10 | `M-B` · `HTTP` · `live` | Kill-switch refusal matrix across tools, Resources, **and `prompts/get`**: `halt-all`/unreadable refuses all; `halt-agents` refuses `interactive-harness` while browser Workbench reads stay open; `halt-actions` refuses metered queries & prevents `propose_*` persistence. |
 | 11 | `M-B` · `HTTP` · `integration` | `ui://` sandboxed iframes pass pinned CSP Level 3 (`default-src 'none'; connect-src 'none'`), no `allow-same-origin`+`allow-scripts`, `postMessage` isolation, full 64-hex hash, copyable/templated `approvalRoute`, zero approve buttons, and exact `{hashed-mcp-domain}.widget-renderer.usercontent.microsoft` origin allowlist (no wildcard CORS). |

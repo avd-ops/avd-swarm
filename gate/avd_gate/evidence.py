@@ -154,7 +154,19 @@ def executor_evidence_refusals(evidence: object) -> list[str]:
 
 
 CLOUDS = ("commercial", "usgov")
-_DEFAULT_C26_PATH = Path(__file__).resolve().parents[2] / "contracts" / "cloud-environments.json"
+
+
+def _resolve_default_c26_path() -> Path:
+    checkout = Path(__file__).resolve().parents[2] / "contracts" / "cloud-environments.json"
+    if checkout.is_file():
+        return checkout
+    packaged = Path(__file__).resolve().parents[1] / "avd_swarm_mcp" / "_data" / "contracts" / "cloud-environments.json"
+    if packaged.is_file():
+        return packaged
+    return checkout
+
+
+_DEFAULT_C26_PATH = _resolve_default_c26_path()
 _STORAGE_ACCOUNT_RE = re.compile(r"^[a-z0-9]{3,24}$")
 _STORAGE_SERVICES = ("blob", "file", "queue", "table")
 

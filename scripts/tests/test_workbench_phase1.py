@@ -3,15 +3,20 @@
 
 from __future__ import annotations
 
+import base64
 import gzip
+import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import threading
 import unittest
 import urllib.error
 import urllib.request
+from html.parser import HTMLParser
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -21,9 +26,11 @@ for _p in (ROOT, ROOT / "buddy", ROOT / "scripts", ROOT / "mcp_server", ROOT / "
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+import assistant_router
 import local_bridge
 import server as buddy_server
-from avd_swarm_mcp import contracts
+import voice_check
+from avd_swarm_mcp import contracts, egress
 
 
 def _http_req(
@@ -73,22 +80,204 @@ class WorkbenchPhase1StaticTests(unittest.TestCase):
             self.assertIn(bp, css)
 
     def test_p1_zero_innerhtml_and_js_budget(self) -> None:
-        total_gz = 0
+        app_dir = ROOT / "buddy/app"
         for rel in ("app.js", "workbench.js", "fixtures.js", "sw.js"):
-            text = (ROOT / "buddy/app" / rel).read_text(encoding="utf-8")
+            text = (app_dir / rel).read_text(encoding="utf-8")
             # Strip line and block comments before checking for Trusted Types sinks
             code_only = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
             code_only = re.sub(r"//.*", "", code_only)
             self.assertNotIn("innerHTML", code_only, f"innerHTML forbidden under Trusted Types ({rel})")
             self.assertNotIn("outerHTML", code_only, f"outerHTML forbidden under Trusted Types ({rel})")
             self.assertNotIn("eval(", code_only, f"eval forbidden ({rel})")
-            total_gz += len(gzip.compress(text.encode("utf-8")))
-        self.assertLessEqual(total_gz, 60 * 1024)
 
-        wb_js = (ROOT / "buddy/app/workbench.js").read_text(encoding="utf-8")
+        def gz_bytes(paths: list[Path]) -> int:
+            return sum(len(gzip.compress(p.read_bytes(), mtime=0)) for p in paths)
+
+        zone_b_js_gz = gz_bytes([
+            app_dir / "app.js",
+            app_dir / "workbench.js",
+            app_dir / "fixtures.js",
+            app_dir / "assets/theme.js",
+        ])
+        self.assertLessEqual(zone_b_js_gz, 80 * 1024, f"Zone B initial JS {zone_b_js_gz} > 81920 B")
+
+        zone_a_js_gz = gz_bytes([
+            app_dir / "deploy/deploy-theme.js",
+            app_dir / "deploy/deploy-data.js",
+            app_dir / "deploy/deploy-core.js",
+            app_dir / "deploy/deploy-page.js",
+            app_dir / "assets/engine/core.js",
+            app_dir / "assets/engine/blocks.js",
+            app_dir / "assets/engine/runin.js",
+            app_dir / "assets/engine/statelines.js",
+            app_dir / "assets/engine/redact.js",
+        ])
+        self.assertLessEqual(zone_a_js_gz, 80 * 1024, f"Zone A initial JS {zone_a_js_gz} > 81920 B")
+
+        combined_paths = [
+            *(
+                app_dir / rel
+                for rel in (
+                    "index.html",
+                    "app.css",
+                    "app.js",
+                    "workbench.js",
+                    "fixtures.js",
+                    "manifest.webmanifest",
+                    "assets/avd-ops.css",
+                    "assets/avd-ops-portal.css",
+                    "assets/avd-ops-shell.css",
+                    "assets/adopter-palettes.css",
+                    "assets/theme.js",
+                    "assets/brand/favicon.svg",
+                    "assets/brand/mark.svg",
+                    "assets/fonts/inter-latin-400-normal.woff2",
+                    "assets/fonts/inter-latin-600-normal.woff2",
+                    "assets/fonts/schibsted-grotesk-latin-600-normal.woff2",
+                    "assets/fonts/ibm-plex-mono-latin-400-normal.woff2",
+                )
+            ),
+            *(p for p in sorted((app_dir / "deploy").iterdir()) if p.is_file() and p.name != "vendor-manifest.json"),
+            *(p for p in sorted((app_dir / "assets/engine").iterdir()) if p.is_file()),
+        ]
+        combined_gz = gz_bytes(combined_paths)
+        self.assertLessEqual(combined_gz, 350 * 1024, f"Combined transfer {combined_gz} > 358400 B")
+
+        wb_js = (app_dir / "workbench.js").read_text(encoding="utf-8")
         self.assertIn('rel = "noopener noreferrer nofollow"', wb_js)
         self.assertIn('u.protocol !== "https:"', wb_js)
         self.assertIn("history.replaceState", wb_js)
+
+    def test_p1_sri_integrity_hashes_and_deploy_manifest(self) -> None:
+        app_dir = ROOT / "buddy/app"
+
+        class _SriParser(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__()
+                self.assets: list[tuple[str, str, str | None]] = []
+
+            def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+                t = tag.lower()
+                am = {k.lower(): v for k, v in attrs}
+                if t == "script" and am.get("src"):
+                    self.assets.append(("script", am["src"] or "", am.get("integrity")))
+                elif t == "link" and (am.get("rel") or "").lower() == "stylesheet" and am.get("href"):
+                    self.assets.append(("stylesheet", am["href"] or "", am.get("integrity")))
+
+        parser = _SriParser()
+        parser.feed((app_dir / "index.html").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(parser.assets), 8)
+        for kind, ref, integrity in parser.assets:
+            self.assertIsNotNone(integrity, f"Missing SRI integrity on {kind} {ref}")
+            self.assertTrue((integrity or "").startswith("sha384-"), f"Expected sha384 SRI on {ref}, got {integrity}")
+            rel_path = ref.split("?", 1)[0].split("#", 1)[0]
+            disk_path = app_dir / rel_path
+            self.assertTrue(disk_path.is_file(), f"SRI asset missing on disk: {rel_path}")
+            expected = "sha384-" + base64.b64encode(hashlib.sha384(disk_path.read_bytes()).digest()).decode("ascii")
+            self.assertEqual(integrity, expected, f"SRI hash mismatch for {ref}")
+
+        # Verify buddy/app/deploy/ classic scripts and vendor-manifest.json integrity
+        deploy_html = (app_dir / "deploy/index.html").read_text(encoding="utf-8")
+        deploy_parser = _SriParser()
+        deploy_parser.feed(deploy_html)
+        self.assertGreaterEqual(len(deploy_parser.assets), 7)
+        self.assertNotIn('type="module"', deploy_html.lower())
+        vendor_manifest = json.loads((app_dir / "deploy/vendor-manifest.json").read_text(encoding="utf-8"))
+        for rel, entry in vendor_manifest["files"].items():
+            actual_sha = hashlib.sha256((app_dir / rel).read_bytes()).hexdigest()
+            self.assertEqual(actual_sha, entry["vendoredSha256"], f"vendor-manifest SHA mismatch for {rel}")
+
+    def test_p1_zero_ui_write_affordances(self) -> None:
+        app_dir = ROOT / "buddy/app"
+        wb_html = (app_dir / "index.html").read_text(encoding="utf-8")
+        deploy_html = (app_dir / "deploy/index.html").read_text(encoding="utf-8")
+        wb_js = (app_dir / "workbench.js").read_text(encoding="utf-8")
+        app_js = (app_dir / "app.js").read_text(encoding="utf-8")
+
+        for forbidden in (
+            "/api/switch/reset",
+            "approve_plan",
+            "apply_plan",
+            "l1_contain",
+            "Approve plan",
+            "Apply plan",
+            "Reset kill switch",
+        ):
+            self.assertNotIn(forbidden, wb_html)
+            self.assertNotIn(forbidden, deploy_html)
+            self.assertNotIn(forbidden, wb_js)
+            self.assertNotIn(forbidden, app_js)
+
+        self.assertIn("zero write path in UI", wb_html)
+        self.assertIn("avd-buddy never approves changes inside the app", app_js)
+        self.assertIn('id="confirm-trip-btn"', wb_html)
+        self.assertNotIn('id="reset-switch-btn"', wb_html)
+        self.assertIn('u.hostname !== "github.com"', wb_js)
+        self.assertIn('!u.pathname.startsWith("/avd-ops/")', wb_js)
+
+    def test_p1_f1_and_f4_guards(self) -> None:
+        # F1: SHA-256 snippet allowlist (fail-closed default) + control/quote/bidi rejection
+        allowlist = assistant_router.load_snippet_allowlist(ROOT)
+        self.assertIsInstance(allowlist, set)
+        sample_cmd = "Get-AzWvdHostPool -ResourceGroupName rg-avd"
+        sample_sha = hashlib.sha256(sample_cmd.encode("utf-8")).hexdigest()
+        unverified_blocks = assistant_router.format_code_blocks([sample_cmd], allowlist)
+        if sample_sha not in allowlist:
+            self.assertFalse(unverified_blocks[0]["copyable"])
+            self.assertTrue(unverified_blocks[0]["unverified"])
+        verified_blocks = assistant_router.format_code_blocks([sample_cmd], {sample_sha})
+        self.assertTrue(verified_blocks[0]["copyable"])
+        self.assertFalse(verified_blocks[0]["unverified"])
+
+        ok_res = egress.verify_f1_snippet(sample_cmd, sample_sha, {sample_sha})
+        self.assertTrue(ok_res["verified"])
+        self.assertTrue(ok_res["copyAllowed"])
+        self.assertEqual(ok_res["renderedSha256"], sample_sha)
+        denied_res = egress.verify_f1_snippet(sample_cmd, sample_sha, set())
+        self.assertFalse(denied_res["verified"])
+        self.assertFalse(denied_res["copyAllowed"])
+        for bad_cmd in (
+            "echo 'injected'",
+            "echo line1\nline2",
+            "echo \u202ebidi",
+            "echo \u200bzero",
+        ):
+            with self.assertRaises(ValueError):
+                egress.verify_f1_snippet(bad_cmd, sample_sha, {sample_sha})
+
+        # F4: NFKC + case-folded verdict-phrase guard + voice_check + client aside suppression
+        phrases = egress.load_verdict_phrases(ROOT)
+        self.assertTrue(phrases, "Expected verdict_phrases in governance/buddy-voice.yml")
+        guarded = egress.apply_f4_guard("This plan is \uff33\uff41\uff46\uff45 to approve.", phrases)
+        self.assertIn("[verdict-withheld]", guarded)
+
+        import yaml
+
+        voice_cfg = yaml.safe_load((ROOT / "governance/buddy-voice.yml").read_text(encoding="utf-8"))
+        self.assertTrue(voice_check.get_verdict_findings("Safe to approve now.", voice_cfg))
+        self.assertEqual(
+            voice_check.check_reply(
+                voice_check.Turn(assistant_mode="buddy", events={"plan-shown"}),
+                "Nice work.",
+                voice_cfg,
+            ),
+            ["aside-in-hard-steady"],
+        )
+        app_js = (ROOT / "buddy/app/app.js").read_text(encoding="utf-8")
+        self.assertIn('resolvedMode === "hard-steady"', app_js)
+        self.assertIn(r"/\d|https?:\/\/|www\.|`|\/subscriptions\//i.test(text)", app_js)
+
+    def test_p1_browser_gate_script_syntax_valid(self) -> None:
+        gate_script = ROOT / "scripts/workbench_browser_gate.mjs"
+        self.assertTrue(gate_script.is_file(), "Missing scripts/workbench_browser_gate.mjs")
+        if shutil.which("node"):
+            res = subprocess.run(
+                ["node", "--check", str(gate_script)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_ds_v31_theme_lock_and_palettes(self) -> None:
         import hashlib

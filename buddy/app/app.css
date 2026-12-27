@@ -2,7 +2,9 @@
    Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
    Colors only through avd-ops tokens; no raw hex values; no inline styles; 44x44px touch targets; iPad side panel at >=768px. */
 
-html, body.buddy-body {
+html, strong, b, h1, h2, h3 { font-weight: 600; }
+
+body.buddy-body {
   height: 100%;
   margin: 0;
   background: var(--bg);
@@ -111,7 +113,7 @@ body.buddy-body {
   padding: 0 var(--space-3);
   border-radius: var(--pill);
   border: 1px solid var(--line-strong);
-  font: 600 0.82rem var(--mono);
+  font: 400 0.82rem var(--mono);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -181,7 +183,7 @@ body.buddy-body {
   border: 0;
   border-radius: var(--radius-sm);
   padding: 0 var(--space-3);
-  font: 500 0.9rem var(--body);
+  font: 400 0.9rem var(--body);
   text-align: left;
   text-decoration: none;
   cursor: pointer;
@@ -259,7 +261,7 @@ body.buddy-body {
   border: 1px solid var(--accent);
   border-radius: var(--pill);
   padding: 0.1rem var(--space-2);
-  font: 600 0.75rem var(--mono);
+  font: 400 0.75rem var(--mono);
 }
 
 .sim-hint {
@@ -280,7 +282,7 @@ body.buddy-body {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   padding: 0 var(--space-2);
-  font: 500 0.78rem var(--mono);
+  font: 400 0.78rem var(--mono);
   cursor: pointer;
 }
 .sim-chip:hover,
@@ -378,7 +380,7 @@ body.buddy-body {
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
-  font: 500 0.85rem var(--body);
+  font: 400 0.85rem var(--body);
   text-align: left;
   cursor: pointer;
 }
@@ -497,7 +499,7 @@ body.buddy-body {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
-  font: 500 0.86rem var(--body);
+  font: 400 0.86rem var(--body);
   text-align: left;
   cursor: pointer;
 }
@@ -553,11 +555,11 @@ body.buddy-body {
 }
 
 .msg-sender {
-  font: 700 0.92rem var(--display);
+  font: 600 0.92rem var(--display);
 }
 
 .msg-mode-badge {
-  font: 600 0.72rem var(--mono);
+  font: 400 0.72rem var(--mono);
   padding: 0.1rem var(--space-2);
   border-radius: var(--pill);
   border: 1px solid var(--line-strong);
@@ -574,7 +576,7 @@ body.buddy-body {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   padding: 0 var(--space-3);
-  font: 600 0.8rem var(--mono);
+  font: 400 0.8rem var(--mono);
   cursor: pointer;
 }
 .msg-speak-btn:hover,
@@ -617,7 +619,7 @@ body.buddy-body {
 
 .learn-link-host {
   color: var(--muted);
-  font: 500 0.78rem var(--mono);
+  font: 400 0.78rem var(--mono);
 }
 
 /* Plan card: Layer 0, fixed layout, definition list with headings, one external GitHub link, no approve POST button (section 3, section 9, section 12.6) */
@@ -646,7 +648,7 @@ body.buddy-body {
 }
 
 .plan-id-meta {
-  font: 600 0.8rem var(--mono);
+  font: 400 0.8rem var(--mono);
   color: var(--muted);
 }
 
@@ -663,7 +665,7 @@ body.buddy-body {
 }
 
 .plan-dl dt {
-  font: 600 0.82rem var(--mono);
+  font: 400 0.82rem var(--mono);
   color: var(--muted);
 }
 
@@ -688,7 +690,7 @@ body.buddy-body {
   gap: var(--space-2);
   padding: 0.15rem var(--space-2);
   border-radius: var(--radius-sm);
-  font: 600 0.8rem var(--mono);
+  font: 400 0.8rem var(--mono);
 }
 .gate-item.gate-pass {
   background: var(--good-soft);
@@ -775,7 +777,7 @@ body.buddy-body {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   padding: 0 var(--space-3);
-  font: 600 0.88rem var(--mono);
+  font: 400 0.88rem var(--mono);
   cursor: pointer;
 }
 .composer-mic:hover {
@@ -818,7 +820,7 @@ body.buddy-body {
 }
 
 .status-spend-figure {
-  font: 700 1.25rem var(--mono);
+  font: 400 1.25rem var(--mono);
   margin: var(--space-1) 0 var(--space-2);
 }
 
@@ -853,7 +855,7 @@ body.buddy-body {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
-  font: 500 0.88rem var(--body);
+  font: 400 0.88rem var(--body);
   text-align: left;
   cursor: pointer;
 }
@@ -896,7 +898,7 @@ body.buddy-body {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   padding: 0 var(--space-3);
-  font: 500 0.9rem var(--body);
+  font: 400 0.9rem var(--body);
 }
 
 .trip-select,
@@ -934,7 +936,7 @@ body.buddy-body {
   color: var(--muted);
 }
 .setting-badge {
-  font: 600 0.78rem var(--mono);
+  font: 400 0.78rem var(--mono);
   color: var(--muted);
   background: var(--sunken);
   border: 1px solid var(--line);
@@ -960,7 +962,7 @@ body.buddy-body {
 }
 
 .estate-score-pill {
-  font: 700 0.85rem var(--mono);
+  font: 400 0.85rem var(--mono);
   padding: var(--space-1) var(--space-3);
   border-radius: var(--pill);
   background: var(--good-soft);
@@ -1002,7 +1004,7 @@ body.buddy-body {
 }
 
 .estate-plane-counts {
-  font: 500 0.8rem var(--mono);
+  font: 400 0.8rem var(--mono);
   color: var(--muted);
 }
 
@@ -1011,7 +1013,7 @@ body.buddy-body {
   background: var(--sunken);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  font: 500 0.85rem var(--mono);
+  font: 400 0.85rem var(--mono);
 }
 
 /* Phase 3: 4-mode picker, composer mode select, snippet gate, and Red Team blocks (tokens only) */
@@ -1053,7 +1055,7 @@ body.buddy-body {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   padding: 0 var(--space-2);
-  font: 600 0.82rem var(--mono);
+  font: 400 0.82rem var(--mono);
   max-width: 9.5rem;
 }
 
@@ -1067,7 +1069,7 @@ body.buddy-body {
 
 .mode-block-footer {
   margin: var(--space-2) 0 0;
-  font: 600 0.8rem var(--mono);
+  font: 400 0.8rem var(--mono);
   color: var(--muted);
 }
 
@@ -1112,7 +1114,7 @@ body.buddy-body {
   background: var(--sunken);
   border: 1px solid var(--line);
   border-radius: var(--pill);
-  font: 500 0.78rem var(--mono);
+  font: 400 0.78rem var(--mono);
   color: var(--muted);
   text-align: center;
 }
@@ -1127,7 +1129,7 @@ body.buddy-body {
 .sim-summary,
 .msg-details summary {
   cursor: pointer;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .msg-details {
@@ -1138,7 +1140,7 @@ body.buddy-body {
 
 .msg-details summary {
   color: var(--muted);
-  font: 600 0.78rem var(--mono);
+  font: 400 0.78rem var(--mono);
 }
 
 .mode-picker {
@@ -1172,7 +1174,7 @@ body.buddy-body {
   border-radius: var(--pill);
   background: var(--sunken);
   color: var(--muted);
-  font: 600 0.75rem var(--mono);
+  font: 400 0.75rem var(--mono);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -1243,7 +1245,7 @@ body.buddy-body {
 
 .mode-dropdown [aria-pressed="true"] {
   color: var(--accent);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .buddy-foot {
@@ -1258,6 +1260,10 @@ body.buddy-body {
   cursor: pointer;
   list-style: none;
   text-align: center;
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .footer-notice p {
@@ -1266,7 +1272,7 @@ body.buddy-body {
   text-align: center;
 }
   border-radius: var(--radius-sm);
-  font: 500 0.82rem var(--mono);
+  font: 400 0.82rem var(--mono);
   color: var(--fg);
   margin-bottom: var(--space-3);
 }
@@ -1346,7 +1352,10 @@ body.buddy-body {
 .wb-top-tools {
   margin-left: auto;
   gap: var(--space-1);
-  flex: none;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .wb-icon-btn {
@@ -1381,7 +1390,7 @@ body.buddy-body {
 
 .wb-scope-pill,
 .wb-cap-pill {
-  font: 600 0.75rem var(--mono);
+  font: 400 0.75rem var(--mono);
   padding: 0.25rem var(--space-2);
   border-radius: var(--pill);
   border: 1px solid var(--shell-line);
@@ -1409,7 +1418,7 @@ body.buddy-body {
 .dev-id {
   display: none;
   color: var(--muted);
-  font: 500 0.75rem var(--mono);
+  font: 400 0.75rem var(--mono);
 }
 html[data-devmode="on"] .dev-id,
 html[data-dev="on"] .dev-id {
@@ -1443,7 +1452,7 @@ html[data-dev="on"] .dev-id {
   margin: 0 0 var(--space-2);
 }
 .wb-token-chip {
-  font: 600 0.7rem var(--mono);
+  font: 400 0.7rem var(--mono);
   padding: 0.1rem var(--space-2);
   border-radius: var(--pill);
   background: var(--good-soft);
@@ -1468,7 +1477,7 @@ html[data-dev="on"] .dev-id {
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   padding: var(--space-1) var(--space-2);
-  font: 500 0.8rem var(--body);
+  font: 400 0.8rem var(--body);
   cursor: pointer;
 }
 .wb-inbox-item:hover {
@@ -1489,7 +1498,7 @@ html[data-dev="on"] .dev-id {
   border-radius: var(--pill);
   background: var(--surface);
   color: var(--fg);
-  font: 500 0.75rem var(--mono);
+  font: 400 0.75rem var(--mono);
   cursor: pointer;
 }
 .wb-ctx-chip:hover,
@@ -1515,7 +1524,7 @@ html[data-dev="on"] .dev-id {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  font: 600 0.76rem var(--mono);
+  font: 400 0.76rem var(--mono);
   color: var(--muted);
 }
 .wb-composer-row {
@@ -1584,7 +1593,7 @@ html[data-dev="on"] .dev-id {
 
 .wb-art-phase-note {
   padding: var(--space-1) var(--space-3);
-  font: 500 0.72rem var(--mono);
+  font: 400 0.72rem var(--mono);
   color: var(--muted);
   background: var(--sunken);
   border-bottom: 1px solid var(--line);
@@ -1598,7 +1607,7 @@ html[data-dev="on"] .dev-id {
 }
 .wb-art-meta {
   margin: 0;
-  font: 500 0.74rem var(--mono);
+  font: 400 0.74rem var(--mono);
   color: var(--muted);
 }
 .wb-art-h {
@@ -1636,7 +1645,7 @@ html[data-dev="on"] .dev-id {
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  font: 500 0.78rem var(--mono);
+  font: 400 0.78rem var(--mono);
   overflow-wrap: anywhere;
 }
 .wb-art-stack {
@@ -1647,7 +1656,7 @@ html[data-dev="on"] .dev-id {
 .wb-hash-full {
   display: block;
   overflow-wrap: anywhere;
-  font: 500 0.72rem var(--mono);
+  font: 400 0.72rem var(--mono);
   padding: var(--space-1);
   background: var(--bg);
   border: 1px solid var(--line);
@@ -1683,7 +1692,7 @@ dialog.wb-dialog::backdrop {
 }
 .wb-dialog-title {
   margin: 0;
-  font: 700 1.1rem var(--display);
+  font: 600 1.1rem var(--display);
 }
 .wb-dialog-search {
   width: 100%;
@@ -1693,7 +1702,7 @@ dialog.wb-dialog::backdrop {
   border-radius: var(--radius-sm);
   background: var(--bg);
   color: var(--fg);
-  font: 500 0.9rem var(--body);
+  font: 400 0.9rem var(--body);
   margin-bottom: var(--space-3);
 }
 .wb-cmd-list {
@@ -1713,7 +1722,7 @@ dialog.wb-dialog::backdrop {
   border-radius: var(--radius-sm);
   background: var(--sunken);
   color: var(--fg);
-  font: 500 0.86rem var(--body);
+  font: 400 0.86rem var(--body);
   cursor: pointer;
 }
 .wb-cmd-item:hover {

@@ -195,7 +195,8 @@
       const card = el("div", "wb-art-card wb-caution-card");
       card.appendChild(el("strong", "", q.hostRef + " (alert-only observer)"));
       const mins = Math.ceil((Number(q.revertCountdownSeconds) || 0) / 60);
-      card.appendChild(el("p", "wb-art-sub", "Auto-revert countdown: " + mins + "m · Autoscale double-billing check: " + (q.autoscaleDoubleBillingRisk ? "active" : "clear")));
+      card.appendChild(el("div", "wb-art-sub", "Auto-revert countdown: " + mins + "m"));
+      card.appendChild(el("div", "wb-art-sub", "Autoscale double-billing check: " + (q.autoscaleDoubleBillingRisk ? "active" : "clear")));
       root.appendChild(card);
     }
 
@@ -308,6 +309,16 @@
     };
     const renderer = renderers[kind];
     if (!renderer) return;
+    let isSim = false;
+    try {
+      isSim = new URLSearchParams(window.location.search).get("sim") === "1";
+    } catch (_err) {
+      isSim = false;
+    }
+    if (isSim) {
+      renderer(DEMO_ARTIFACTS[kind]);
+      return;
+    }
     try {
       const res = await fetch("/api/artifacts/" + encodeURIComponent(kind), {
         headers: { Accept: "application/json" },

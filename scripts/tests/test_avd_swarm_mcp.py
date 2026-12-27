@@ -549,6 +549,29 @@ class AvdSwarmMcpPhaseATests(unittest.TestCase):
         sdk_srv = server.build_sdk_server(self.core)
         self.assertEqual(sdk_srv.name, "avd-swarm-mcp")
 
+    def test_mcp_packaging_pyproject_and_dockerfile_readiness(self) -> None:
+        import tomllib
+
+        import avd_swarm_mcp
+
+        pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        proj = pyproject["project"]
+        self.assertEqual(proj["name"], "avd-swarm-mcp")
+        self.assertEqual(proj["version"], avd_swarm_mcp.__version__)
+        self.assertEqual(proj["version"], "0.2.1")
+        self.assertEqual(proj["dependencies"], ["mcp==2.3.0", "pyyaml==6.0.4"])
+        force_inc = pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
+        self.assertIn("contracts/cloud-environments.json", force_inc)
+
+        dockerfile = (ROOT / "mcp_server" / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("mcp==2.3.0", dockerfile)
+        self.assertIn("pyyaml==6.0.4", dockerfile)
+        self.assertIn("avd_swarm_mcp-*.whl", dockerfile)
+        self.assertIn("FROM gcr.io/distroless/python3-debian13:nonroot", dockerfile)
+        self.assertIn("USER nonroot", dockerfile)
+        self.assertIn("chmod -R a-w /opt/pydeps", dockerfile)
+        self.assertNotIn("pyyaml==6.0.2", dockerfile)
+
 
 if __name__ == "__main__":
     unittest.main()
