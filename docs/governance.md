@@ -115,8 +115,8 @@ The counters let an observer see a runaway (an agent calling tools a thousand ti
 **How it enforces, in layers,** so that no single broken part keeps it from working:
 1. **Flag:** a tag on the swarm's resource group, read by the gate, the agents' tool layer and every job before each step.
 2. **Credentials:** at `halt-actions` and above, the federated credential of the `approve` identity is deleted, so Azure issues no write token whatever the code does.
-3. **Roles:** at `halt-agents` and above, the agents' role assignments are removed and the Foundry agents disabled.
-4. **Conditional Access:** at `halt-agents` and above, a policy blocks the agents' Entra Agent IDs from getting tokens at all. Turning that policy on needs a permission that can edit any Conditional Access policy, so the switch's Logic App never holds it (R5): this layer is added by the person's Cloud Shell trip block, and by the watchdog only through an alert to the person.
+3. **Roles and Foundry out-of-process `halt-agents`:** at `halt-agents` and above, the agents' role assignments are removed. When the optional Foundry adapters are enabled (`adapters/foundry/`, `adapters/foundry-routines/`), `halt-agents` **deletes** active hosted-agent sessions rather than stopping them (`FR15`: stopping a session can leave a turn "in progress" for a later lifetime to recover). Out-of-process stopping of routines requires a custom role for the switch's Logic App limited strictly to deleting sessions and disabling routines; if live P1 verification finds Foundry provides no disable-only out-of-process routine data action, `scheduler: foundry-routines` is cut from the adapter rather than granting `Foundry User` (`FR1`/`Q3`).
+4. **Conditional Access and Entra Agent ID disable (`F8`):** at `halt-agents` and above, a Conditional Access policy blocks the agents' Entra Agent IDs from getting new tokens, and the person disables the Entra Agent ID (or the agent identity blueprint at `halt-all`). Turning Conditional Access on or disabling an agent identity requires permissions (`Conditional Access` / `Agent ID Administrator`, Entra ID P1) that the switch's Logic App never holds (R5): these are **person-run steps** from Cloud Shell. Neither Conditional Access nor Entra Agent ID disable is documented to revoke tokens already issued mid-run (`F8`), so neither counts as an in-flight stop on its own.
 5. **Front end and published tools:** at `halt-all`, avd-buddy's API is stopped, and so is the tool layer's Container App when it is published as an MCP server (the Logic App's `containerApps/stop/action` covers both). At `halt-agents` and above, the published tool layer checks the flag on every call and refuses every caller that isn't a person: Azure SRE Agent, Foundry's Toolbox, Claude Code (red team V1-3). The drill checks that an MCP call from each registered connector is refused at each position.
 6. **Model calls, on every provider** (R21). Removing roles and disabling Foundry agents doesn't stop agents that call Claude through Anthropic's API (spec §6): that path signs in with a managed identity's Entra token for an audience app, which needs no Azure role, and Conditional Access for workload identities doesn't apply to managed identities. So at `halt-agents` and above:
    - **the model client checks the flag before every call** and refuses when the position forbids agents or the flag can't be read. It is the only way agent code reaches a model (spend.md §3.7), so this is also where the token meter sits;
@@ -132,7 +132,30 @@ The counters let an observer see a runaway (an agent calling tools a thousand ti
 
 **Who can reset it:** only a person, by running a self-contained Cloud Shell block as themselves (R6). It recreates the credentials and roles with the person's own rights, creates a new Anthropic federation rule (the agents' app then reads its ID from a variable) and starts the agents' Container App, and then clears the flag. No standing identity can recreate credentials, because that identity would be the best target in the system. A flag cleared while any layer is still missing trips the switch again at the previous position.
 
-**Drill (R13).** Once a month, in a test environment, a workflow trips each position, checks that every layer took effect (including that an agent running on Anthropic's API makes no further model call), and resumes. A failed drill blocks deployments of S2 and later.
+**Drill (R13).** Once a month, in a test environment, a workflow or operator runs the drill across all four positions (`run` -> `halt-actions` -> `halt-agents` -> `halt-all` -> reset), checks that every layer took effect (including that an agent running on Anthropic's API makes no further model call), and resumes. A failed drill blocks deployments of S2 and later.
+
+When the optional Foundry adapters are enabled, `halt-agents` adds three required Foundry drill rows:
+
+| Foundry `halt-agents` drill check | What it proves | Pass criterion |
+|---|---|---|
+| Routine halt or Q3 cut | A Foundry routine does not fire after `halt-agents` | Out-of-process routine disable blocks scheduled triggers, or `scheduler: foundry-routines` is cut if Foundry provides no disable-only data action (`FR1`/`Q3`) |
+| Hosted-agent model-call stop (in-process flag check removed) | An out-of-process layer stops model calls without relying on the in-process `gateway/` flag check (`Q3`/`FR1`) | With the in-process flag check removed, active sessions are deleted (never stopped, `FR15`), agent roles are removed, and no further model call succeeds |
+| Entra Agent ID disable-to-refusal latency (`F8`) | Measures the residual window because disabling an Entra Agent ID or applying Conditional Access does not revoke already-issued tokens mid-run | Records elapsed seconds from Entra Agent ID disable to the first refused read in a live session (`identityDisableRevokesIssuedTokens: false`) |
+
+**Cloud Shell drill form (Decision 0032, `FR18`).** Adopters who do not use GitHub Actions run the drill directly from Azure Cloud Shell or a local shell (`$0` offline harness or approved live Azure mode):
+
+```bash
+# Print the self-contained Cloud Shell drill commands ($0, zero Azure calls)
+python3 scripts/run_s2_drill.py --cloud-shell
+
+# Run the offline $0 harness drill (requires exact owner approval phrase)
+python3 scripts/run_s2_drill.py --approval 'go batch s2-drill-01 $1.50' --mode harness
+
+# Run against a live sandbox estate from Cloud Shell after written estimate + go
+python3 scripts/run_s2_drill.py --approval 'go batch s2-drill-01 $1.50' --mode azure \
+  --subscription "$SUBSCRIPTION" --resource-group "$RESOURCE_GROUP" \
+  --host-pool "$HOST_POOL" --session-host "$SESSION_HOST"
+```
 
 **Independence:** the switch runs as its own Consumption Logic App with its own managed identity, holding custom roles that can only take capability away (R5): tag write on the swarm's resource group, `federatedIdentityCredentials/delete` on the `approve` identity, `roleAssignments/delete` on the AVD resource groups with a delegation condition that limits it to the agent identities' principal IDs (a role can't be scoped to particular assignments, and without the condition the switch could remove the landing zone's deploy identity or the operator; red team V1-15), and `containerApps/stop/action` on the agents' Container App. It can't create a credential or grant a role. It doesn't depend on Foundry, the agents, avd-buddy or any private endpoint. A failed trip pages the owner. The drill checks that a trip removes no assignment held by a principal that isn't a swarm agent.
 
@@ -162,6 +185,8 @@ Deterministic triggers, evaluated by Azure Monitor alerts and the switch's Logic
 | Two `compliance.regressed` events within 7 days | `halt-actions` |
 | A write by the recovery test identity outside a run resource group in a registered recovery scope ([recovery.md](recovery.md) §6.3) | `halt-all` |
 | A recovery test past its time box with resources still billing | as `spend.teardown.failed` |
+| Hourly Git-diff detects drift in Foundry routines, toolboxes, or agent versions (`FR7`, `foundry.dataplane-drift`) | `halt-agents`, and page the owner |
+| Any Azure control-plane write (Activity Log) or Graph write (Entra audit log) by a Foundry identity (`FR13`, `foundry.identity-write`) | `halt-all`, and page the owner |
 
 ### 2.5 Compliance gate (Defender for Cloud)
 

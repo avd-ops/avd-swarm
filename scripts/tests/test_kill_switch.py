@@ -26,6 +26,18 @@ class KillSwitchTests(unittest.TestCase):
         self.assertTrue(drill["retrippedOnIncompleteReset"])
         self.assertIn("sre-agent", drill["adaptersCovered"])
         self.assertIn("foundry", drill["adaptersCovered"])
+        self.assertIn("foundry-routines", drill["adaptersCovered"])
+
+        foundry_oop = drill["foundryOutOfProcessHaltAgents"]
+        self.assertTrue(foundry_oop["passed"])
+        self.assertFalse(foundry_oop["inProcessFlagCheckEnabled"])
+        self.assertTrue(foundry_oop["inProcessFlagCheckRemoved"])
+        self.assertTrue(foundry_oop["sessionsDeletedNotStopped"])
+        self.assertTrue(foundry_oop["agentRolesRemoved"])
+        self.assertTrue(foundry_oop["routineFiresBlockedOrCut"])
+        self.assertTrue(foundry_oop["modelCallsBlockedOutOfProcess"])
+        self.assertFalse(foundry_oop["identityDisableRevokesIssuedTokens"])
+        self.assertTrue(foundry_oop["identityDisableLatencyTracked"])
 
         steps = {s["position"]: s for s in drill["steps"][:4]}
         # halt-actions disables approve writes while keeping agent model calls and reads
@@ -84,6 +96,29 @@ class KillSwitchTests(unittest.TestCase):
 
         errors = self.with_copy(drop_rule)
         self.assertTrue(any("missing required section 2.4 watchdog rule(s): write.unapproved" in e for e in errors), errors)
+
+        for foundry_rule_id in ("foundry.dataplane-drift", "foundry.identity-write"):
+            def drop_foundry_rule(r, target=foundry_rule_id):
+                p = r / "governance/watchdog.yml"
+                p.write_text(
+                    p.read_text(encoding="utf-8").replace(f"  - id: {target}\n", "  - id: custom.other\n"),
+                    encoding="utf-8",
+                )
+
+            f_errors = self.with_copy(drop_foundry_rule)
+            self.assertTrue(
+                any(f"missing required section 2.4 watchdog rule(s): {foundry_rule_id}" in e for e in f_errors),
+                f_errors,
+            )
+
+        wd_data = yaml.safe_load((ROOT / "governance/watchdog.yml").read_text(encoding="utf-8"))
+        rules_by_id = {r["id"]: r for r in wd_data["rules"]}
+        self.assertEqual(rules_by_id["foundry.dataplane-drift"]["source"], "foundry-dataplane-diff")
+        self.assertEqual(rules_by_id["foundry.dataplane-drift"]["position"], "halt-agents")
+        self.assertTrue(rules_by_id["foundry.dataplane-drift"]["pageOwner"])
+        self.assertEqual(rules_by_id["foundry.identity-write"]["source"], "activity-log-or-entra-audit")
+        self.assertEqual(rules_by_id["foundry.identity-write"]["position"], "halt-all")
+        self.assertTrue(rules_by_id["foundry.identity-write"]["pageOwner"])
 
         policy = yaml.safe_load((ROOT / "governance/protected-paths.yml").read_text(encoding="utf-8"))
         watchdog_yaml = (ROOT / "governance/watchdog.yml").read_text(encoding="utf-8")

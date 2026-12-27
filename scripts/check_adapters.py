@@ -29,18 +29,321 @@ CORE = ("investigate", "scheduled-checks", "alert-triggered-runs", "model-gatewa
 STATUSES = ("designed", "built")
 FIELDS = {"name", "kind", "status", "addsTo", "replaces", "default", "meters", "identity", "switch", "events",
           "writes", "exitTests"}
+OPTIONAL_FIELDS = {"hardening"}
+FOUNDRY_ADAPTERS = {"foundry", "foundry-routines"}
 EVENT = re.compile(r"^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$")
+GUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+
+ALLOWED_ROUTINE_TRIGGERS = {"recurring", "timer"}
+FOUNDRY_ALLOWED_ROLES = {
+    "agent": {
+        "Reader",
+        "Desktop Virtualization Reader",
+        "Log Analytics Reader",
+        "Cognitive Services User",
+        "Cognitive Services OpenAI User",
+    },
+    "costAgent": {
+        "Reader",
+        "Desktop Virtualization Reader",
+        "Log Analytics Reader",
+        "Cognitive Services User",
+        "Cognitive Services OpenAI User",
+        "Cost Management Reader",
+    },
+    "projectManagedIdentity": {
+        "AcrPull",
+        "Monitoring Metrics Publisher",
+    },
+}
+ALLOWED_FOUNDRY_ROLE_GUIDS = {
+    "acdd72a7-3385-48ef-bd42-f606fba81ae7",  # Reader
+    "49a72310-ab8d-41df-bbb0-79b649203868",  # Desktop Virtualization Reader
+    "73c42c96-874c-492b-b04d-ab87d138a893",  # Log Analytics Reader
+    "a97b65f3-24c7-4388-baec-2e87135dc908",  # Cognitive Services User
+    "5e0bd9bd-7b93-4f28-af87-19fc36ad61bd",  # Cognitive Services OpenAI User
+    "72fafb9e-0641-4937-9268-a91bfd8191a3",  # Cost Management Reader
+    "7f951dda-4ed3-4680-a7ca-43fe172d538d",  # AcrPull
+    "3913510d-42f4-4e42-8a64-420c390055eb",  # Monitoring Metrics Publisher
+}
 
 
 def text(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def _contains_tool_name(value, target: str) -> bool:
+    target_lower = target.lower()
+    if isinstance(value, str):
+        return target_lower in value.lower()
+    if isinstance(value, (list, tuple, set)):
+        return any(_contains_tool_name(item, target) for item in value)
+    if isinstance(value, dict):
+        return any(
+            _contains_tool_name(k, target) or _contains_tool_name(v, target)
+            for k, v in value.items()
+        )
+    return False
+
+
+def _extract_bicep_block(body: str, key: str) -> str | None:
+    """Return the brace-delimited block following `<key>:` (ignoring comments and single-quoted strings)."""
+    match = re.search(rf"\b{re.escape(key)}\s*:\s*\{{", body)
+    if not match:
+        return None
+    start = match.end() - 1
+    depth = 0
+    i = start
+    n = len(body)
+    while i < n:
+        ch = body[i]
+        if ch == "/" and i + 1 < n and body[i + 1] == "/":
+            nl = body.find("\n", i)
+            i = n if nl == -1 else nl + 1
+            continue
+        if ch == "/" and i + 1 < n and body[i + 1] == "*":
+            end_c = body.find("*/", i + 2)
+            i = n if end_c == -1 else end_c + 2
+            continue
+        if ch == "'":
+            i += 1
+            while i < n:
+                if body[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if body[i] == "'":
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return body[start:i + 1]
+        i += 1
+    return None
+
+
+def _all_bicep_blocks(body: str, key: str) -> list[str]:
+    blocks: list[str] = []
+    pos = 0
+    pattern = re.compile(rf"\b{re.escape(key)}\s*:\s*\{{")
+    while True:
+        match = pattern.search(body, pos)
+        if not match:
+            break
+        block = _extract_bicep_block(body[match.start():], key)
+        if block is None:
+            break
+        blocks.append(block)
+        pos = match.start() + len(block)
+    return blocks
+
+
+def foundry_hardening_errors(name: str, manifest: dict) -> list[str]:
+    """Enforce P1 Foundry hardening invariants (spec section 5.2, 9 refusal checks)."""
+    errors: list[str] = []
+    h = manifest.get("hardening")
+    if not isinstance(h, dict):
+        return ["hardening must be a mapping"]
+
+    identity = manifest.get("identity") if isinstance(manifest.get("identity"), dict) else {}
+    runs_as = str(identity.get("runsAs") or "")
+
+    # 1. F4: routine creator identity is forbidden.
+    if name == "foundry-routines" and h.get("dispatchIdentity") != "agent-identity":
+        errors.append("F4: foundry-routines hardening.dispatchIdentity must be 'agent-identity'")
+    elif "dispatchIdentity" in h and h.get("dispatchIdentity") != "agent-identity":
+        errors.append("F4: hardening.dispatchIdentity must be 'agent-identity'")
+    if h.get("useCreatorIdentity") or h.get("runAsCreator"):
+        errors.append("F4: creator identity execution is forbidden")
+    if re.search(r"(?<!never\s)(?<!not\s)\bcreator(?:\s+identity)?\b", runs_as.lower()):
+        errors.append("F4: identity.runsAs must never name creator identity as an active runner")
+
+    # 2. F5: routine event triggers are forbidden; foundry-routines allows only recurring/timer.
+    if name == "foundry-routines":
+        triggers = h.get("triggerTypes")
+        if not isinstance(triggers, list) or not triggers or not all(
+            isinstance(t, str) and t in ALLOWED_ROUTINE_TRIGGERS for t in triggers
+        ):
+            errors.append("F5: foundry-routines hardening.triggerTypes must be a non-empty subset of ['recurring', 'timer']")
+    elif "triggerTypes" in h:
+        triggers = h.get("triggerTypes")
+        if not isinstance(triggers, list) or not all(
+            isinstance(t, str) and t in ALLOWED_ROUTINE_TRIGGERS for t in triggers
+        ):
+            errors.append("F5: hardening.triggerTypes may only contain 'recurring' or 'timer'")
+    if h.get("eventTriggers"):
+        errors.append("F5: event triggers (GitHub issues, Teams messages, eventTriggers) are forbidden")
+
+    # 3. F6: agent self-scheduling reminder_preview tool is forbidden.
+    if h.get("allowReminderTool"):
+        errors.append("F6: self-scheduling reminder_preview tool is forbidden")
+    if "selfSchedulingTools" in h and h.get("selfSchedulingTools") != []:
+        errors.append("F6: hardening.selfSchedulingTools must be [] (reminder_preview is forbidden)")
+    for k, v in h.items():
+        if _contains_tool_name(k, "reminder_preview") or _contains_tool_name(v, "reminder_preview"):
+            errors.append(f"F6: reminder_preview is forbidden in hardening.{k}")
+
+    # 4. FR24: toolboxes are forbidden in P1.
+    if h.get("toolboxEnabled") is not False:
+        errors.append("FR24: hardening.toolboxEnabled must be false in P1")
+    if h.get("toolbox") or h.get("toolboxes"):
+        errors.append("FR24: toolboxes are forbidden in P1")
+
+    # 5. FR14: hosted-agent egress must be Enforced with defaultAction Deny.
+    if name == "foundry" or "egress" in h:
+        egress = h.get("egress")
+        if not isinstance(egress, dict):
+            errors.append("FR14: hardening.egress mapping is required")
+        else:
+            if egress.get("mode") != "Enforced":
+                errors.append("FR14: hardening.egress.mode must be 'Enforced'")
+            if egress.get("defaultAction") != "Deny":
+                errors.append("FR14: hardening.egress.defaultAction must be 'Deny'")
+
+    # 6. FR9 reuse: conversation/session reuse forbidden, and protocol must be invocations on foundry.
+    if h.get("reuseConversationOrSession") is not False:
+        errors.append("FR9: hardening.reuseConversationOrSession must be false")
+    if h.get("reuseConversation") or h.get("reuseSession"):
+        errors.append("FR9: conversation or session reuse is forbidden")
+    if name == "foundry" and h.get("protocol") != "invocations":
+        errors.append("FR9: foundry hardening.protocol must be 'invocations'")
+
+    # 7. FR9 trace capture: trace content recording and estate text tracing are forbidden.
+    tracing = h.get("tracing")
+    if not isinstance(tracing, dict):
+        errors.append("FR9: hardening.tracing mapping is required")
+    else:
+        if tracing.get("contentRecording") is not False:
+            errors.append("FR9: hardening.tracing.contentRecording must be false")
+        if tracing.get("traceFunctionWithEstateText") is not False:
+            errors.append("FR9: hardening.tracing.traceFunctionWithEstateText must be false")
+
+    # 8. F14 / FR8: Anthropic-hosted Claude version is forbidden.
+    if name == "foundry" or "claudeHosting" in h:
+        claude = h.get("claudeHosting")
+        if not isinstance(claude, dict):
+            errors.append("F14/FR8: hardening.claudeHosting mapping is required")
+        else:
+            if claude.get("forbidAnthropicHosted") is not True:
+                errors.append("F14/FR8: hardening.claudeHosting.forbidAnthropicHosted must be true")
+            allowed_versions = claude.get("allowedVersions")
+            if not isinstance(allowed_versions, list) or not allowed_versions or any(
+                v != "hosted-on-azure" for v in allowed_versions
+            ):
+                errors.append("F14/FR8: hardening.claudeHosting.allowedVersions must only allow ['hosted-on-azure']")
+
+    # 9. FR5: roles beyond section 3.4 per-identity allowlist are forbidden.
+    if name == "foundry" or "allowedRolesByIdentity" in h:
+        roles_by_id = h.get("allowedRolesByIdentity")
+        if not isinstance(roles_by_id, dict):
+            errors.append("FR5: hardening.allowedRolesByIdentity mapping is required")
+        else:
+            missing_ids = sorted(set(FOUNDRY_ALLOWED_ROLES) - set(roles_by_id))
+            extra_ids = sorted(set(roles_by_id) - set(FOUNDRY_ALLOWED_ROLES))
+            if missing_ids:
+                errors.append(f"FR5: allowedRolesByIdentity missing identity classes {missing_ids}")
+            if extra_ids:
+                errors.append(f"FR5: allowedRolesByIdentity has unknown identity classes {extra_ids}")
+            for ident, allowed_roles in FOUNDRY_ALLOWED_ROLES.items():
+                if ident not in roles_by_id:
+                    continue
+                declared = roles_by_id[ident]
+                if not isinstance(declared, list) or not declared or not all(isinstance(r, str) for r in declared):
+                    errors.append(f"FR5: allowedRolesByIdentity.{ident} must be a non-empty list of role names")
+                    continue
+                disallowed = sorted(set(declared) - allowed_roles)
+                if disallowed:
+                    errors.append(f"FR5: allowedRolesByIdentity.{ident} contains forbidden roles {disallowed}")
+
+    return errors
+
+
+def foundry_policy_bicep_errors(root: Path) -> list[str]:
+    """Verify adapters/foundry/policy-deny.bicep enforces section 3.4 role and scope restrictions."""
+    bicep_path = root / "adapters/foundry/policy-deny.bicep"
+    if not bicep_path.is_file():
+        return ["adapters/foundry/policy-deny.bicep: missing file"]
+    body = bicep_path.read_text(encoding="utf-8")
+    errors: list[str] = []
+
+    if "Microsoft.Authorization/roleAssignments/scope" in body:
+        errors.append(
+            "adapters/foundry/policy-deny.bicep: FR5 forbids Microsoft.Authorization/roleAssignments/scope; "
+            "extract scope from field('id') instead"
+        )
+
+    for meta_block in _all_bicep_blocks(body, "metadata"):
+        if "allowedScopeIds" in meta_block or "projectAllowedScopeIds" in meta_block:
+            errors.append(
+                "adapters/foundry/policy-deny.bicep: FR5 forbids metadata-only allowedScopeIds; "
+                "enforce scopes in policyRule"
+            )
+            break
+
+    policy_rule = _extract_bicep_block(body, "policyRule")
+    if policy_rule is None:
+        errors.append("adapters/foundry/policy-deny.bicep: FR5 missing policyRule block")
+    else:
+        if "field('id')" not in policy_rule and "field(\\'id\\')" not in policy_rule:
+            errors.append("adapters/foundry/policy-deny.bicep: FR5 policyRule must extract scope from field('id')")
+        if "allowedScopeIds" not in policy_rule:
+            errors.append("adapters/foundry/policy-deny.bicep: FR5 policyRule must enforce allowedScopeIds")
+        if "projectAllowedScopeIds" not in policy_rule:
+            errors.append("adapters/foundry/policy-deny.bicep: FR5 policyRule must enforce projectAllowedScopeIds")
+        for required_token in (
+            "foundryPrincipalIds",
+            "agentAllowedRoleDefinitionIds",
+            "costAgentPrincipalIds",
+            "costAgentAllowedRoleDefinitionIds",
+            "projectPrincipalIds",
+            "projectAllowedRoleDefinitionIds",
+        ):
+            if required_token not in policy_rule:
+                errors.append(
+                    f"adapters/foundry/policy-deny.bicep: FR5 policyRule missing per-identity enforcement token {required_token!r}"
+                )
+
+    agent_block = _extract_bicep_block(body, "agentAllowedRoleDefinitionIds")
+    if agent_block and "costManagementReaderRoleGuid" in agent_block:
+        errors.append(
+            "adapters/foundry/policy-deny.bicep: FR5 general agentAllowedRoleDefinitionIds must not include costManagementReaderRoleGuid"
+        )
+    project_block = _extract_bicep_block(body, "projectAllowedRoleDefinitionIds")
+    if project_block:
+        for forbidden_var in (
+            "readerRoleGuid",
+            "desktopVirtualizationReaderRoleGuid",
+            "logAnalyticsReaderRoleGuid",
+            "cognitiveServicesUserRoleGuid",
+            "cognitiveServicesOpenAiUserRoleGuid",
+            "costManagementReaderRoleGuid",
+        ):
+            if forbidden_var in project_block:
+                errors.append(
+                    f"adapters/foundry/policy-deny.bicep: FR5 projectAllowedRoleDefinitionIds must not include {forbidden_var}"
+                )
+
+    found_guids = {g.lower() for g in GUID_RE.findall(body)}
+    disallowed_guids = sorted(found_guids - ALLOWED_FOUNDRY_ROLE_GUIDS)
+    if disallowed_guids:
+        errors.append(
+            f"adapters/foundry/policy-deny.bicep: FR5 forbids role GUIDs outside section 3.4 allowlist: {disallowed_guids}"
+        )
+
+    return errors
+
+
 def manifest_errors(name: str, m: dict) -> list[str]:
     if not isinstance(m, dict):
         return ["adapter.yml must be a mapping"]
-    errors = [f"unknown key {k!r}" for k in sorted(set(m) - FIELDS)]
+    errors = [f"unknown key {k!r}" for k in sorted(set(m) - FIELDS - OPTIONAL_FIELDS)]
     errors += [f"missing {k!r}" for k in sorted(FIELDS - set(m))]
+    if name in FOUNDRY_ADAPTERS and "hardening" not in m:
+        errors.append("missing 'hardening'")
     if errors:
         return errors
     if m["name"] != name:
@@ -97,6 +400,9 @@ def manifest_errors(name: str, m: dict) -> list[str]:
     events = m["events"] if isinstance(m["events"], list) else None
     if events is None or not all(isinstance(e, str) and EVENT.match(e) for e in events):
         errors.append("events must be a list of dotted event names (counts only, governance section 2.2)")
+
+    if name in FOUNDRY_ADAPTERS:
+        errors.extend(foundry_hardening_errors(name, m))
     return errors
 
 
@@ -133,6 +439,9 @@ def check(root: Path) -> list[str]:
             errors.append(f"{rel}/adapter.yml: {error}")
             continue
         errors += [f"{rel}/adapter.yml: {e}" for e in manifest_errors(folder.name, data)]
+
+    if "foundry" in names:
+        errors.extend(foundry_policy_bicep_errors(root))
 
     # Nothing in CI or the evals depends on an adapter.
     dependents = list((root / ".github/workflows").glob("*.y*ml")) + [p for p in (root / "evals").rglob("*") if p.is_file()]

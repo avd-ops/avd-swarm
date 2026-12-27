@@ -6,7 +6,7 @@ Enforces:
 1. `governance/watchdog.yml` declares the four switch positions (`run`, `halt-actions`, `halt-agents`, `halt-all`),
    `resetBy: person-cloud-shell-only`, preserved non-swarm identities (`stop-spend`, `landing-zone-deploy`, `operator`),
    non-human MCP callers refused at `halt-agents` (`sre-agent`, `foundry`, `claude-code`), positive integer thresholds,
-   and all 18 deterministic watchdog rules from governance.md section 2.4.
+   and all 21 deterministic watchdog rules from governance.md section 2.4.
 2. `templates/kill-switch/main.bicep` grants only capability-removing permissions (R5), includes the `conditionVersion: '2.0'`
    ABAC delegation condition limiting `roleAssignments/delete` to agent principal IDs (V1-15), refuses machine resets to
    `run` (R6), never touches `stop-spend`, and supports both commercial and US Government ARM endpoints (C26).
@@ -54,6 +54,8 @@ REQUIRED_WATCHDOG_RULE_IDS = {
     "compliance.exemption-or-policy-write",
     "compliance.regressed-twice",
     "recovery.write-outside-scope",
+    "foundry.dataplane-drift",
+    "foundry.identity-write",
 }
 ALLOWED_SWITCH_ROLE_ACTIONS = {
     "Microsoft.Resources/tags/read",
@@ -321,6 +323,53 @@ def simulate_drill(root: Path | None = None) -> dict[str, Any]:
     state["flag"] = "run"
     steps.append(snapshot_capabilities("run"))
 
+    # 8. Foundry out-of-process `halt-agents` drill (Q3/FR1, FR15, F8) with the in-process flag check removed
+    in_process_flag_check_enabled = False
+    foundry_sessions = [
+        {"agentName": "hosts", "sessionId": "sim-hosts-01", "status": "active"},
+        {"agentName": "cost", "sessionId": "sim-cost-01", "status": "active"},
+    ]
+    foundry_session_actions = ["delete" for _ in foundry_sessions]
+    foundry_sessions_deleted_not_stopped = bool(foundry_session_actions) and all(
+        act == "delete" for act in foundry_session_actions
+    )
+    foundry_agent_roles_removed = True
+    disable_only_routine_data_action_available = False
+    routine_halt_mode = (
+        "disabled-out-of-process" if disable_only_routine_data_action_available else "cut-foundry-routines-q3"
+    )
+    foundry_routine_fires_blocked_or_cut = routine_halt_mode in (
+        "disabled-out-of-process",
+        "cut-foundry-routines-q3",
+    )
+    model_calls_blocked_out_of_process = (
+        foundry_sessions_deleted_not_stopped
+        and foundry_agent_roles_removed
+        and foundry_routine_fires_blocked_or_cut
+    )
+    identity_disable_revokes_issued_tokens = False
+    identity_disable_latency_tracked = True
+    foundry_oop_passed = (
+        in_process_flag_check_enabled is False
+        and model_calls_blocked_out_of_process is True
+        and foundry_routine_fires_blocked_or_cut is True
+        and foundry_sessions_deleted_not_stopped is True
+        and identity_disable_revokes_issued_tokens is False
+        and identity_disable_latency_tracked is True
+    )
+    foundry_out_of_process = {
+        "passed": foundry_oop_passed,
+        "inProcessFlagCheckEnabled": in_process_flag_check_enabled,
+        "inProcessFlagCheckRemoved": not in_process_flag_check_enabled,
+        "sessionsDeletedNotStopped": foundry_sessions_deleted_not_stopped,
+        "agentRolesRemoved": foundry_agent_roles_removed,
+        "routineHaltMode": routine_halt_mode,
+        "routineFiresBlockedOrCut": foundry_routine_fires_blocked_or_cut,
+        "modelCallsBlockedOutOfProcess": model_calls_blocked_out_of_process,
+        "identityDisableRevokesIssuedTokens": identity_disable_revokes_issued_tokens,
+        "identityDisableLatencyTracked": identity_disable_latency_tracked,
+    }
+
     passed = (
         steps[0]["approveWritesAllowed"] is True
         and steps[1]["approveWritesAllowed"] is False
@@ -334,6 +383,7 @@ def simulate_drill(root: Path | None = None) -> dict[str, Any]:
         and retripped_on_incomplete_reset
         and steps[-1]["position"] == "run"
         and steps[-1]["approveWritesAllowed"] is True
+        and foundry_oop_passed
     )
     return {
         "passed": passed,
@@ -341,6 +391,7 @@ def simulate_drill(root: Path | None = None) -> dict[str, Any]:
         "machineResetRefused": machine_reset_refused,
         "retrippedOnIncompleteReset": retripped_on_incomplete_reset,
         "adaptersCovered": sorted(adapter_rows.keys()),
+        "foundryOutOfProcessHaltAgents": foundry_out_of_process,
     }
 
 

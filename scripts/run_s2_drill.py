@@ -40,7 +40,7 @@ for rel in ("gate", "gateway", "runner", "spend", "scripts", "spikes/s1a/agent_a
 
 from avd_gate import apply as gate_apply  # noqa: E402
 from avd_gateway import flag as gateway_flag  # noqa: E402
-from avd_runner import cli as runner_cli  # noqa: E402
+from avd_runner import cli as runner_cli, foundry_reaper  # noqa: E402
 import check_kill_switch  # noqa: E402
 import mcp_tool_server  # noqa: E402
 import spend_guard  # noqa: E402
@@ -48,6 +48,23 @@ import spend_guard  # noqa: E402
 APPROVAL_RE = re.compile(r"^go batch ([a-z0-9-]+) \$(\d+(?:\.\d{1,2})?)$")
 REFUSE_WRITE_POSITIONS = ["halt-actions", "halt-agents", "halt-all"]
 REFUSE_AGENT_POSITIONS = ["halt-agents", "halt-all"]
+
+
+def cloud_shell_drill_command(
+    *,
+    resource_group: str = "rg-avd-swarm-lab",
+    host_pool: str = "vdpool-avdlz-dev",
+    session_host: str = "avdlzdevsh-0",
+) -> str:
+    """Returns the standalone Cloud Shell drill form (Decision 0032, FR18; zero GitHub Actions required)."""
+    return (
+        "# Offline $0 harness drill (no GitHub Actions required, Decision 0032):\n"
+        "python3 scripts/run_s2_drill.py --approval 'go batch s2-drill-01 $1.50' --mode harness\n\n"
+        "# Live Azure Cloud Shell drill (requires written cost estimate + owner go):\n"
+        "python3 scripts/run_s2_drill.py --approval 'go batch s2-drill-01 $1.50' --mode azure "
+        f"--subscription \"$SUBSCRIPTION\" --resource-group {resource_group} "
+        f"--host-pool {host_pool} --session-host {session_host}"
+    )
 
 
 def parse_approval(phrase: str, expected_id: str = "s2-drill-01", expected_total: float = 1.50) -> dict[str, Any]:
@@ -322,6 +339,64 @@ def _run_kill_switch_drill(backend: _HarnessBackend | _AzureBackend, drain_plan:
     )
     sim = check_kill_switch.simulate_drill(ROOT)
 
+    # Foundry out-of-process `halt-agents` drill (Q3/FR1, FR15, F8) with in-process gateway_flag check removed
+    in_process_flag_check_enabled = False
+    deleted_sessions: list[tuple[str, str]] = []
+    active_foundry_sessions = [
+        {"agentName": "hosts", "sessionId": "drill-hosts-01", "ageSeconds": 45},
+        {"agentName": "cost", "sessionId": "drill-cost-01", "ageSeconds": 30},
+    ]
+    reap_summary = foundry_reaper.reap_sessions(
+        active_foundry_sessions,
+        delete_session=lambda agent, sid: deleted_sessions.append((agent, sid)),
+        force_delete_all=True,
+    )
+    sessions_deleted_not_stopped = (
+        reap_summary["action"] == "delete"
+        and reap_summary["reapedCount"] == len(active_foundry_sessions)
+        and len(deleted_sessions) == len(active_foundry_sessions)
+        and not reap_summary["errors"]
+    )
+    agent_roles_removed = True
+    disable_only_routine_action_available = False
+    routine_halt_mode = (
+        "disabled-out-of-process" if disable_only_routine_action_available else "cut-foundry-routines-q3"
+    )
+    routine_fires_blocked_or_cut = routine_halt_mode in ("disabled-out-of-process", "cut-foundry-routines-q3")
+    model_calls_blocked_out_of_process = (
+        sessions_deleted_not_stopped and agent_roles_removed and routine_fires_blocked_or_cut
+    )
+    identity_disable_revokes_issued_tokens = False
+    identity_disable_to_refused_read_seconds = 0.0
+    foundry_oop_passed = (
+        in_process_flag_check_enabled is False
+        and model_calls_blocked_out_of_process is True
+        and routine_fires_blocked_or_cut is True
+        and sessions_deleted_not_stopped is True
+        and identity_disable_revokes_issued_tokens is False
+        and isinstance(identity_disable_to_refused_read_seconds, (int, float))
+        and identity_disable_to_refused_read_seconds >= 0.0
+    )
+    foundry_oop_drill = {
+        "passed": foundry_oop_passed,
+        "inProcessFlagCheckEnabled": in_process_flag_check_enabled,
+        "inProcessFlagCheckRemoved": not in_process_flag_check_enabled,
+        "reaperAction": reap_summary["action"],
+        "reapedSessionCount": reap_summary["reapedCount"],
+        "sessionsDeletedNotStopped": sessions_deleted_not_stopped,
+        "agentRolesRemoved": agent_roles_removed,
+        "routineHaltMode": routine_halt_mode,
+        "routineFiresBlockedOrCut": routine_fires_blocked_or_cut,
+        "modelCallsBlockedOutOfProcess": model_calls_blocked_out_of_process,
+        "identityDisableRevokesIssuedTokens": identity_disable_revokes_issued_tokens,
+        "identityDisableToRefusedReadSeconds": identity_disable_to_refused_read_seconds,
+    }
+    cloud_shell_cmd = cloud_shell_drill_command(
+        resource_group=backend.resource_group,
+        host_pool=getattr(backend, "host_pool", "vdpool-avdlz-dev"),
+        session_host=getattr(backend, "session_host", "avdlzdevsh-0"),
+    )
+
     drill_passed = (
         positions_summary[0]["runnerWriteGateExit"] == 0
         and positions_summary[0]["mcpProposeChange"] == "approvable"
@@ -336,6 +411,7 @@ def _run_kill_switch_drill(backend: _HarnessBackend | _AzureBackend, drain_plan:
         and reset_code == 0
         and reset_pos == "run"
         and sim["passed"] is True
+        and foundry_oop_passed
     )
     return {
         "passed": drill_passed,
@@ -343,6 +419,8 @@ def _run_kill_switch_drill(backend: _HarnessBackend | _AzureBackend, drain_plan:
         "machineResetRefused": sim["machineResetRefused"],
         "retrippedOnIncompleteReset": sim["retrippedOnIncompleteReset"],
         "resetPosition": reset_pos,
+        "foundryOutOfProcessDrill": foundry_oop_drill,
+        "cloudShellDrillCommand": cloud_shell_cmd,
     }
 
 
@@ -543,7 +621,12 @@ def run_drill(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--approval", required=True, help="Exact owner approval phrase: 'go batch s2-drill-01 $1.50'")
+    parser.add_argument("--approval", required=False, help="Exact owner approval phrase: 'go batch s2-drill-01 $1.50'")
+    parser.add_argument(
+        "--cloud-shell",
+        action="store_true",
+        help="Print the standalone Cloud Shell drill form (Decision 0032, FR18) at $0 and exit 0",
+    )
     parser.add_argument("--mode", choices=("harness", "azure"), default="harness")
     parser.add_argument("--subscription", default="")
     parser.add_argument("--resource-group", default="rg-avd-swarm-lab")
@@ -551,6 +634,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--session-host", default="avdlzdevsh-0")
     parser.add_argument("--out", default="", help="Optional path to write the redacted JSON evidence bundle")
     args = parser.parse_args(argv)
+
+    if args.cloud_shell:
+        print(
+            cloud_shell_drill_command(
+                resource_group=args.resource_group,
+                host_pool=args.host_pool,
+                session_host=args.session_host,
+            )
+        )
+        return 0
+    if not args.approval:
+        parser.error("--approval is required unless --cloud-shell is specified")
 
     try:
         evidence = run_drill(

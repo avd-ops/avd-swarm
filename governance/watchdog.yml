@@ -124,3 +124,13 @@ rules:
     description: A write by the recovery test identity outside a run resource group in a registered recovery scope
     position: halt-all
     pageOwner: true
+  - id: foundry.dataplane-drift
+    source: foundry-dataplane-diff
+    description: Hourly Git-diff detects drift in Foundry routines, toolboxes, or agent versions (FR7)
+    position: halt-agents
+    pageOwner: true
+  - id: foundry.identity-write
+    source: activity-log-or-entra-audit
+    description: Any Azure control-plane write (Activity Log) or Graph write (Entra audit log) by a Foundry identity (FR13)
+    position: halt-all
+    pageOwner: true

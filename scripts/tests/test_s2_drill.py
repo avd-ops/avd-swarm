@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 import unittest
@@ -41,6 +43,25 @@ class TestS2DrillRunner(unittest.TestCase):
             {"person": True, "foundry": False, "runner": False, "sre-agent": False, "claude-code": False},
         )
         self.assertEqual(step1["resetPosition"], "run")
+
+        foundry_oop = step1["foundryOutOfProcessDrill"]
+        self.assertTrue(foundry_oop["passed"])
+        self.assertFalse(foundry_oop["inProcessFlagCheckEnabled"])
+        self.assertTrue(foundry_oop["inProcessFlagCheckRemoved"])
+        self.assertEqual(foundry_oop["reaperAction"], "delete")
+        self.assertEqual(foundry_oop["reapedSessionCount"], 2)
+        self.assertTrue(foundry_oop["sessionsDeletedNotStopped"])
+        self.assertTrue(foundry_oop["agentRolesRemoved"])
+        self.assertTrue(foundry_oop["routineFiresBlockedOrCut"])
+        self.assertTrue(foundry_oop["modelCallsBlockedOutOfProcess"])
+        self.assertFalse(foundry_oop["identityDisableRevokesIssuedTokens"])
+        self.assertIsInstance(foundry_oop["identityDisableToRefusedReadSeconds"], (int, float))
+        self.assertGreaterEqual(foundry_oop["identityDisableToRefusedReadSeconds"], 0.0)
+
+        cloud_shell_cmd = step1["cloudShellDrillCommand"]
+        self.assertIn("scripts/run_s2_drill.py", cloud_shell_cmd)
+        self.assertIn("--mode harness", cloud_shell_cmd)
+        self.assertIn("--mode azure", cloud_shell_cmd)
 
         # Step 2: First approved write (`host.drain`)
         step2 = ev["step2FirstWriteDrain"]
@@ -117,6 +138,25 @@ class TestS2DrillRunner(unittest.TestCase):
         self.assertEqual(ev["step1KillSwitchDrill"]["resetPosition"], "run")
         self.assertTrue(any(f"/subscriptions/{sub}/resourcegroups/{rg}" in u.lower() for u in seen_urls))
         self.assertNotIn(sub, json.dumps(ev))
+
+    def test_cloud_shell_cli_runs_standalone_while_drill_modes_require_approval(self) -> None:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = run_s2_drill.main(["--cloud-shell"])
+        self.assertEqual(rc, 0)
+        out = buf.getvalue()
+        self.assertIn("scripts/run_s2_drill.py", out)
+        self.assertIn("--mode harness", out)
+        self.assertIn("--mode azure", out)
+
+        for argv in (["--mode", "harness"], ["--mode", "azure", "--subscription", "test-sub"]):
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as ctx:
+                    run_s2_drill.main(argv)
+                self.assertEqual(ctx.exception.code, 2)
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(run_s2_drill.main(["--mode", "harness", "--approval", "go"]), 2)
 
 
 if __name__ == "__main__":

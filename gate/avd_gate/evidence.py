@@ -44,20 +44,36 @@ _SHA256_RE = re.compile(r"^(sha256:)?[0-9a-f]{64}$")
 
 
 def refusals(plan: object) -> list[str]:
-    """Why the gate refuses this plan under V1-4; empty when it passes. plan: {"evidence": [{...}, ...]}."""
+    """Why the gate refuses this plan under V1-4 / FR11; empty when it passes. plan: {"evidence": [{...}, ...]}."""
+    out: list[str] = []
+    if isinstance(plan, dict):
+        if plan.get("findingOnly") is True:
+            out.append(
+                "V1-4 (FR11): findingOnly=True records cannot be gated as plans; "
+                "an operator must open a plan in avd-buddy"
+            )
+        if "threadStartedBy" in plan and plan.get("threadStartedBy") != OPERATOR:
+            out.append(
+                f"V1-4 (FR11): plan threadStartedBy={plan.get('threadStartedBy')!r} is finding-only; "
+                "an operator must open a plan in avd-buddy"
+            )
     evidence = plan.get("evidence") if isinstance(plan, dict) else None
     if not isinstance(evidence, list) or not evidence:
-        return ["V1-4: a plan needs evidence"]
+        out.append("V1-4: a plan needs evidence")
+        return out
     found, unknown = [], []
     for item in evidence:
         started = item.get("threadStartedBy") if isinstance(item, dict) else None
         found.append(started)
         if started not in VOCABULARY:
             unknown.append(repr(started))
-    out = [f"V1-4: threadStartedBy {u} isn't in {VOCABULARY}" for u in sorted(set(unknown))]
+    out.extend(f"V1-4: threadStartedBy {u} isn't in {VOCABULARY}" for u in sorted(set(unknown)))
     if OPERATOR not in found:
         kinds = sorted({str(s) for s in found})
-        out.append(f"V1-4: no evidence from a thread an operator started in avd-buddy (only {', '.join(kinds)})")
+        msg = f"V1-4: no evidence from a thread an operator started in avd-buddy (only {', '.join(kinds)})"
+        if "schedule" in found:
+            msg += "; finding-only under FR11, operator must open a plan in avd-buddy"
+        out.append(msg)
     return out
 
 
