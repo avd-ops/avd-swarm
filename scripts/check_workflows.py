@@ -76,6 +76,22 @@ def is_pages_deploy_job(job: dict) -> bool:
     return "actions/deploy-pages" in uses and "azure/login" not in uses
 
 
+def is_release_attest_job(job: dict) -> bool:
+    """True when a job is a release artifact attestation job (no environment, no Azure login, actions/attest-build-provenance)."""
+    if "environment" in job:
+        return False
+    perms = job.get("permissions")
+    if not isinstance(perms, dict):
+        return False
+    if set(perms.keys()) - {"contents", "id-token", "attestations", "packages"}:
+        return False
+    if perms.get("id-token") != "write" or perms.get("attestations") != "write":
+        return False
+    steps = [s for s in (job.get("steps") or []) if isinstance(s, dict)]
+    uses = {str(s.get("uses", "")).split("@")[0] for s in steps}
+    return "actions/attest-build-provenance" in uses and "azure/login" not in uses
+
+
 def step_token(step: dict, job: dict, workflow: dict) -> str | None:
     """The token a PR-opening step uses: its `with.token`/`github-token`, else GH_TOKEN/GITHUB_TOKEN env, nearest scope first."""
     with_ = step.get("with") or {}
@@ -124,7 +140,7 @@ def check(path: str, text: str, public: bool, template: bool = False) -> list[st
         if not isinstance(job, dict):
             continue
         where = f"{path}: job {job_id}"
-        if public and not template and not is_pages_deploy_job(job):
+        if public and not template and not is_pages_deploy_job(job) and not is_release_attest_job(job):
             if "environment" in job:
                 findings.append(f"{where}: W1 uses environment {job['environment']!r} in a public repository")
             if grants_id_token(job.get("permissions")):

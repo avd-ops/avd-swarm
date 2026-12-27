@@ -3,26 +3,30 @@
 
 FROM python:3.13-slim-trixie AS builder
 
-WORKDIR /app
+WORKDIR /src
 
-RUN pip install --no-cache-dir --target /opt/pydeps pyyaml==6.0.2
+COPY pyproject.toml /src/
+COPY docs/mcp-server-spec.md /src/docs/mcp-server-spec.md
+COPY governance/ /src/governance/
+COPY catalog/ /src/catalog/
+COPY contracts/ /src/contracts/
+COPY gate/ /src/gate/
+COPY mcp_server/ /src/mcp_server/
+COPY buddy/brain-index.sqlite /src/buddy/brain-index.sqlite
 
-COPY governance/ /app/governance/
-COPY catalog/ /app/catalog/
-COPY contracts/ /app/contracts/
-COPY gate/ /app/gate/
-COPY mcp_server/ /app/mcp_server/
-
-RUN chmod -R a-w /app /opt/pydeps
+RUN pip install --no-cache-dir build==1.2.2.post1 hatchling==1.27.0 && \
+    python3 -m build --wheel --no-isolation --outdir /tmp/wheels . && \
+    pip install --no-cache-dir --target /opt/pydeps mcp==2.3.0 pyyaml==6.0.4 && \
+    pip install --no-cache-dir --no-deps --target /opt/pydeps /tmp/wheels/avd_swarm_mcp-*.whl && \
+    chmod -R a-w /opt/pydeps
 
 FROM gcr.io/distroless/python3-debian13:nonroot
 
 WORKDIR /app
 
 COPY --from=builder --chown=0:0 /opt/pydeps /opt/pydeps
-COPY --from=builder --chown=0:0 /app /app
 
-ENV PYTHONPATH=/opt/pydeps:/app/mcp_server:/app/gate \
+ENV PYTHONPATH=/opt/pydeps \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8080 \

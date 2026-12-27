@@ -13,18 +13,18 @@ This checklist is the release parity contract for **AVD Workbench** (`buddy/`) a
 ## 1. Functional Parity (Zone B Workbench & Zone A Deploy)
 
 ### 1.1 Trust Zone B — AVD Workbench (`/`, `/index.html`, `/api/*`, `/plans/*`)
-- [ ] **3-pane responsive shell & breakpoints:** Renders full 3-pane layout at `>= 1200 px`, compact 3-pane at `1024–1199 px`, 2-pane + toggleable artifact sheet at `768–1023 px`, and single-pane PWA with slide-over Left Rail + Artifact drawer at `< 768 px` (tested at `320`, `390`, `768`, `1023`, `1024`, `1199`, `1200`, and `1440 px` with zero horizontal scroll).
-- [ ] **Mandatory notices & Design System 3.1.0:** `.warn` / `details.notice` personal-research-project notice renders before the first section on every entry view (sign-in, empty thread, Tier 0 demo, Settings); sentence-case pills/labels; C-codes (`C11`, `C15`, `C21`, `C25`) hidden inside `.dev-id` until Developer Mode (`avd-ops-devmode`) is toggled.
-- [ ] **Zero-token deterministic operations & 4-mode router:** UI clicks, artifact refreshes, Inbox signals, and slash commands (`/assess`, `/deploy`, `/triage`, `/benchmark`, `/optimize`, `/redteam`, `/cost`, `/why`, `/halt`) execute at `0` model tokens and switch to the matching Right-Pane Artifact tab.
-- [ ] **4 assistant modes & `F5` gate:** `Chief of Staff`, `Red Team`, `Guru`, and `Buddy` modes enforce `auto_synthesis: off` by default and stop at `0` tokens on empty Stage 2 retrieval (`F5`).
-- [ ] **Zero write path & trip-only kill switch:** Zero in-app approve, apply, or L1 trigger buttons anywhere in the UI. `POST /api/switch/trip` requires a server-verified identity, rate limiting, exact `Origin` + session-HMAC `X-AVD-CSRF` header, `requestedBy` audit log, and re-typed halt position confirmation; zero reset button exists in the UI (reset stays person-only Cloud Shell).
-- [ ] **Out-of-band L2 & read-only L1:** `plan-gate-inspector/v1` displays full 64-hex `fullPlanHash64` for destination verification and server-templated `approvalRoute` (`https://` allowlisted host, `rel="noopener noreferrer"`). Active L1 quarantines render read-only with 15-minute revert countdown and Autoscale double-billing warning.
-- [ ] **Bidirectional Zone A navigation:** Zone B Deploy preview (`buddy/app/index.html` and `buddy/app/workbench.js`) links cleanly via relative `href="deploy/"` to Zone A Deploy without loosening Zone B's CSP.
+- [x] **3-pane responsive shell & breakpoints:** Renders full 3-pane layout at `>= 1200 px`, compact 3-pane at `1024–1199 px`, 2-pane + toggleable artifact sheet at `768–1023 px`, and single-pane PWA with slide-over Left Rail + Artifact drawer at `< 768 px` (tested via `scripts/workbench_browser_gate.mjs` at `320`, `390`, `768`, `1023`, `1024`, `1199`, `1200`, and `1440 px` with zero horizontal scroll).
+- [x] **Mandatory notices & Design System 3.1.0:** `.warn` / `details.notice` personal-research-project notice renders before the first section on every entry view (sign-in, empty thread, Tier 0 demo, Settings); sentence-case pills/labels; C-codes (`C11`, `C15`, `C21`, `C25`) hidden inside `.dev-id` until Developer Mode (`avd-ops-devmode`) is toggled.
+- [x] **Zero-token deterministic operations & 4-mode router:** UI clicks, artifact refreshes, Inbox signals, and slash commands (`/assess`, `/deploy`, `/triage`, `/benchmark`, `/optimize`, `/redteam`, `/cost`, `/why`, `/halt`) execute at `0` model tokens and switch to the matching Right-Pane Artifact tab.
+- [x] **4 assistant modes & `F5` gate:** `Chief of Staff`, `Red Team`, `Guru`, and `Buddy` modes enforce `auto_synthesis: off` by default and stop at `0` tokens on empty Stage 2 retrieval (`F5`).
+- [x] **Zero write path & trip-only kill switch:** Zero in-app approve, apply, or L1 trigger buttons anywhere in the UI. `POST /api/switch/trip` requires a server-verified identity, rate limiting, exact `Origin` + session-HMAC `X-AVD-CSRF` header, `requestedBy` audit log, and re-typed halt position confirmation; zero reset button exists in the UI (reset stays person-only Cloud Shell).
+- [x] **Out-of-band L2 & read-only L1:** `plan-gate-inspector/v1` displays full 64-hex `fullPlanHash64` for destination verification and server-templated `approvalRoute` (`https://` allowlisted host, `rel="noopener noreferrer"`). Active L1 quarantines render read-only with 15-minute revert countdown and Autoscale double-billing warning.
+- [x] **Bidirectional Zone A navigation:** Zone B Deploy preview (`buddy/app/index.html` and `buddy/app/workbench.js`) links cleanly via relative `href="deploy/"` to Zone A Deploy without loosening Zone B's CSP.
 
 ### 1.2 Trust Zone A — Folded Deploy Stepper (`/deploy/`, `Azure/FederalAVD`)
-- [ ] **8-step zero-network paste-back stepper:** All 14 `site/deploy/` files and 5 classic-script `site/assets/engine/{core,blocks,runin,statelines,redact}.js` dependencies are vendored in `buddy/app/deploy/` and `buddy/app/assets/engine/` with SHA-256 hashes matching `buddy/app/deploy/vendor-manifest.json`.
-- [ ] **Intentional exclusions preserved:** Zero references to `probe.js` or `assets/theme.js` in `buddy/app/deploy/` (uses `deploy-theme.js` instead).
-- [ ] **Zone A <-> Zone B navigation & offline link:** `buddy/app/deploy/index.html` links Workbench switcher to `href="../"` and Deploy to `href="./"` (`aria-current="true"`), exposes `<a href="federalavd-deploy-offline.zip" download="federalavd-deploy-offline.zip">` on web/SWA hosts, and keeps standalone external links (`Benchmark`, `Linecheck`, `Customizer`, `Assess`, `Status`).
+- [x] **8-step zero-network paste-back stepper:** All 14 `site/deploy/` files and 5 classic-script `site/assets/engine/{core,blocks,runin,statelines,redact}.js` dependencies are vendored in `buddy/app/deploy/` and `buddy/app/assets/engine/` with SHA-256 hashes matching `buddy/app/deploy/vendor-manifest.json`.
+- [x] **Intentional exclusions preserved:** Zero references to `probe.js` or `assets/theme.js` in `buddy/app/deploy/` (uses `deploy-theme.js` instead).
+- [x] **Zone A <-> Zone B navigation & offline link:** `buddy/app/deploy/index.html` links Workbench switcher to `href="../"` and Deploy to `href="./"` (`aria-current="true"`), exposes `<a href="federalavd-deploy-offline.zip" download="federalavd-deploy-offline.zip">` on web/SWA hosts, and keeps standalone external links (`Benchmark`, `Linecheck`, `Customizer`, `Assess`, `Status`).
 
 ---
 
@@ -41,52 +41,52 @@ This checklist is the release parity contract for **AVD Workbench** (`buddy/`) a
   ```
 
 ### 2.2 Per-Route Enforcement Invariants
-- [ ] **Zero `'unsafe-inline'` & zero `data:` images:** Neither Zone A nor Zone B permits `'unsafe-inline'`, inline `<script>` bodies, inline `<style>` tags, `style="..."` attributes, `on*=` event handlers, or `img-src data:`.
-- [ ] **Clickjacking & framing protection:** Both zones enforce HTTP `frame-ancestors 'none'` (never relying solely on `<meta>` CSP tags, which ignore `frame-ancestors`).
-- [ ] **Trusted Types (Zone B):** Zone B enforces `require-trusted-types-for 'script'; trusted-types default`; all client JS (`app.js`, `workbench.js`, `fixtures.js`) has zero `innerHTML`, `outerHTML`, or `eval(` calls after comment stripping.
-- [ ] **Shared security & cache headers:** All responses emit `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `Permissions-Policy: camera=(), microphone=(), geolocation=()` (or `microphone=(self)` only when `BUDDY_ALLOW_VOICE=true`). `/api/*`, `/.auth/*`, and artifact endpoints emit `Cache-Control: no-store`.
-- [ ] **Session isolation & logout cleanup:** `GET /healthz` returns `200` even under `halt-all`; `/.auth/me` and `/.auth/me/*` fail closed with `403 auth-me-blocked`; `POST /api/logout` emits `Clear-Site-Data: "cache", "storage"`; `GET` on state-changing routes returns `405`.
-- [ ] **Strict Zone A routing & SWA route precedence:**
+- [x] **Zero `'unsafe-inline'` & zero `data:` images:** Neither Zone A nor Zone B permits `'unsafe-inline'`, inline `<script>` bodies, inline `<style>` tags, `style="..."` attributes, `on*=` event handlers, or `img-src data:`.
+- [x] **Clickjacking & framing protection:** Both zones enforce HTTP `frame-ancestors 'none'` (never relying solely on `<meta>` CSP tags, which ignore `frame-ancestors`).
+- [x] **Trusted Types (Zone B) & SHA-384 SRI:** Zone B enforces `require-trusted-types-for 'script'; trusted-types default`; all client JS (`app.js`, `workbench.js`, `fixtures.js`, `sw.js`) has zero `innerHTML`, `outerHTML`, or `eval(` calls after comment stripping; `buddy/app/index.html` script and stylesheet tags enforce SHA-384 SRI `integrity` attributes verified by `scripts/tests/test_workbench_phase1.py`.
+- [x] **Shared security & cache headers:** All responses emit `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `Permissions-Policy: camera=(), microphone=(), geolocation=()` (or `microphone=(self)` only when `BUDDY_ALLOW_VOICE=true`). `/api/*`, `/.auth/*`, and artifact endpoints emit `Cache-Control: no-store`.
+- [x] **Session isolation & logout cleanup:** `GET /healthz` returns `200` even under `halt-all`; `/.auth/me` and `/.auth/me/*` fail closed with `403 auth-me-blocked`; `POST /api/logout` emits `Clear-Site-Data: "cache", "storage"`; `GET` on state-changing routes returns `405`.
+- [x] **Strict Zone A routing & SWA route precedence:**
   - `GET /deploy` returns `302` (or `301`) `Location: /deploy/` with `DEPLOY_CSP_HEADER`.
   - `GET /deploy/` returns `200` with `DEPLOY_CSP_HEADER` (`connect-src 'none'`).
   - Missing files under `/deploy/*` return `404` JSON with `DEPLOY_CSP_HEADER` (never falling back to Zone B `index.html`).
   - In Azure Static Web Apps `staticwebapp.config.json`, `"/deploy"` and `"/deploy/*"` routes strictly precede `"/*"`, and `navigationFallback.exclude` excludes `/deploy/*`, `/api/*`, `/assets/*`, `/icons/*`, `/sw.js`, and `/manifest.webmanifest`.
-- [ ] **No root-scoped Service Worker (`sw.js`):** `buddy/app/app.js` keeps `DISABLE_ROOT_SW_V1 = true` and runs `unregisterRootServiceWorkers()`; `/deploy/` never registers `sw.js`.
+- [x] **No root-scoped Service Worker (`sw.js`):** `buddy/app/app.js` keeps `DISABLE_ROOT_SW_V1 = true` and runs `unregisterRootServiceWorkers()`; `/deploy/` never registers `sw.js`.
 
 ---
 
 ## 3. Byte-Budget & Performance Invariants
 
-- [ ] **Initial JS load (`<= 80 KB` gzipped = `81,920 B` per entry route):**
-  - Zone B initial JS (`buddy/app/app.js` + `workbench.js` + `fixtures.js` + `assets/theme.js`) <= `81,920 B` gzipped.
-  - Zone A initial JS (`buddy/app/deploy/{deploy-theme,deploy-data,deploy-core,deploy-page}.js` + `buddy/app/assets/engine/{core,blocks,runin,statelines,redact}.js`) <= `81,920 B` gzipped.
-- [ ] **Total transfer bundle (`<= 350 KB` gzipped = `358,400 B`):** Sum of gzipped Zone B shell (`index.html`, `app.css`, `app.js`, `workbench.js`, `fixtures.js`, `manifest.webmanifest`, `assets/avd-ops*.css`, `assets/adopter-palettes.css`, `assets/theme.js`, `assets/brand/{favicon,mark}.svg`) + Zone A deploy files (`buddy/app/deploy/*` + `buddy/app/assets/engine/*.js`) + core DS 3.1.0 font subsets (`inter-latin-400-normal.woff2`, `inter-latin-600-normal.woff2`, `schibsted-grotesk-latin-600-normal.woff2`, `ibm-plex-mono-latin-400-normal.woff2`) <= `358,400 B` gzipped.
-- [ ] **Slow-4G latency targets (`1.6 Mbps` / `750 Kbps` / `150 ms` RTT / `4x` CPU):** Cold LCP `<= 2.5 s`, Warm LCP `<= 1.0 s`, local echo `<= 200 ms`, backend `202` acknowledgment `<= 1.0 s` (`N = 5` smoke + `N >= 30` release trials using nearest-rank p95).
+- [x] **Initial JS load (`<= 80 KB` gzipped = `81,920 B` per entry route):**
+  - Zone B initial JS (`buddy/app/app.js` + `workbench.js` + `fixtures.js` + `assets/theme.js`) = `31,753 B` gzipped (`<= 81,920 B`).
+  - Zone A initial JS (`buddy/app/deploy/{deploy-theme,deploy-data,deploy-core,deploy-page}.js` + `buddy/app/assets/engine/{core,blocks,runin,statelines,redact}.js`) = `60,820 B` gzipped (`<= 81,920 B`).
+- [x] **Total transfer bundle (`<= 350 KB` gzipped = `358,400 B`):** Sum of gzipped Zone B shell (`index.html`, `app.css`, `app.js`, `workbench.js`, `fixtures.js`, `manifest.webmanifest`, `assets/avd-ops*.css`, `assets/adopter-palettes.css`, `assets/theme.js`, `assets/brand/{favicon,mark}.svg`) + Zone A deploy files (`buddy/app/deploy/*` + `buddy/app/assets/engine/*.js`) + core DS 3.1.0 font subsets (`inter-latin-400-normal.woff2`, `inter-latin-600-normal.woff2`, `schibsted-grotesk-latin-600-normal.woff2`, `ibm-plex-mono-latin-400-normal.woff2`) = `247,437 B` gzipped (`<= 358,400 B`).
+- [ ] **Slow-4G latency targets (`1.6 Mbps` / `750 Kbps` / `150 ms` RTT / `4x` CPU):** Cold LCP `<= 2.5 s`, Warm LCP `<= 1.0 s`, local echo `<= 200 ms`, backend `202` acknowledgment `<= 1.0 s` (`N = 5` smoke verified green via `scripts/workbench_browser_gate.mjs`: Cold LCP p95 `2000 ms`, Warm LCP p95 `940 ms`, echo p95 `114.5 ms`; `N >= 30` release trials open for full release verification).
 
 ---
 
 ## 4. Classic-Script `file://` Offline `.zip` Verification
 
 `buddy/build_artifacts.py --out <output_dir> --verify` emits `<output_dir>/federalavd-deploy-offline.zip` and verifies:
-- [ ] **Classic `<script src="...">` only:** Zero `type="module"` attributes in HTML or JS (prevents `file://` CORS failure when opened locally in Chromium/Edge/Firefox).
-- [ ] **Zero remote CDN dependencies:** Zero external `<script src="http...">`, `<link href="http...">`, `unpkg`, `jsdelivr`, `cdnjs`, or `fonts.googleapis.com` URLs; all CSS, SVG brand marks, and WOFF2 fonts are bundled inside the archive.
-- [ ] **Zero broken relative paths:** `../assets/` is rewritten to `assets/` in the archived `index.html`, self-referential `federalavd-deploy-offline.zip` download links are stripped, the relative Zone B `href="../"` link is rewritten to `https://avd-ops.app/workbench/`, and every remaining relative `href`/`src` resolves to a member inside the `.zip`.
-- [ ] **Encoding & hygiene:** All text/code assets use LF (`\n`, zero `\r\n`) and zero UTF-8 BOM.
+- [x] **Classic `<script src="...">` only:** Zero `type="module"` attributes in HTML or JS (prevents `file://` CORS failure when opened locally in Chromium/Edge/Firefox).
+- [x] **Zero remote CDN dependencies:** Zero external `<script src="http...">`, `<link href="http...">`, `unpkg`, `jsdelivr`, `cdnjs`, or `fonts.googleapis.com` URLs; all CSS, SVG brand marks, and WOFF2 fonts are bundled inside the archive.
+- [x] **Zero broken relative paths:** `../assets/` is rewritten to `assets/` in the archived `index.html`, self-referential `federalavd-deploy-offline.zip` download links are stripped, the relative Zone B `href="../"` link is rewritten to `https://avd-ops.app/workbench/`, and every remaining relative `href`/`src` resolves to a member inside the `.zip`.
+- [x] **Encoding & hygiene:** All text/code assets use LF (`\n`, zero `\r\n`) and zero UTF-8 BOM.
 
 ---
 
 ## 5. Accessibility (`axe-core` WCAG 2.2 AA External / CI Hook)
 
-- [ ] **External / CI execution only:** `axe-core` WCAG 2.2 AA scanning is documented and executed as an **external / CI verification hook** (Playwright + `@axe-core/playwright` against live `buddy/server.py` / SWA preview and unzipped `file://` `index.html` in CI), asserting zero `critical`/`serious` violations, `44 x 44 px` minimum touch targets on mobile/tablet, and full keyboard navigation (`Tab`, `Shift+Tab`, `Escape` on `<dialog id="command-palette">`).
-- [ ] **Explicitly excluded from offline `.zip`:** `axe-core` is **never** bundled into `federalavd-deploy-offline.zip` or `buddy/app/`. `buddy/build_artifacts.py` (`verify_offline_zip`) and `scripts/tests/test_workbench_artifacts_csp.py` fail if any `axe-core` member or reference appears inside the generated offline archive.
+- [x] **External / CI execution only:** `axe-core` WCAG 2.2 AA scanning is documented and executed as an **external / CI verification hook** (`scripts/workbench_browser_gate.mjs` + `.github/workflows/workbench-browser.yml` using Playwright + `@axe-core/playwright` against live `buddy/server.py` and unzipped `file://` `index.html`), asserting zero `critical`/`serious` violations (`0` across all 5 views), `44 x 44 px` minimum touch targets on mobile/tablet, and full keyboard navigation (`Ctrl+K` / `Escape` on `<dialog id="command-palette">`).
+- [x] **Explicitly excluded from offline `.zip`:** `axe-core` is **never** bundled into `federalavd-deploy-offline.zip` or `buddy/app/`. `buddy/build_artifacts.py` (`verify_offline_zip`) and `scripts/tests/test_workbench_artifacts_csp.py` fail if any `axe-core` member or reference appears inside the generated offline archive.
 
 ---
 
 ## 6. Fail-Closed Schema & Tier 2 Posture Behavior
 
-- [ ] **Tier 2 Posture fail-closed (`HTTP 502`):** When `AGENT_API_URL` is configured and `BUDDY_SIM_MODE=false`, `GET /api/artifacts/posture` routes strictly through `agent_api` (`GET {AGENT_API_URL}/api/artifacts/posture`), validates `schemaVersion == "estate-posture/v1"` and the full executable envelope schema, and returns **`HTTP 502`** with JSON `{"error": "tier2-posture-unavailable", ...}` and `Cache-Control: no-store` on any transport error, non-200 response, or schema mismatch—never silently falling back to local `mcp_core` or demo pool `hp-pooled-01`.
-- [ ] **Executable artifact schemas:** All six artifacts (`estate-posture/v1`, `deploy-blueprint/v1`, `plan-gate-inspector/v1`, `benchmark-optimize/v1`, `second-brain-lineage/v1`, `evidence-console/v1`) enforce strict `schemaVersion` checks and `additionalProperties: false` via `mcp_server/avd_swarm_mcp/contracts.py` (`ArtifactSchemaRegistry`), rejecting unrecognized keys, unescaped `[` ARM expressions in `.parameters.json`, and forbidden provenance/secret input keys.
-- [ ] **Egress-chokepoint scrubbing:** Deterministic scrubbing runs at the egress chokepoint regardless of any producer `redacted` flag, recording `scrubberVersion` and `egressMode` in top-level `meta`.
+- [x] **Tier 2 Posture fail-closed (`HTTP 502`):** When `AGENT_API_URL` is configured and `BUDDY_SIM_MODE=false`, `GET /api/artifacts/posture` routes strictly through `agent_api` (`GET {AGENT_API_URL}/api/artifacts/posture`), validates `schemaVersion == "estate-posture/v1"` and the full executable envelope schema, and returns **`HTTP 502`** with JSON `{"error": "tier2-posture-unavailable", ...}` and `Cache-Control: no-store` on any transport error, non-200 response, or schema mismatch—never silently falling back to local `mcp_core` or demo pool `hp-pooled-01`.
+- [x] **Executable artifact schemas:** All six artifacts (`estate-posture/v1`, `deploy-blueprint/v1`, `plan-gate-inspector/v1`, `benchmark-optimize/v1`, `second-brain-lineage/v1`, `evidence-console/v1`) enforce strict `schemaVersion` checks and `additionalProperties: false` via `mcp_server/avd_swarm_mcp/contracts.py` (`ArtifactSchemaRegistry`), rejecting unrecognized keys, unescaped `[` ARM expressions in `.parameters.json`, and forbidden provenance/secret input keys.
+- [x] **Egress-chokepoint scrubbing:** Deterministic scrubbing runs at the egress chokepoint regardless of any producer `redacted` flag, recording `scrubberVersion` and `egressMode` in top-level `meta`.
 
 ---
 

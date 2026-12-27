@@ -5,7 +5,7 @@
   "name": "avd-ops/avd-swarm",
   "documentNamespace": "https://github.com/avd-ops/avd-swarm/sbom/spdx-2.3",
   "creationInfo": {
-    "created": "2026-12-26T06:32:33Z",
+    "created": "2026-12-27T05:16:03Z",
     "creators": [
       "Organization: avd-ops",
       "Tool: avd-ops-sbom-generator-1.1.0"
@@ -27,6 +27,23 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:github/avd-ops/avd-swarm"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-actions-attest-build-provenance-v4.2.2--4d101475d8b2",
+      "name": "actions/attest-build-provenance",
+      "versionInfo": "v4.2.2 (4d101475d8b2)",
+      "downloadLocation": "https://github.com/actions/attest-build-provenance",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"
         }
       ]
     },
@@ -596,6 +613,11 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-actions-attest-build-provenance-v4.2.2--4d101475d8b2",
+      "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     },
     {

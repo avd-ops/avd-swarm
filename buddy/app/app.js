@@ -980,7 +980,7 @@
     if (pill && pillText) {
       pill.className = "switch-pill " + posClass;
       pillText.textContent = pos;
-      pill.setAttribute("aria-label", "Kill switch position: " + pos + ". Open status");
+      pill.setAttribute("aria-label", "Switch: " + pos + ". Open kill switch status");
     }
 
     if (statusBadge && statusName) {

@@ -13,6 +13,7 @@ Serves:
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import hmac
 import json
@@ -1123,6 +1124,8 @@ class BuddyState:
 
 def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
     class BuddyRequestHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def log_message(self, fmt: str, *args: Any) -> None:
             # Quiet in tests unless BUDDY_VERBOSE is set
             if os.environ.get("BUDDY_VERBOSE") == "1":
@@ -1137,6 +1140,35 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
             self.send_header("Referrer-Policy", REFERRER_POLICY)
             self.send_header("Permissions-Policy", PERMISSIONS_POLICY)
             self.send_header("X-Content-Type-Options", "nosniff")
+
+        def _send_static(
+            self,
+            content_type: str,
+            data: bytes,
+            *,
+            csp: str = CSP_HEADER,
+            no_store: bool = False,
+        ) -> None:
+            accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
+            compressible = content_type.startswith(("text/", "application/javascript", "application/json", "application/manifest+json", "image/svg+xml"))
+            payload = data
+            use_gzip = compressible and "gzip" in accept_enc and len(data) >= 256
+            if use_gzip:
+                payload = gzip.compress(data, compresslevel=6, mtime=0)
+            self.send_response(200)
+            self._send_security_headers(csp=csp)
+            self.send_header("Content-Type", content_type)
+            if compressible:
+                self.send_header("Vary", "Accept-Encoding")
+            if use_gzip:
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(payload)))
+            if no_store:
+                self.send_header("Cache-Control", "no-store")
+            elif not content_type.startswith("text/html"):
+                self.send_header("Cache-Control", "public, max-age=300")
+            self.end_headers()
+            self.wfile.write(payload)
 
         def _send_json(
             self,
@@ -1344,13 +1376,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     self._send_json(404, {"error": "not-found"})
                     return
                 content_type, data = entry
-                self.send_response(200)
-                self._send_security_headers()
-                self.send_header("Content-Type", content_type)
-                self.send_header("Content-Length", str(len(data)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(data)
+                self._send_static(content_type, data, csp=CSP_HEADER, no_store=True)
                 return
 
             if path == "/deploy":
@@ -1369,12 +1395,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     self._send_json(404, {"error": "not-found"}, no_store=True, csp=DEPLOY_CSP_HEADER)
                     return
                 content_type, data = entry
-                self.send_response(200)
-                self._send_security_headers(csp=DEPLOY_CSP_HEADER)
-                self.send_header("Content-Type", content_type)
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
+                self._send_static(content_type, data, csp=DEPLOY_CSP_HEADER)
                 return
 
             # Serve static files from the pre-indexed allowlist table only
@@ -1387,12 +1408,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     return
 
             content_type, data = entry
-            self.send_response(200)
-            self._send_security_headers()
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            self._send_static(content_type, data, csp=CSP_HEADER)
 
         def do_POST(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)

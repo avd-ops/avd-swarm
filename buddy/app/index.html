@@ -17,11 +17,11 @@
   <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="assets/avd-ops.css">
-  <link rel="stylesheet" href="assets/avd-ops-shell.css">
-  <link rel="stylesheet" href="assets/adopter-palettes.css">
-  <link rel="stylesheet" href="app.css?v=14">
-  <script src="assets/theme.js"></script>
+  <link rel="stylesheet" href="assets/avd-ops.css" integrity="sha384-+UAdvbRtvst91Drml0O5DZw9T+/Qo6U/iZlrZKG0qUucYcdwhPDB0cyR/EwF/WAK">
+  <link rel="stylesheet" href="assets/avd-ops-shell.css" integrity="sha384-Jhqk+2MNcvN1FkOCjmYnBw3AYYkAOc6mbwrzifnsEz8l3VW+NILdw4Dyalc11o/4">
+  <link rel="stylesheet" href="assets/adopter-palettes.css" integrity="sha384-oEC3kVQ4mf1wfPT18mH5+BXt2C+owi6GptTNTkreIMxgtGyZ6MvcI1/Qmf0zdiSa">
+  <link rel="stylesheet" href="app.css?v=14" integrity="sha384-ivzPtVMQXMQaBsCeGUOA9UmrjkM7obPmBbpTUSPytFg1ak4qz7lG+egsGVv2am6H">
+  <script src="assets/theme.js" integrity="sha384-kW6r/mEL/CXegMIkORXtyivdPziClUfON6lgutaB1iHYXe0KrGO6h5WPO51lwLAE"></script>
 </head>
 <body class="buddy-body">
   <a class="skip" href="#main-content">Skip to command thread</a>
@@ -51,7 +51,7 @@
     </div>
 
     <div class="wb-top-status">
-      <button type="button" id="switch-pill" class="switch-pill pos-run" aria-label="Kill switch position: run. Open status">
+      <button type="button" id="switch-pill" class="switch-pill pos-run" aria-label="Switch: Run. Open kill switch status">
         <span class="switch-dot" aria-hidden="true"></span>
         <span class="switch-label">Switch: <strong id="switch-pill-text">Run</strong></span>
       </button>
@@ -558,13 +558,13 @@
 
   <footer class="buddy-foot">
     <details class="footer-notice" role="note">
-      <summary>Part of the <a href="https://avd-ops.dev/" target="_blank" rel="noopener noreferrer">avd-ops</a> toolset · Personal research project — use at your own risk · A <a href="https://prignano.ai/" target="_blank" rel="noopener noreferrer">prignano.ai</a> production</summary>
-      <p>Every repo is open source, under MIT unless a folder says otherwise. Azure, Azure Virtual Desktop, Microsoft Entra, Intune and FSLogix are trademarks of Microsoft. Provided as is, without warranty; not affiliated with the author's employer or Microsoft. AVD Workbench reads and proposes plans only; every change is approved out-of-band.</p>
+      <summary>Part of the avd-ops toolset · Personal research project — use at your own risk · A prignano.ai production</summary>
+      <p>Every repo is open source, under MIT unless a folder says otherwise (<a href="https://avd-ops.dev/" target="_blank" rel="noopener noreferrer">avd-ops.dev</a> · <a href="https://prignano.ai/" target="_blank" rel="noopener noreferrer">prignano.ai</a>). Azure, Azure Virtual Desktop, Microsoft Entra, Intune and FSLogix are trademarks of Microsoft. Provided as is, without warranty; not affiliated with the author's employer or Microsoft. AVD Workbench reads and proposes plans only; every change is approved out-of-band.</p>
     </details>
   </footer>
 
-  <script src="fixtures.js"></script>
-  <script src="app.js?v=13"></script>
-  <script src="workbench.js?v=4"></script>
+  <script src="fixtures.js" defer integrity="sha384-B6xjxEzlqne8mfHsMZyXz+j0aZDpKiS2UW537tFs11d/9MWqySHp5Jzn5QM7LiYK"></script>
+  <script src="app.js?v=13" defer integrity="sha384-W2X5v0CJs/gqS5ZPeQqsqwpsPKc1jJsOFl4drd8Te4+2FIg4KF70YKu9xogBauxF"></script>
+  <script src="workbench.js?v=4" defer integrity="sha384-z+Xl5uEkQmfBeOo6s6oOQsRVJ1PkuIBX/gHc2dZsVsAN8La4rrrok1jGny/fPehV"></script>
 </body>
 </html>

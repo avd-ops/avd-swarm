@@ -156,6 +156,31 @@ class WorkflowRules(unittest.TestCase):
         untrusted = pages_wf.replace("push:\n            branches: [main]", "pull_request:")
         self.assertTrue(any("W5" in f for f in check(untrusted, public=True)))
 
+    def test_w1_allows_release_attestation_job_only(self):
+        rel_wf = """
+        on:
+          push:
+            tags: ['v*']
+        permissions: {}
+        jobs:
+          release:
+            runs-on: ubuntu-latest
+            permissions:
+              contents: write
+              id-token: write
+              attestations: write
+            steps:
+              - uses: actions/checkout@v4
+              - uses: actions/attest-build-provenance@v4
+        """
+        self.assertEqual(check(rel_wf, public=True), [])
+        with_env = rel_wf.replace("permissions:\n", "environment: approve\n            permissions:\n")
+        self.assertTrue(any("W1" in f for f in check(with_env, public=True)))
+        with_azure = rel_wf + "      - uses: azure/login@v2\n"
+        self.assertTrue(any("W1" in f for f in check(with_azure, public=True)))
+        untrusted = rel_wf.replace("push:\n            tags: ['v*']", "pull_request:")
+        self.assertTrue(any("W5" in f for f in check(untrusted, public=True)))
+
     def test_w3_pull_request_target_fails(self):
         text = "on: pull_request_target\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: echo}]}}\n"
         self.assertTrue(any("W3" in f for f in check(text, public=False)))

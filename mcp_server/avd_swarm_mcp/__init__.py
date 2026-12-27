@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-__version__ = "0.1.0"
+__version__ = "0.2.1"
 SCRUBBER_VERSION = "1.0.0"
 
 
