@@ -261,7 +261,7 @@ class WorkbenchDeployFoldTests(unittest.TestCase):
             APP_DIR / "app.js",
             APP_DIR / "workbench.js",
             APP_DIR / "fixtures.js",
-            APP_DIR / "assets" / "theme.js",
+            APP_DIR / "assets" / "portal-theme.js",
         ]
         zone_a_js = [
             DEPLOY_DIR / "deploy-theme.js",
@@ -289,7 +289,7 @@ class WorkbenchDeployFoldTests(unittest.TestCase):
                     "assets/avd-ops-portal.css",
                     "assets/avd-ops-shell.css",
                     "assets/adopter-palettes.css",
-                    "assets/theme.js",
+                    "assets/portal-theme.js",
                     "assets/brand/favicon.svg",
                     "assets/brand/mark.svg",
                     "assets/fonts/inter-latin-400-normal.woff2",

@@ -172,7 +172,7 @@ class StandingCostLedgerTests(unittest.TestCase):
     def test_parity_checklist_required_gates_and_headers(self) -> None:
         self.assertIn("Personal research project", self.checklist)
         self.assertIn("not affiliated with", self.checklist.lower())
-        self.assertIn("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'", self.checklist)
+        self.assertIn("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'", self.checklist)
         self.assertIn("require-trusted-types-for 'script'; trusted-types default", self.checklist)
         self.assertIn("<= 80 KB", self.checklist)
         self.assertIn("<= 350 KB", self.checklist)

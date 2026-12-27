@@ -70,6 +70,11 @@ SLASH_COMMAND_TABS = {
 }
 
 VALID_HALT_POSITIONS = ("halt-actions", "halt-agents", "halt-all")
+_ZONE_A_REDIRECTS = {
+    "/deploy": "/deploy/",
+    "/assess": "/assess/",
+    "/status": "/status/",
+}
 SWITCH_MEANINGS = {
     "run": "Normal operation. Agents may read and propose plans; approved plans may run.",
     "halt-actions": "Write path halted. Agents may still answer read-only questions, but no plan can be approved or executed.",
@@ -206,11 +211,13 @@ class BuddyState:
         switch_file: Path | None = None,
         runtime_tier: str = "demo",
         app_dir: Path | None = None,
+        zone_a_base_url: str = "",
     ) -> None:
         self.require_easy_auth = require_easy_auth
         self.sim_mode = sim_mode
         self.enforce_csrf = enforce_csrf
         self.runtime_tier = runtime_tier
+        self.zone_a_base_url = zone_a_base_url.strip()
         self.app_dir = (app_dir or APP_DIR).resolve()
         self._csrf_secret = secrets.token_bytes(32)
         self.switch_position = switch_position
@@ -1132,8 +1139,8 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 super().log_message(fmt, *args)
 
         @staticmethod
-        def _is_deploy_route(path: str) -> bool:
-            return path == "/deploy" or path.startswith("/deploy/")
+        def _is_zone_a_route(path: str) -> bool:
+            return path in ("/deploy", "/assess", "/status") or path.startswith(("/deploy/", "/assess/", "/status/"))
 
         def _send_security_headers(self, *, csp: str = CSP_HEADER) -> None:
             self.send_header("Content-Security-Policy", csp)
@@ -1180,7 +1187,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
         ) -> None:
             if csp is None:
                 req_path = urllib.parse.urlsplit(getattr(self, "path", "") or "").path
-                csp = DEPLOY_CSP_HEADER if self._is_deploy_route(req_path) else CSP_HEADER
+                csp = DEPLOY_CSP_HEADER if self._is_zone_a_route(req_path) else CSP_HEADER
             body = json.dumps(payload).encode("utf-8")
             self.send_response(status_code)
             self._send_security_headers(csp=csp)
@@ -1259,29 +1266,29 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 if principal is None:
                     return
                 state.sync_status_from_agent_api(principal)
-                self._send_json(
-                    200,
-                    {
-                        "switchPosition": state.switch_position,
-                        "switchMeaning": SWITCH_MEANINGS.get(state.switch_position, ""),
-                        "tokenSpendUsd": state.token_spend_usd,
-                        "tokenCapUsd": state.token_cap_usd,
-                        "bindingCap": state.binding_cap_summary("chief_of_staff"),
-                        "csrfToken": state.issue_csrf_token(principal.get("oid", "")),
-                        "runtimeTier": state.runtime_tier,
-                        "operator": principal["name"],
-                        "simMode": state.sim_mode,
-                        "waitingItems": [
-                            {
-                                "id": "wait-plan-01",
-                                "kind": "plan",
-                                "title": "Plan plan-20261108-01 waiting for GitHub approval (hosts.drain-and-restart-agent)",
-                                "threadId": "thread-drain-host-03",
-                            }
-                        ],
-                        "estate": state.estate_status,
-                    },
-                )
+                status_payload: dict[str, Any] = {
+                    "switchPosition": state.switch_position,
+                    "switchMeaning": SWITCH_MEANINGS.get(state.switch_position, ""),
+                    "tokenSpendUsd": state.token_spend_usd,
+                    "tokenCapUsd": state.token_cap_usd,
+                    "bindingCap": state.binding_cap_summary("chief_of_staff"),
+                    "csrfToken": state.issue_csrf_token(principal.get("oid", "")),
+                    "runtimeTier": state.runtime_tier,
+                    "operator": principal["name"],
+                    "simMode": state.sim_mode,
+                    "waitingItems": [
+                        {
+                            "id": "wait-plan-01",
+                            "kind": "plan",
+                            "title": "Plan plan-20261108-01 waiting for GitHub approval (hosts.drain-and-restart-agent)",
+                            "threadId": "thread-drain-host-03",
+                        }
+                    ],
+                    "estate": state.estate_status,
+                }
+                if state.zone_a_base_url:
+                    status_payload["zoneABaseUrl"] = state.zone_a_base_url
+                self._send_json(200, status_payload)
                 return
 
             if path.startswith("/api/artifacts/"):
@@ -1379,17 +1386,17 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 self._send_static(content_type, data, csp=CSP_HEADER, no_store=True)
                 return
 
-            if path == "/deploy":
+            if path in _ZONE_A_REDIRECTS:
                 self.send_response(302)
                 self._send_security_headers(csp=DEPLOY_CSP_HEADER)
-                self.send_header("Location", "/deploy/")
+                self.send_header("Location", _ZONE_A_REDIRECTS[path])
                 self.send_header("Content-Length", "0")
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 return
 
-            if path.startswith("/deploy/"):
-                lookup_path = "/deploy/index.html" if path == "/deploy/" else path
+            if path.startswith(("/deploy/", "/assess/", "/status/")):
+                lookup_path = path + "index.html" if path.endswith("/") else path
                 entry = state.static_files.get(lookup_path)
                 if entry is None:
                     self._send_json(404, {"error": "not-found"}, no_store=True, csp=DEPLOY_CSP_HEADER)
@@ -1559,6 +1566,7 @@ def main(argv: list[str]) -> int:
         agent_identity_app_id=os.environ.get("AGENT_IDENTITY_APP_ID", ""),
         mcp_app_id=os.environ.get("MCP_APP_ID", ""),
         buddy_uami_client_id=os.environ.get("BUDDY_UAMI_CLIENT_ID", ""),
+        zone_a_base_url=os.environ.get("BUDDY_ZONE_A_BASE_URL", ""),
     )
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(state))
     print(f"avd-buddy listening on http://0.0.0.0:{port} (sim_mode={sim_mode}, require_easy_auth={require_auth})")

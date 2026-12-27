@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "status-vendor-manifest/v1",
+  "upstreamRepo": "avd-ops/avd-current-state",
+  "upstreamCommit": "a6c8feee19fbd09fb9f9f62ede4790591cb5da76",
+  "sourceRepo": "avd-ops/avd-current-state",
+  "sourceCommit": "a6c8feee19fbd09fb9f9f62ede4790591cb5da76",
+  "sourcePaths": [
+    "site/status",
+    "site/assets/portal-theme.js"
+  ],
+  "files": {
+    "assets/portal-theme.js": {
+      "upstreamPath": "site/assets/portal-theme.js",
+      "upstreamSha256": "6e8a94ff3126d743a0846402259d6f5b9801e1813d24b17f20889cf7296df370",
+      "vendoredSha256": "6e8a94ff3126d743a0846402259d6f5b9801e1813d24b17f20889cf7296df370",
+      "modified": false,
+      "transform": "copy"
+    },
+    "status/index.html": {
+      "upstreamPath": "site/status/index.html",
+      "upstreamSha256": "a431191ec8fac5491b2e7d4782379e250c9cf36546721614d3e4083e9fecaa22",
+      "vendoredSha256": "e25c74b89d546fd67b6f35b204ac499a70eff2f7274d4cfa50af6c183c8be145",
+      "modified": true,
+      "transform": "status-html-workbench-links-v1",
+      "localAdaptations": [
+        "Rewrote ../portal/ -> ../assess/ and https://avd-ops.app/workbench/ -> ../ (H11)",
+        "Switcher Deploy/Assess links set to relative ../deploy/, ../assess/",
+        "Exposed avd-status-offline.zip download link in Lab & companion repo card",
+        "Recomputed SHA-384 integrity and crossorigin='anonymous' on all local stylesheets and scripts"
+      ]
+    },
+    "status/status-bundle.schema.json": {
+      "upstreamPath": "site/status/status-bundle.schema.json",
+      "upstreamSha256": "fa2b46abc9d7a6dfcb9b29238e11251529d344a9c280b833ed30ddc5e68a33b0",
+      "vendoredSha256": "fa2b46abc9d7a6dfcb9b29238e11251529d344a9c280b833ed30ddc5e68a33b0",
+      "modified": false,
+      "transform": "copy"
+    },
+    "status/status.css": {
+      "upstreamPath": "site/status/status.css",
+      "upstreamSha256": "5eab243a648023dbf1fcf063e3210a44d197c619e85731267b73bfd4c0ac7252",
+      "vendoredSha256": "5eab243a648023dbf1fcf063e3210a44d197c619e85731267b73bfd4c0ac7252",
+      "modified": false,
+      "transform": "copy"
+    },
+    "status/status.js": {
+      "upstreamPath": "site/status/status.js",
+      "upstreamSha256": "d1c15485caf9a9b5b1376e573c154ffa03641912fe324ca116467b92deb97c5f",
+      "vendoredSha256": "d1c15485caf9a9b5b1376e573c154ffa03641912fe324ca116467b92deb97c5f",
+      "modified": false,
+      "transform": "copy"
+    }
+  }
+}

@@ -35,11 +35,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Generate AVD Workbench icons and stage static site for GitHub Pages subpath
+      - name: Build and verify AVD Workbench artifacts and stage static site for GitHub Pages subpath
         run: |
-          python3 scripts/build_buddy_icons.py
-          rm -rf _site
-          cp -R buddy/app _site
+          rm -rf _dist _site
+          python3 buddy/build_artifacts.py --out _dist --verify
+          mv _dist/swa _site
+          rm -rf _dist
           python3 -c '
           import json, pathlib
           p = pathlib.Path("_site/manifest.webmanifest")
@@ -48,6 +49,10 @@ jobs:
           m["start_url"] = "./"
           m["scope"] = "./"
           p.write_text(json.dumps(m, indent=2) + "\n", encoding="utf-8")
+          sw = pathlib.Path("_site/sw.js")
+          if sw.is_file():
+              text = sw.read_text(encoding="utf-8").replace("\"/index.html\"", "\"./index.html\"")
+              sw.write_text(text, encoding="utf-8")
           '
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
