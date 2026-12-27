@@ -12,9 +12,14 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "gateway"))
 import check_adapters  # noqa: E402
+from avd_gateway import providers  # noqa: E402
+from avd_gateway.prices import PriceBook  # noqa: E402
 
-GOOD = yaml.safe_load((ROOT / "adapters/apim/adapter.yml").read_text())
+GOOD = yaml.safe_load((ROOT / "adapters/apim/adapter.yml").read_text(encoding="utf-8"))
+FOUNDRY_GOOD = yaml.safe_load((ROOT / "adapters/foundry/adapter.yml").read_text(encoding="utf-8"))
+ROUTINES_GOOD = yaml.safe_load((ROOT / "adapters/foundry-routines/adapter.yml").read_text(encoding="utf-8"))
 
 
 def errors_for(**changes):
@@ -32,8 +37,8 @@ class Manifest(unittest.TestCase):
         self.assertEqual(check_adapters.check(ROOT), [])
 
     def test_every_adapter_is_off(self):
-        for name in ("sre-agent", "logic-apps", "apim", "foundry"):
-            data = yaml.safe_load((ROOT / f"adapters/{name}/adapter.yml").read_text())
+        for name in ("sre-agent", "logic-apps", "apim", "foundry", "foundry-routines"):
+            data = yaml.safe_load((ROOT / f"adapters/{name}/adapter.yml").read_text(encoding="utf-8"))
             self.assertIn(data["default"], (False, "off"), name)
 
     def assertFails(self, fragment, **changes):
@@ -119,6 +124,213 @@ class Repo(unittest.TestCase):
         (tmp / "adapters/apim/README.md").unlink()
         errors = check_adapters.check(tmp)
         self.assertTrue(any("no README.md" in e for e in errors), errors)
+
+
+class FoundryHardening(unittest.TestCase):
+    def copy_repo(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        for name in ("adapters", "gateway", "evals", ".github"):
+            shutil.copytree(ROOT / name, tmp / name)
+        return tmp
+
+    def _foundry(self, **hardening_updates):
+        m = copy.deepcopy(FOUNDRY_GOOD)
+        m["hardening"].update(hardening_updates)
+        return m
+
+    def _routines(self, **hardening_updates):
+        m = copy.deepcopy(ROUTINES_GOOD)
+        m["hardening"].update(hardening_updates)
+        return m
+
+    def test_valid_foundry_manifests_pass(self):
+        self.assertEqual(check_adapters.manifest_errors("foundry", copy.deepcopy(FOUNDRY_GOOD)), [])
+        self.assertEqual(check_adapters.manifest_errors("foundry-routines", copy.deepcopy(ROUTINES_GOOD)), [])
+
+    def test_foundry_manifests_require_hardening_section(self):
+        for name, base in (("foundry", FOUNDRY_GOOD), ("foundry-routines", ROUTINES_GOOD)):
+            m = copy.deepcopy(base)
+            m.pop("hardening")
+            errors = check_adapters.manifest_errors(name, m)
+            self.assertTrue(any("missing 'hardening'" in e for e in errors), (name, errors))
+
+    def test_f4_refuses_creator_identity(self):
+        for bad_dispatch in ("creator-identity", "creator", "user"):
+            errors = check_adapters.foundry_hardening_errors("foundry-routines", self._routines(dispatchIdentity=bad_dispatch))
+            self.assertTrue(any("F4" in e for e in errors), errors)
+
+        errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(useCreatorIdentity=True))
+        self.assertTrue(any("F4" in e for e in errors), errors)
+
+        m = copy.deepcopy(ROUTINES_GOOD)
+        m["identity"]["runsAs"] = "creator identity"
+        errors = check_adapters.foundry_hardening_errors("foundry-routines", m)
+        self.assertTrue(any("F4" in e for e in errors), errors)
+
+    def test_f5_refuses_event_triggers(self):
+        for bad_triggers in (["github-issue"], ["recurring", "teams-message"], ["event"], []):
+            errors = check_adapters.foundry_hardening_errors("foundry-routines", self._routines(triggerTypes=bad_triggers))
+            self.assertTrue(any("F5" in e for e in errors), (bad_triggers, errors))
+
+        for name, m in (
+            ("foundry", self._foundry(eventTriggers=True)),
+            ("foundry-routines", self._routines(eventTriggers=["github-issue"])),
+            ("foundry", self._foundry(triggerTypes=["teams-message"])),
+        ):
+            errors = check_adapters.foundry_hardening_errors(name, m)
+            self.assertTrue(any("F5" in e for e in errors), (name, errors))
+
+    def test_f6_refuses_reminder_preview_self_scheduling_tool(self):
+        for name, m in (
+            ("foundry", self._foundry(selfSchedulingTools=["reminder_preview"])),
+            ("foundry-routines", self._routines(selfSchedulingTools=["reminder_preview"])),
+            ("foundry", self._foundry(tools=["virtualdesktop_hostpool_list", "reminder_preview"])),
+            ("foundry", self._foundry(customTools=["reminder_preview"])),
+            ("foundry-routines", self._routines(customTools={"nested": ("REMINDER_PREVIEW",)})),
+            ("foundry", self._foundry(nested={"inner": {"reminder_preview"}})),
+            ("foundry-routines", self._routines(allowReminderTool=True)),
+        ):
+            errors = check_adapters.foundry_hardening_errors(name, m)
+            self.assertTrue(any("F6" in e for e in errors), (name, errors))
+
+    def test_fr24_refuses_toolboxes_in_p1(self):
+        for name, m in (
+            ("foundry", self._foundry(toolboxEnabled=True)),
+            ("foundry-routines", self._routines(toolboxEnabled=True)),
+            ("foundry", self._foundry(toolboxes=["avd-toolbox"])),
+            ("foundry-routines", self._routines(toolbox="default")),
+        ):
+            errors = check_adapters.foundry_hardening_errors(name, m)
+            self.assertTrue(any("FR24" in e for e in errors), (name, errors))
+
+    def test_fr14_refuses_egress_not_enforced_or_not_deny(self):
+        for bad_egress in (
+            {"mode": "Audit", "defaultAction": "Deny"},
+            {"mode": "Enforced", "defaultAction": "Allow"},
+            None,
+        ):
+            errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(egress=bad_egress))
+            self.assertTrue(any("FR14" in e for e in errors), (bad_egress, errors))
+
+    def test_fr9_refuses_conversation_or_session_reuse_and_wrong_protocol(self):
+        for m in (
+            self._foundry(reuseConversationOrSession=True),
+            self._routines(reuseConversationOrSession=True),
+            self._foundry(reuseConversation=True),
+            self._foundry(reuseSession=True),
+            self._foundry(protocol="responses"),
+        ):
+            errors = check_adapters.foundry_hardening_errors("foundry", m)
+            self.assertTrue(any("FR9" in e for e in errors), errors)
+
+    def test_fr9_refuses_trace_content_capture(self):
+        for name, m in (
+            ("foundry", self._foundry(tracing={"contentRecording": True, "traceFunctionWithEstateText": False})),
+            ("foundry", self._foundry(tracing={"contentRecording": False, "traceFunctionWithEstateText": True})),
+            ("foundry-routines", self._routines(tracing={"contentRecording": True, "traceFunctionWithEstateText": False})),
+            ("foundry-routines", self._routines(tracing={"contentRecording": False, "traceFunctionWithEstateText": True})),
+        ):
+            errors = check_adapters.foundry_hardening_errors(name, m)
+            self.assertTrue(any("FR9" in e for e in errors), (name, errors))
+
+    def test_f14_fr8_refuses_anthropic_hosted_claude(self):
+        for bad_hosting in (
+            {"allowedVersions": ["hosted-on-azure"], "forbidAnthropicHosted": False},
+            {"allowedVersions": ["anthropic-hosted"], "forbidAnthropicHosted": True},
+            {"allowedVersions": ["hosted-on-azure", "hosted-on-anthropic"], "forbidAnthropicHosted": True},
+            {"allowedVersions": [], "forbidAnthropicHosted": True},
+        ):
+            errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(claudeHosting=bad_hosting))
+            self.assertTrue(any("F14/FR8" in e for e in errors), (bad_hosting, errors))
+
+    def test_fr5_refuses_extra_roles_beyond_per_identity_allowlist(self):
+        roles_agent = copy.deepcopy(FOUNDRY_GOOD["hardening"]["allowedRolesByIdentity"])
+        roles_agent["agent"].append("Cost Management Reader")
+        errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(allowedRolesByIdentity=roles_agent))
+        self.assertTrue(any("FR5" in e and "agent" in e for e in errors), errors)
+
+        roles_cost = copy.deepcopy(FOUNDRY_GOOD["hardening"]["allowedRolesByIdentity"])
+        roles_cost["costAgent"].append("Contributor")
+        errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(allowedRolesByIdentity=roles_cost))
+        self.assertTrue(any("FR5" in e and "costAgent" in e for e in errors), errors)
+
+        roles_proj = copy.deepcopy(FOUNDRY_GOOD["hardening"]["allowedRolesByIdentity"])
+        roles_proj["projectManagedIdentity"].append("Reader")
+        errors = check_adapters.foundry_hardening_errors("foundry", self._foundry(allowedRolesByIdentity=roles_proj))
+        self.assertTrue(any("FR5" in e and "projectManagedIdentity" in e for e in errors), errors)
+
+    def test_fr5_policy_deny_bicep_enforces_scope_and_role_allowlist(self):
+        self.assertEqual(check_adapters.foundry_policy_bicep_errors(ROOT), [])
+
+        # 1. Metadata-only allowedScopeIds (removed from policyRule / placed in metadata)
+        tmp = self.copy_repo()
+        bicep = tmp / "adapters/foundry/policy-deny.bicep"
+        text_orig = bicep.read_text(encoding="utf-8")
+        bicep.write_text(
+            text_orig.replace(
+                "    notScopes: []",
+                "    notScopes: []\n    metadata: {\n      allowedScopeIds: allowedScopeIds\n    }",
+            ),
+            encoding="utf-8",
+        )
+        errors = check_adapters.foundry_policy_bicep_errors(tmp)
+        self.assertTrue(any("metadata-only allowedScopeIds" in e for e in errors), errors)
+
+        # 2. Missing field('id') scope extraction in policyRule
+        tmp2 = self.copy_repo()
+        bicep2 = tmp2 / "adapters/foundry/policy-deny.bicep"
+        bicep2.write_text(text_orig.replace("field(\\'id\\')", "field(\\'name\\')"), encoding="utf-8")
+        errors2 = check_adapters.foundry_policy_bicep_errors(tmp2)
+        self.assertTrue(any("field('id')" in e for e in errors2), errors2)
+
+        # 3. Forbidden Microsoft.Authorization/roleAssignments/scope
+        tmp3 = self.copy_repo()
+        bicep3 = tmp3 / "adapters/foundry/policy-deny.bicep"
+        bicep3.write_text(
+            text_orig.replace(
+                "field: 'type'",
+                "field: 'Microsoft.Authorization/roleAssignments/scope'\n          }\n          {\n            field: 'type'",
+            ),
+            encoding="utf-8",
+        )
+        errors3 = check_adapters.foundry_policy_bicep_errors(tmp3)
+        self.assertTrue(any("Microsoft.Authorization/roleAssignments/scope" in e for e in errors3), errors3)
+
+        # 4. Forbidden role GUID outside the 8 allowed section 3.4 built-in role GUIDs (e.g. Storage Blob Data Owner)
+        tmp4 = self.copy_repo()
+        bicep4 = tmp4 / "adapters/foundry/policy-deny.bicep"
+        bicep4.write_text(
+            text_orig.replace(
+                "acdd72a7-3385-48ef-bd42-f606fba81ae7",
+                "b7e6dc6d-f1e8-4753-8033-0f276bb0955b",
+            ),
+            encoding="utf-8",
+        )
+        errors4 = check_adapters.check(tmp4)
+        self.assertTrue(any("b7e6dc6d-f1e8-4753-8033-0f276bb0955b" in e for e in errors4), errors4)
+
+        # 5. Missing costAgentPrincipalIds / projectPrincipalIds per-identity restriction in policyRule
+        tmp5 = self.copy_repo()
+        bicep5 = tmp5 / "adapters/foundry/policy-deny.bicep"
+        bicep5.write_text(
+            text_orig.replace("costAgentPrincipalIds", "otherIds").replace("projectPrincipalIds", "otherProjIds"),
+            encoding="utf-8",
+        )
+        errors5 = check_adapters.foundry_policy_bicep_errors(tmp5)
+        self.assertTrue(any("costAgentPrincipalIds" in e for e in errors5), errors5)
+        self.assertTrue(any("projectPrincipalIds" in e for e in errors5), errors5)
+
+    def test_gateway_foundry_claude_is_fail_closed_and_azure_openai_is_priced(self):
+        book = PriceBook.load(ROOT / "governance/model-prices.yml")
+        foundry_provider = providers.PROVIDERS["foundry"]
+        self.assertEqual(foundry_provider.adapter, "foundry")
+        self.assertEqual(providers.missing_prices(foundry_provider, book), list(providers.CLAUDE))
+
+        azure_openai = providers.PROVIDERS["azure-openai"]
+        self.assertEqual(azure_openai.adapter, "foundry")
+        self.assertIn("gpt-4.1-mini", azure_openai.models)
+        self.assertEqual(providers.missing_prices(azure_openai, book), [])
 
 
 if __name__ == "__main__":

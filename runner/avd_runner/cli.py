@@ -41,7 +41,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "gateway"))
 from avd_gateway import flag as flags  # noqa: E402
 
-from . import report  # noqa: E402
+from . import foundry_reaper, foundry_watchdog, report  # noqa: E402
 from .api import load_all  # noqa: E402
 from .execute import STARTED_BY  # noqa: E402
 
@@ -50,6 +50,7 @@ WORKFLOW_STARTED_BY = tuple(s for s in STARTED_BY if s != "alert")  # alert runs
 REFUSED = 3
 UNREADABLE = 4
 UNKNOWN_RUNBOOK = 2
+INVALID_ARGS = 2
 TAG_DEFAULT = "avd-swarm-switch"
 TIMEOUT_SECONDS = 300
 RETRY_STATUSES = (502, 503)  # a proxy or a cold start; never 500 or 504, which may mean the runbook already ran
@@ -205,7 +206,92 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--summary", required=True)
     o = sub.add_parser("orphans")
     o.add_argument("--issues", required=True)
+    rs = sub.add_parser("reap-sessions")
+    rs.add_argument("--snapshot", default=None)
+    rs.add_argument("--max-age-seconds", type=int, default=foundry_reaper.MAX_WALL_CLOCK_SECONDS)
+    rs.add_argument("--force-delete-all", action="store_true")
+    fd = sub.add_parser("foundry-diff")
+    fd.add_argument("--live", default=None)
+    fd.add_argument("--routines-enabled", action="store_true")
     args = parser.parse_args(argv)
+
+    if args.command == "reap-sessions":
+        if args.max_age_seconds <= 0 or args.max_age_seconds > foundry_reaper.MAX_WALL_CLOCK_SECONDS:
+            print(
+                f"::error::--max-age-seconds must be in 1..{foundry_reaper.MAX_WALL_CLOCK_SECONDS}",
+                file=sys.stderr,
+            )
+            return INVALID_ARGS
+        try:
+            if args.snapshot is not None:
+                raw = json.loads(Path(args.snapshot).read_text(encoding="utf-8"))
+                if isinstance(raw, list):
+                    sessions = raw
+                elif isinstance(raw, dict) and isinstance(raw.get("value", raw.get("sessions")), list):
+                    sessions = raw.get("value", raw.get("sessions"))
+                else:
+                    raise ValueError("snapshot must be a JSON list or object with value/sessions list")
+                delete_fn = lambda _agent, _sid: None  # noqa: E731  offline snapshot mode: zero Azure calls
+            else:
+                endpoint = os.environ.get("FOUNDRY_PROJECT_ENDPOINT", "")
+                sessions = foundry_reaper.list_sessions_dataplane(endpoint)
+                delete_fn = lambda agent, sid: foundry_reaper.delete_session_arm_or_dataplane(endpoint, agent, sid)  # noqa: E731
+            summary = foundry_reaper.reap_sessions(
+                sessions,
+                delete_session=delete_fn,
+                max_age_seconds=args.max_age_seconds,
+                force_delete_all=args.force_delete_all,
+            )
+        except Exception as error:
+            print(f"::error::reap-sessions failed ({type(error).__name__})", file=sys.stderr)
+            return 1
+        print(json.dumps(summary, indent=2))
+        return 0 if not summary["errors"] else 1
+
+    if args.command == "foundry-diff":
+        trip_url = os.environ.get("KILL_SWITCH_TRIP_URL", "").strip()
+        tripped_records: list[dict[str, str]] = []
+        trip_error: str | None = None
+
+        def _trip_switch(position: str, reason: str) -> None:
+            nonlocal trip_error
+            if trip_url:
+                try:
+                    foundry_watchdog.trip_kill_switch_http(trip_url, position, reason)
+                    tripped_records.append({"position": position, "dispatched": "http"})
+                except Exception as exc:
+                    trip_error = type(exc).__name__
+            elif args.live is not None:
+                tripped_records.append({"position": position, "dispatched": "offline-recorded"})
+            else:
+                trip_error = "MissingTripUrl"
+
+        if args.live is not None:
+            live_path = Path(args.live)
+
+            def _read_live() -> dict:
+                data = json.loads(live_path.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    raise ValueError("live snapshot must be a JSON object")
+                return data
+        else:
+            endpoint = os.environ.get("FOUNDRY_PROJECT_ENDPOINT", "")
+
+            def _read_live() -> dict:
+                return foundry_watchdog.read_live_dataplane(endpoint)
+
+        result = foundry_watchdog.run_watchdog(
+            ROOT,
+            read_live=_read_live,
+            trip_switch=_trip_switch,
+            routines_enabled=args.routines_enabled,
+        )
+        if trip_error is not None:
+            result["tripError"] = trip_error
+        if tripped_records:
+            result["tripDispatched"] = tripped_records
+        print(json.dumps(result, indent=2))
+        return 0 if (result.get("drifted") is False and trip_error is None) else 1
 
     if args.command == "select":
         print("\n".join(select(Path(args.root), args.schedule)))
