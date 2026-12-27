@@ -2,9 +2,14 @@
 // Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 //
 // Denies Microsoft.Authorization/roleAssignments/write when an assignee principalId belongs to a
-// Foundry hosted-agent, Cost specialist, or project managed identity and either:
-//   1. roleDefinitionId is outside that identity class's section 3.4 allowlist, or
-//   2. the assignment scope extracted from field('id') falls outside allowedScopeIds / projectAllowedScopeIds.
+// Foundry hosted-agent, Cost specialist, or project managed identity and the assignment does not match
+// an exact (roleDefinitionId, scope-class) pair:
+//   - AVD RG read roles (Reader, Desktop Virtualization Reader, Log Analytics Reader, plus
+//     Cost Management Reader for costAgent only) -> allowedAvdScopeIds (must contain /resourcegroups/)
+//   - Model/Content Safety roles (Cognitive Services User, Cognitive Services OpenAI User)
+//     -> allowedModelScopeIds (must be Microsoft.CognitiveServices/accounts resource IDs)
+//   - Project MI roles (AcrPull, Monitoring Metrics Publisher)
+//     -> projectAllowedScopeIds (must contain /resourcegroups/; empty array fails closed and denies all)
 targetScope = 'subscription'
 
 @description('Principal IDs (object IDs) of general Foundry hosted-agent Entra agent identities (never include project MI or Cost agent unless Cost Management Reader is disallowed).')
@@ -17,11 +22,15 @@ param costAgentPrincipalIds array = []
 @description('Principal IDs (object IDs) of the Foundry project managed identity (permitted AcrPull and Monitoring Metrics Publisher only; never any AVD role).')
 param projectPrincipalIds array = []
 
-@description('Resource IDs of the AVD / Foundry / swarm resource groups or resources where agent read-only role assignments are permitted.')
+@description('AVD resource group IDs where Reader, Desktop Virtualization Reader, Log Analytics Reader, and (for costAgent) Cost Management Reader are permitted.')
 @minLength(1)
-param allowedScopeIds array
+param allowedAvdScopeIds array
 
-@description('Optional resource IDs (ACR, Application Insights) where project managed identity assignments are permitted. Defaults to allowedScopeIds when empty.')
+@description('Microsoft.CognitiveServices/accounts resource IDs where Cognitive Services User and Cognitive Services OpenAI User are permitted.')
+@minLength(1)
+param allowedModelScopeIds array
+
+@description('Resource IDs (ACR, Application Insights) where project managed identity assignments are permitted. Empty array fails closed and denies project MI assignments.')
 param projectAllowedScopeIds array = []
 
 @description('Optional policy assignment name.')
@@ -41,7 +50,7 @@ resource denyFoundryEscalation 'Microsoft.Authorization/policyDefinitions@2023-0
   name: 'avdswarm-foundry-readonly-role-deny'
   properties: {
     displayName: 'Deny out-of-allowlist or out-of-scope role assignments for avd-swarm Foundry identities'
-    description: 'Enforces adapters/foundry writes: none and spec section 3.4 per-identity least privilege by denying roleAssignments/write outside each Foundry identity class role allowlist or outside allowedScopeIds/projectAllowedScopeIds.'
+    description: 'Enforces adapters/foundry writes: none and spec section 3.4 per-identity least privilege by denying roleAssignments/write outside each Foundry identity class role/scope-class pair (allowedAvdScopeIds, allowedModelScopeIds, projectAllowedScopeIds).'
     policyType: 'Custom'
     mode: 'All'
     parameters: {
@@ -63,10 +72,16 @@ resource denyFoundryEscalation 'Microsoft.Authorization/policyDefinitions@2023-0
           displayName: 'Foundry Project Managed Identity Principal IDs'
         }
       }
-      allowedScopeIds: {
+      allowedAvdScopeIds: {
         type: 'Array'
         metadata: {
-          displayName: 'Allowed Agent Scope Resource IDs'
+          displayName: 'Allowed AVD Resource Group Scope IDs'
+        }
+      }
+      allowedModelScopeIds: {
+        type: 'Array'
+        metadata: {
+          displayName: 'Allowed Cognitive Services Account Scope IDs'
         }
       }
       projectAllowedScopeIds: {
@@ -75,16 +90,22 @@ resource denyFoundryEscalation 'Microsoft.Authorization/policyDefinitions@2023-0
           displayName: 'Allowed Project Managed Identity Scope Resource IDs'
         }
       }
-      agentAllowedRoleDefinitionIds: {
+      agentAvdAllowedRoleDefinitionIds: {
         type: 'Array'
         metadata: {
-          displayName: 'Allowed Role GUIDs for General Hosted Agents'
+          displayName: 'Allowed AVD RG Role GUIDs for General Hosted Agents'
         }
       }
-      costAgentAllowedRoleDefinitionIds: {
+      costAgentAvdAllowedRoleDefinitionIds: {
         type: 'Array'
         metadata: {
-          displayName: 'Allowed Role GUIDs for Cost Hosted Agent'
+          displayName: 'Allowed AVD RG Role GUIDs for Cost Hosted Agent'
+        }
+      }
+      modelAllowedRoleDefinitionIds: {
+        type: 'Array'
+        metadata: {
+          displayName: 'Allowed Model Account Role GUIDs for Hosted Agents'
         }
       }
       projectAllowedRoleDefinitionIds: {
@@ -110,31 +131,76 @@ resource denyFoundryEscalation 'Microsoft.Authorization/policyDefinitions@2023-0
                     in: '[parameters(\'foundryPrincipalIds\')]'
                   }
                   {
-                    anyOf: [
-                      {
-                        value: '[toLower(last(split(field(\'Microsoft.Authorization/roleAssignments/roleDefinitionId\'), \'/\')))]'
-                        notIn: '[parameters(\'agentAllowedRoleDefinitionIds\')]'
-                      }
-                      {
-                        count: {
-                          value: '[parameters(\'allowedScopeIds\')]'
-                          name: 'allowedScope'
-                          where: {
-                            allOf: [
-                              {
-                                value: '[empty(current(\'allowedScope\'))]'
-                                equals: false
+                    not: {
+                      anyOf: [
+                        {
+                          allOf: [
+                            {
+                              value: '[toLower(last(split(field(\'Microsoft.Authorization/roleAssignments/roleDefinitionId\'), \'/\')))]'
+                              in: '[parameters(\'agentAvdAllowedRoleDefinitionIds\')]'
+                            }
+                            {
+                              count: {
+                                value: '[parameters(\'allowedAvdScopeIds\')]'
+                                name: 'agentAvdScope'
+                                where: {
+                                  allOf: [
+                                    {
+                                      value: '[empty(trim(current(\'agentAvdScope\')))]'
+                                      equals: false
+                                    }
+                                    {
+                                      value: '[contains(toLower(trim(current(\'agentAvdScope\'))), \'/resourcegroups/\')]'
+                                      equals: true
+                                    }
+                                    {
+                                      value: '[startsWith(concat(toLower(first(split(toLower(field(\'id\')), \'/providers/microsoft.authorization/roleassignments\'))), \'/\'), if(endsWith(toLower(trim(current(\'agentAvdScope\'))), \'/\'), toLower(trim(current(\'agentAvdScope\'))), concat(toLower(trim(current(\'agentAvdScope\'))), \'/\')))]'
+                                      equals: true
+                                    }
+                                  ]
+                                }
                               }
-                              {
-                                value: '[startsWith(concat(toLower(first(split(toLower(field(\'id\')), \'/providers/microsoft.authorization/roleassignments\'))), \'/\'), concat(toLower(current(\'allowedScope\')), \'/\'))]'
-                                equals: true
-                              }
-                            ]
-                          }
+                              greater: 0
+                            }
+                          ]
                         }
-                        equals: 0
-                      }
-                    ]
+                        {
+                          allOf: [
+                            {
+                              value: '[toLower(last(split(field(\'Microsoft.Authorization/roleAssignments/roleDefinitionId\'), \'/\')))]'
+                              in: '[parameters(\'modelAllowedRoleDefinitionIds\')]'
+                            }
+                            {
+                              count: {
+                                value: '[parameters(\'allowedModelScopeIds\')]'
+                                name: 'agentModelScope'
+                                where: {
+                                  allOf: [
+                                    {
+                                      value: '[empty(trim(current(\'agentModelScope\')))]'
+                                      equals: false
+                                    }
+                                    {
+                                      value: '[contains(toLower(trim(current(\'agentModelScope\'))), \'/resourcegroups/\')]'
+                                      equals: true
+                                    }
+                                    {
+                                      value: '[contains(toLower(trim(current(\'agentModelScope\'))), \'/providers/microsoft.cognitiveservices/accounts/\')]'
+                                      equals: true
+                                    }
+                                    {
+                                      value: '[startsWith(concat(toLower(first(split(toLower(field(\'id\')), \'/providers/microsoft.authorization/roleassignments\'))), \'/\'), if(endsWith(toLower(trim(current(\'agentModelScope\'))), \'/\'), toLower(trim(current(\'agentModelScope\'))), concat(toLower(trim(current(\'agentModelScope\'))), \'/\')))]'
+                                      equals: true
+                                    }
+                                  ]
+                                }
+                              }
+                              greater: 0
+                            }
+                          ]
+                        }
+                      ]
+                    }
                   }
                 ]
               }
@@ -145,31 +211,76 @@ resource denyFoundryEscalation 'Microsoft.Authorization/policyDefinitions@2023-0
                     in: '[parameters(\'costAgentPrincipalIds\')]'
                   }
                   {
-                    anyOf: [
-                      {
-                        value: '[toLower(last(split(field(\'Microsoft.Authorization/roleAssignments/roleDefinitionId\'), \'/\')))]'
-                        notIn: '[parameters(\'costAgentAllowedRoleDefinitionIds\')]'
-                      }
-                      {
-                        count: {
-                          value: '[parameters(\'allowedScopeIds\')]'
-                          name: 'costAllowedScope'
-                          where: {
-                            allOf: [
-                              {
-                                value: '[empty(current(\'costAllowedScope\'))]'
-                                equals: false
+                    not: {
+                      anyOf: [
+                        {
+                          allOf: [
+                            {
+                              value: '[toLower(last(split(field(\'Microsoft.Authorization/roleAssignments/roleDefinitionId\'), \'/\')))]'
+                              in: '[parameters(\'costAgentAvdAllowedRoleDefinitionIds\')]'
+                            }
+                            {
+                              count: {
+                                value: '[parameters(\'allowedAvdScopeIds\')]'
+                                name: 'costAvdScope'
+                                where: {
+                                  allOf: [
+                                    {
+                                      value: '[empty(trim(current(\'costAvdScope\')))]'
+                                      equals: false
+                                    }
+                                    {
+                                      value: '[contains(toLower(trim(current(\'costAvdScope\'))), \'/resourcegroups/\')]'
+                                      equals: true
+                                    }
+                                    {
+                                      value: '[startsWith(concat(toLower(first(split(toLower(field(\'id\')), \'/providers/microsoft.authorization/roleassignments\'))), \'/\'), if(endsWith(toLower(trim(current(\'costAvdScope\'))), \'/\'), toLower(trim(current(\'costAvdScope\'))), concat(toLower(trim(current(\'costAvdScope\'))), \'/\')))]'
+                                      equals: true
+                                    }
+                                  ]
+                                }
                               }
-                              {
-                                value: '[startsWith(concat(toLower(first(split(toLower(field(\'id\')), \'/providers/microsoft.authorization/roleassignments\'))), \'/\'), concat(toLower(current(\'costAllowedScope\')), \'/\'))]'
-                                equals: true
-                              }
-                            ]
-                          }
+                              greater: 0
+                            }
+                          ]
                         }
-                        equals: 0
-                      }
-                    ]
+                        {
+                          allOf: [
+                            {
+                              value: '[toLower(last(split(field(\'Microsoft.Authorization/roleAssignments/roleDefinitionId\'), \'/\')))]'
+                              in: '[parameters(\'modelAllowedRoleDefinitionIds\')]'
+                            }
+                            {
+                              count: {
+                                value: '[parameters(\'allowedModelScopeIds\')]'
+                                name: 'costModelScope'
+                                where: {
+                                  allOf: [
+                                    {
+                                      value: '[empty(trim(current(\'costModelScope\')))]'
+                                      equals: false
+                                    }
+                                    {
+                                      value: '[contains(toLower(trim(current(\'costModelScope\'))), \'/resourcegroups/\')]'
+                                      equals: true
+                                    }
+                                    {
+                                      value: '[contains(toLower(trim(current(\'costModelScope\'))), \'/providers/microsoft.cognitiveservices/accounts/\')]'
+                                      equals: true
+                                    }
+                                    {
+                                      value: '[startsWith(concat(toLower(first(split(toLower(field(\'id\')), \'/providers/microsoft.authorization/roleassignments\'))), \'/\'), if(endsWith(toLower(trim(current(\'costModelScope\'))), \'/\'), toLower(trim(current(\'costModelScope\'))), concat(toLower(trim(current(\'costModelScope\'))), \'/\')))]'
+                                      equals: true
+                                    }
+                                  ]
+                                }
+                              }
+                              greater: 0
+                            }
+                          ]
+                        }
+                      ]
+                    }
                   }
                 ]
               }
@@ -192,11 +303,15 @@ resource denyFoundryEscalation 'Microsoft.Authorization/policyDefinitions@2023-0
                           where: {
                             allOf: [
                               {
-                                value: '[empty(current(\'projectAllowedScope\'))]'
+                                value: '[empty(trim(current(\'projectAllowedScope\')))]'
                                 equals: false
                               }
                               {
-                                value: '[startsWith(concat(toLower(first(split(toLower(field(\'id\')), \'/providers/microsoft.authorization/roleassignments\'))), \'/\'), concat(toLower(current(\'projectAllowedScope\')), \'/\'))]'
+                                value: '[contains(toLower(trim(current(\'projectAllowedScope\'))), \'/resourcegroups/\')]'
+                                equals: true
+                              }
+                              {
+                                value: '[startsWith(concat(toLower(first(split(toLower(field(\'id\')), \'/providers/microsoft.authorization/roleassignments\'))), \'/\'), if(endsWith(toLower(trim(current(\'projectAllowedScope\'))), \'/\'), toLower(trim(current(\'projectAllowedScope\'))), concat(toLower(trim(current(\'projectAllowedScope\'))), \'/\')))]'
                                 equals: true
                               }
                             ]
@@ -236,29 +351,34 @@ resource assignment 'Microsoft.Authorization/policyAssignments@2023-04-01' = {
       projectPrincipalIds: {
         value: projectPrincipalIds
       }
-      allowedScopeIds: {
-        value: allowedScopeIds
+      allowedAvdScopeIds: {
+        value: allowedAvdScopeIds
+      }
+      allowedModelScopeIds: {
+        value: allowedModelScopeIds
       }
       projectAllowedScopeIds: {
-        value: empty(projectAllowedScopeIds) ? allowedScopeIds : projectAllowedScopeIds
+        value: projectAllowedScopeIds
       }
-      agentAllowedRoleDefinitionIds: {
+      agentAvdAllowedRoleDefinitionIds: {
         value: [
           readerRoleGuid
           desktopVirtualizationReaderRoleGuid
           logAnalyticsReaderRoleGuid
-          cognitiveServicesUserRoleGuid
-          cognitiveServicesOpenAiUserRoleGuid
         ]
       }
-      costAgentAllowedRoleDefinitionIds: {
+      costAgentAvdAllowedRoleDefinitionIds: {
         value: [
           readerRoleGuid
           desktopVirtualizationReaderRoleGuid
           logAnalyticsReaderRoleGuid
+          costManagementReaderRoleGuid
+        ]
+      }
+      modelAllowedRoleDefinitionIds: {
+        value: [
           cognitiveServicesUserRoleGuid
           cognitiveServicesOpenAiUserRoleGuid
-          costManagementReaderRoleGuid
         ]
       }
       projectAllowedRoleDefinitionIds: {
