@@ -157,14 +157,19 @@
 
   function syncDevModeUI() {
     const on = isDevMode();
+    document.documentElement.setAttribute("data-devmode", on ? "on" : "off");
     const devSelect = document.getElementById("setting-devmode");
     if (devSelect) {
       devSelect.value = on ? "on" : "off";
     }
     const menuDevBtn = document.getElementById("menu-devmode-btn");
     if (menuDevBtn) {
+      const label = on
+        ? "Developer mode: On (contract and decision IDs shown)"
+        : "Developer mode: Off (show contract and decision IDs)";
       menuDevBtn.setAttribute("aria-pressed", on ? "true" : "false");
-      menuDevBtn.textContent = on ? "Dev Mode: On (IDs shown)" : "Dev Mode: Off";
+      menuDevBtn.setAttribute("aria-label", label);
+      menuDevBtn.setAttribute("title", on ? "Developer mode: On" : "Developer mode: Off");
     }
   }
 
@@ -1168,6 +1173,10 @@
     if (panel) {
       panel.classList.remove("open");
     }
+    const railToggleBtn = document.getElementById("wb-rail-toggle");
+    if (railToggleBtn) {
+      railToggleBtn.setAttribute("aria-expanded", "false");
+    }
     showScreen("chat");
   }
 
@@ -1192,6 +1201,14 @@
       const el = document.getElementById(id);
       if (el) {
         el.hidden = key !== screenName;
+      }
+    }
+    const settingsBtn = document.getElementById("wb-settings-btn");
+    if (settingsBtn) {
+      if (screenName === "settings") {
+        settingsBtn.setAttribute("aria-current", "page");
+      } else if (typeof settingsBtn.removeAttribute === "function") {
+        settingsBtn.removeAttribute("aria-current");
       }
     }
     const dropdown = document.getElementById("top-menu");
@@ -1727,7 +1744,7 @@
   function wireEvents() {
     const brandBtn = document.getElementById("brand-settings-btn");
     if (brandBtn) {
-      brandBtn.addEventListener("click", () => showScreen("settings"));
+      brandBtn.addEventListener("click", () => showScreen("chat"));
     }
 
     const switchPill = document.getElementById("switch-pill");
@@ -1742,9 +1759,40 @@
 
     const menuBtn = document.getElementById("menu-btn");
     const dropdown = document.getElementById("top-menu");
+    const modePillWrap = document.getElementById("mode-pill-wrap");
+    const simBarWrap = document.getElementById("sim-bar");
+    const installHintWrap = document.getElementById("install-hint");
+    const railToggleBtn = document.getElementById("wb-rail-toggle");
+
+    function closeTopPopovers(returnFocus) {
+      if (dropdown && menuBtn && !dropdown.hidden) {
+        const hadFocus = dropdown.contains(document.activeElement);
+        dropdown.hidden = true;
+        menuBtn.setAttribute("aria-expanded", "false");
+        if (returnFocus && hadFocus) {
+          menuBtn.focus();
+        }
+      }
+      for (const detailsEl of [modePillWrap, simBarWrap, installHintWrap]) {
+        if (detailsEl && detailsEl.open) {
+          const hadFocus = detailsEl.contains(document.activeElement);
+          detailsEl.open = false;
+          if (returnFocus && hadFocus) {
+            const summary = detailsEl.querySelector("summary");
+            if (summary) {
+              summary.focus();
+            }
+          }
+        }
+      }
+    }
+
     if (menuBtn && dropdown) {
       menuBtn.addEventListener("click", () => {
         const nextHidden = !dropdown.hidden;
+        if (!nextHidden) {
+          closeTopPopovers(false);
+        }
         dropdown.hidden = nextHidden;
         menuBtn.setAttribute("aria-expanded", nextHidden ? "false" : "true");
       });
@@ -1754,9 +1802,16 @@
       btn.addEventListener("click", () => {
         const target = btn.getAttribute("data-nav");
         if (target === "history") {
-          const panel = document.getElementById("history-panel");
-          if (panel) {
-            panel.classList.toggle("open");
+          if (window.innerWidth >= 768) {
+            toggleHistory(false);
+          } else {
+            const panel = document.getElementById("history-panel");
+            if (panel) {
+              const nextOpen = panel.classList.toggle("open");
+              if (railToggleBtn) {
+                railToggleBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+              }
+            }
           }
           if (dropdown && menuBtn) {
             dropdown.hidden = true;
@@ -1787,14 +1842,74 @@
           closeHistBtn.setAttribute("aria-expanded", nextCollapsed ? "false" : "true");
           closeHistBtn.setAttribute("aria-label", nextCollapsed ? "Expand history" : "Collapse history");
         }
+        if (railToggleBtn) {
+          railToggleBtn.setAttribute("aria-expanded", nextCollapsed ? "false" : "true");
+        }
       } else {
         const nextOpen = typeof forceCollapse === "boolean" ? !forceCollapse : !panel.classList.contains("open");
         panel.classList.toggle("open", nextOpen);
+        if (railToggleBtn) {
+          railToggleBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+        }
       }
     }
     if (closeHistBtn) {
       closeHistBtn.addEventListener("click", () => toggleHistory());
     }
+    if (railToggleBtn) {
+      railToggleBtn.addEventListener("click", () => toggleHistory());
+    }
+
+    document.addEventListener("click", (ev) => {
+      const target = ev.target;
+      if (!target || typeof target.closest !== "function") {
+        return;
+      }
+      if (dropdown && menuBtn && !dropdown.hidden && !target.closest(".buddy-menu-wrap")) {
+        dropdown.hidden = true;
+        menuBtn.setAttribute("aria-expanded", "false");
+      }
+      for (const detailsEl of [modePillWrap, simBarWrap, installHintWrap]) {
+        if (detailsEl && detailsEl.open && !detailsEl.contains(target)) {
+          detailsEl.open = false;
+        }
+      }
+      if (window.innerWidth < 768) {
+        const panel = document.getElementById("history-panel");
+        if (
+          panel &&
+          panel.classList.contains("open") &&
+          !panel.contains(target) &&
+          !target.closest("#wb-rail-toggle") &&
+          !target.closest('[data-nav="history"]')
+        ) {
+          panel.classList.remove("open");
+          if (railToggleBtn) {
+            railToggleBtn.setAttribute("aria-expanded", "false");
+          }
+        }
+      }
+    });
+
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape") {
+        return;
+      }
+      closeTopPopovers(true);
+      if (window.innerWidth < 768) {
+        const panel = document.getElementById("history-panel");
+        if (panel && panel.classList.contains("open")) {
+          const hadFocus = panel.contains(document.activeElement);
+          panel.classList.remove("open");
+          if (railToggleBtn) {
+            railToggleBtn.setAttribute("aria-expanded", "false");
+            if (hadFocus) {
+              railToggleBtn.focus();
+            }
+          }
+        }
+      }
+    });
 
     const newChatBtn = document.getElementById("new-chat-btn");
     if (newChatBtn) {
@@ -1816,6 +1931,9 @@
     document.querySelectorAll(".mode-dropdown [data-mode], #welcome-mode-picker .mode-tile").forEach((btn) => {
       btn.addEventListener("click", () => {
         setAssistantMode(btn.getAttribute("data-mode") || "chief_of_staff");
+        if (modePillWrap) {
+          modePillWrap.open = false;
+        }
       });
     });
 

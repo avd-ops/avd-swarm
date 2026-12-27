@@ -428,6 +428,9 @@
         } else if (cmd === "nav:status") {
           const pill = document.getElementById("switch-pill");
           if (pill) pill.click();
+        } else if (cmd === "nav:settings") {
+          const settingsBtn = document.getElementById("wb-settings-btn");
+          if (settingsBtn) settingsBtn.click();
         }
       });
     }
