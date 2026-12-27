@@ -107,6 +107,28 @@
   const ADOPTER_THEME_KEY = "avd-ops-adopter-theme";
   const VALID_PALETTES = new Set(["teal", "cobalt", "slate", "forest", "amber"]);
   const VALID_FONTS = new Set(["grotesk-inter", "grotesk-plex", "system-sans", "editorial-serif", "grotesk-sans"]);
+  const DEFAULT_HOSTED_ZONE_A_BASE = "https://avd-ops.app/workbench/";
+  let runtimeTier = "demo";
+  let hostedStaticBaseUrl = DEFAULT_HOSTED_ZONE_A_BASE;
+
+  function safeStaticBaseUrl(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || ""));
+      if (u.protocol !== "https:" || u.username || u.password || u.port) return DEFAULT_HOSTED_ZONE_A_BASE;
+      const href = u.origin + u.pathname;
+      return href.endsWith("/") ? href : href + "/";
+    } catch (_err) {
+      return DEFAULT_HOSTED_ZONE_A_BASE;
+    }
+  }
+
+  function resolveZoneAHref(subpath) {
+    const clean = String(subpath || "").replace(/^\/+/, "");
+    if (runtimeTier === "hosted") {
+      return hostedStaticBaseUrl + clean;
+    }
+    return clean;
+  }
 
   function readAdopterTheme() {
     try {
@@ -177,6 +199,9 @@
   function renderPosture(env) {
     const root = document.getElementById("wb-posture-body");
     if (!root) return;
+    if (env && typeof env.runtimeTier === "string" && env.runtimeTier) {
+      runtimeTier = env.runtimeTier;
+    }
     root.replaceChildren();
     const p = (env && env.payload) || {};
     root.appendChild(el("p", "wb-art-meta", "Layer 0 · " + (env.schemaVersion || "estate-posture/v1") + " · redacted: " + String(Boolean(env.redacted))));
@@ -207,6 +232,23 @@
     mCard.appendChild(el("div", "wb-art-sub", "Billing Account PAYG: " + String(meters.billingAccountPaygGb ?? "unknown")));
     mCard.appendChild(el("div", "wb-art-sub", "Paid scan GB: " + String(meters.paidScanGb ?? 0)));
     root.appendChild(mCard);
+
+    root.appendChild(el("h3", "wb-art-h", "Assess & status tools (Zone A)"));
+    const assessLink = el("a", "cta ghost wb-route-link", "Open Assessment portal");
+    assessLink.setAttribute("href", resolveZoneAHref("assess/"));
+    if (runtimeTier === "hosted") {
+      assessLink.target = "_blank";
+      assessLink.rel = "noopener noreferrer";
+    }
+    root.appendChild(assessLink);
+
+    const statusLink = el("a", "cta ghost wb-route-link", "Open Estate status dashboard");
+    statusLink.setAttribute("href", resolveZoneAHref("status/"));
+    if (runtimeTier === "hosted") {
+      statusLink.target = "_blank";
+      statusLink.rel = "noopener noreferrer";
+    }
+    root.appendChild(statusLink);
   }
 
   function renderPlan(env) {
@@ -511,10 +553,47 @@
     selectTab("posture");
   }
 
+  async function detectRuntimeTier() {
+    if (typeof window.AVD_WORKBENCH_STATIC_URL === "string" && window.AVD_WORKBENCH_STATIC_URL) {
+      hostedStaticBaseUrl = safeStaticBaseUrl(window.AVD_WORKBENCH_STATIC_URL);
+    }
+    const params = new URLSearchParams(window.location.search);
+    const host = (window.location.hostname || "").toLowerCase();
+    if (
+      window.location.protocol === "file:" ||
+      params.get("sim") === "1" ||
+      params.get("demo") === "1" ||
+      host.endsWith(".github.io") ||
+      host === "buddy.avd-ops.dev" ||
+      host === "avd-ops.app"
+    ) {
+      runtimeTier = "demo";
+      return;
+    }
+    try {
+      const res = await fetch("/api/status", {
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      if (res.ok) {
+        const statusData = await res.json();
+        if (statusData && typeof statusData.runtimeTier === "string" && statusData.runtimeTier) {
+          runtimeTier = statusData.runtimeTier;
+        }
+        if (statusData && typeof statusData.zoneABaseUrl === "string" && statusData.zoneABaseUrl) {
+          hostedStaticBaseUrl = safeStaticBaseUrl(statusData.zoneABaseUrl);
+        }
+      }
+    } catch (_err) {
+      // Static or offline fallback preserves relative links
+    }
+  }
+
   applyAdopterTheme(readAdopterTheme());
 
   document.addEventListener("DOMContentLoaded", async () => {
     await exchangeLocalFragmentToken();
+    await detectRuntimeTier();
     wireWorkbench();
   });
 })();

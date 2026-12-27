@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AVD Estate Status Dashboard &mdash; avd-ops</title>
+<meta name="description" content="Five-plane Azure Virtual Desktop estate status dashboard over C11 facts, C21 assessment bundles, and C25 synthetic benchmarks, plus the avd-buddy PWA status preview.">
+<link rel="icon" href="../assets/brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/avd-ops.css" integrity="sha384-+UAdvbRtvst91Drml0O5DZw9T+/Qo6U/iZlrZKG0qUucYcdwhPDB0cyR/EwF/WAK" crossorigin="anonymous">
+<link rel="stylesheet" href="../assets/avd-ops-portal.css" integrity="sha384-g1YppSrdNzVSceJUwRMhW4oZB85hzNV/vYhXptwkedIsF+tYbTUJbuLnUYYmQ/NU" crossorigin="anonymous">
+<link rel="stylesheet" href="../assets/avd-ops-shell.css" integrity="sha384-Jhqk+2MNcvN1FkOCjmYnBw3AYYkAOc6mbwrzifnsEz8l3VW+NILdw4Dyalc11o/4" crossorigin="anonymous">
+<link rel="stylesheet" href="status.css" integrity="sha384-EKcBlGtSYgmxHhiEKFVdiFFTbb0GfbMJeS1ZNNiYu5uWt97NCEvvrNHBEaeX9pC6" crossorigin="anonymous">
+<script src="../assets/portal-theme.js" integrity="sha384-kA2WTq7T80rdjdz/Zo90YEc7hK7zFP11biU5dtGWaVHoTtFvh6p9YFO0mVB/xWRd" crossorigin="anonymous"></script>
+</head>
+<body class="portal shell">
+<header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="../assets/brand/mark.svg" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">See, then act</span></span></a>
+<nav class="switcher" aria-label="avd-ops tools"><a href="https://avd-ops.dev/">Docs</a><a href="../">Workbench</a><a href="../deploy/">Deploy</a><a href="../assess/">Assess</a><a href="https://avd-ops.app/benchmark/">Benchmark</a><a href="https://avd-ops.dev/blog/index.html">Blog</a><a href="./" aria-current="page">Status</a></nav>
+<details class="notice" id="disclaimer"><summary><strong class="long">Personal project. Not for production. No warranty.</strong><strong class="short">Not for production</strong></summary>
+<div class="full"><ul><li><strong>Personal project, not for production.</strong> Provided as is, without warranty of any kind (<a href="https://github.com/avd-ops/avd-current-state/blob/main/LICENSE">MIT License</a>).</li>
+<li>Not affiliated with, endorsed by or supported by the author's employer, and not an official Microsoft product.</li>
+<li>Not a certification, a compliance attestation or a security audit.</li></ul></div></details>
+<div class="tools"><button class="iconbtn dev" type="button" aria-pressed="false" aria-label="Show contract and decision IDs (dev mode)" title="Show contract and decision IDs (dev mode)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5 3 10l3.5 3.5M13.5 6.5 17 10l-3.5 3.5M11.2 4.5 8.8 15.5"/></svg></button><button class="iconbtn theme" type="button" aria-label="Switch theme"><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.8v2.2M10 16v2.2M1.8 10H4M16 10h2.2M4.2 4.2l1.6 1.6M14.2 14.2l1.6 1.6M4.2 15.8l1.6-1.6M14.2 5.8l1.6-1.6"/></svg><svg class="moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 12.4A7 7 0 0 1 7.6 3.5a7 7 0 1 0 8.9 8.9Z"/></svg></button></div></div></header>
+
+<main class="wz-layout">
+  <header class="top wz-rail">
+    <div class="title">
+      <h1>AVD estate status</h1>
+      <p class="purpose">Read-only posture across five control planes. Everything stays in your browser.</p>
+    </div>
+    <ol class="wz-list" id="status-views" aria-label="Status views">
+      <li><button type="button" class="step" data-view="estate" aria-current="step"><span class="n">1</span><span>Estate status</span></button></li>
+      <li><button type="button" class="step" data-view="buddy"><span class="n">2</span><span>avd-buddy preview</span></button></li>
+      <li><button type="button" class="step" data-view="automation"><span class="n">3</span><span>Sandbox &amp; repo</span></button></li>
+    </ol>
+    <ol class="wz-progress" id="status-bar" aria-label="Status views">
+      <li class="phase now" data-steps="1">
+        <span class="phase-name">Estate status</span>
+        <div class="segs"><button type="button" class="seg current" data-view="estate" aria-label="1. Estate status"></button></div>
+      </li>
+      <li class="phase" data-steps="1">
+        <span class="phase-name">avd-buddy preview</span>
+        <div class="segs"><button type="button" class="seg" data-view="buddy" aria-label="2. avd-buddy preview"></button></div>
+      </li>
+      <li class="phase" data-steps="1">
+        <span class="phase-name">Sandbox &amp; repo</span>
+        <div class="segs"><button type="button" class="seg" data-view="automation" aria-label="3. Sandbox &amp; repo"></button></div>
+      </li>
+    </ol>
+    <div class="toplinks wz-tools">
+      <a class="wz-tool" href="../assess/" title="Open 5-stage Assessment Portal">
+        <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8h11M9.5 4l4 4-4 4"/></svg>
+        <span class="t">Assessment portal</span>
+      </a>
+    </div>
+  </header>
+
+  <div class="wz-main">
+    <section class="wz-stage" id="tab-estate" aria-labelledby="estate-title">
+      <h2 id="estate-title">Five-plane estate status</h2>
+      <p class="purpose">Operational posture across Azure, Entra ID, Intune, Microsoft 365, and Power Platform<span class="dev-id"> (Contracts C11 + C21 + C25)</span>.</p>
+
+      <div class="toolbar" role="region" aria-label="Estate controls">
+        <div class="chips" id="meta-chips">
+          <span class="chip" id="chip-env">env: prod-eastus2</span>
+          <span class="chip" id="chip-collected">collected: 2026-11-09T14:00Z</span>
+          <span class="chip" id="chip-method">method: v8 (v2.2.0)</span>
+        </div>
+        <div class="segmented" role="radiogroup" aria-label="Sample estate preset" id="preset-group">
+          <label><input type="radio" name="preset" value="healthy" checked><span>Healthy Prod</span></label>
+          <label><input type="radio" name="preset" value="sandbox"><span>Lab bundle<span class="dev-id"> (C11+C21)</span></span></label>
+          <label><input type="radio" name="preset" value="drift"><span>Config Drift</span></label>
+          <label><input type="radio" name="preset" value="meter"><span>Meter Alert</span></label>
+        </div>
+      </div>
+
+      <div class="card drop-panel">
+        <div class="drop-row">
+          <label class="filedrop" for="json-file">
+            <input type="file" id="json-file" accept=".json,application/json" multiple>
+            <span class="what">Drop redacted Estate Facts, Assessment Report, or Benchmark Evidence<span class="dev-id"> (C11 + C21 + C25)</span> JSON files</span>
+            <span class="hint" id="drop-status">Select one or more JSON files from your lab run, or click "Test Estate Bundle" to run the parser on a live bundle.</span>
+          </label>
+          <button type="button" id="load-sandbox-bundle-btn">Test Estate Bundle<span class="dev-id"> (C11+C21)</span></button>
+        </div>
+      </div>
+
+      <div class="kpis" id="kpi-grid"></div>
+
+      <div class="sec-head">
+        <h3>Five Control Planes &mdash; Five-Plane Architecture<span class="dev-id"> (Decision 0009)</span></h3>
+        <span>avd-azure &middot; avd-entra &middot; avd-intune &middot; avd-m365 &middot; avd-power-platform</span>
+      </div>
+      <div class="planes" id="plane-grid"></div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="sec-head">
+            <h3>Well-Architected Pillars &middot; Assessment Report<span class="dev-id"> (C21)</span></h3>
+            <span id="pillar-summary">Overall: 88% PASS</span>
+          </div>
+          <div class="pillar-list" id="pillar-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="sec-head">
+            <h3>Tier 1 Synthetic Benchmark &middot; Benchmark Evidence<span class="dev-id"> (C25)</span></h3>
+            <span id="bench-sku">Standard_D8s_v5 &middot; 26-100 samples</span>
+          </div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Tier 1 synthetic benchmark">
+            <table>
+              <thead>
+                <tr><th scope="col">Metric</th><th scope="col">p50</th><th scope="col">p90</th><th scope="col">p95</th><th scope="col">Status</th></tr>
+              </thead>
+              <tbody id="bench-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="sec-head">
+            <h3>Host Pool Capacity &amp; Session Health &middot; Estate Facts<span class="dev-id"> (C11)</span></h3>
+            <span>Pseudonymous pool IDs only</span>
+          </div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Host pool capacity and session health">
+            <table>
+              <thead>
+                <tr><th scope="col">Pool</th><th scope="col">Type / Load</th><th scope="col">Hosts (Avail / Total)</th><th scope="col">Active Sessions</th><th scope="col">Image &amp; Postures</th></tr>
+              </thead>
+              <tbody id="pools-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="sec-head">
+            <h3>Active Findings, Drift &amp; Meter Guard</h3>
+            <span id="findings-count">Top actionable items</span>
+          </div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Active findings and drift">
+            <table>
+              <thead>
+                <tr><th scope="col">Severity</th><th scope="col">Plane / Check</th><th scope="col">Finding</th></tr>
+              </thead>
+              <tbody id="findings-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="wz-stage hidden" id="tab-buddy" aria-labelledby="buddy-title">
+      <h2 id="buddy-title">avd-buddy PWA preview</h2>
+      <p class="purpose">Compare the v1 Status screen (Phases A&ndash;B) with the Post-v1 Phase D Five-Plane Estate Status extension.</p>
+
+      <div class="buddy-grid">
+        <div class="phone" aria-label="avd-buddy PWA preview">
+          <div class="phone-bar">
+            <strong>avd-buddy</strong>
+            <span class="badge pass" id="buddy-mode-badge">v1 (Phases A-B)</span>
+          </div>
+          <div class="phone-card">
+            <h3>Operational Guardrails (v1)</h3>
+            <div class="phone-row"><span>Swarm Kill Switch</span><span class="badge pass">ARMED (READY)</span></div>
+            <div class="phone-row"><span>Daily Token Cap</span><span class="mono">$1.40 / $5.00</span></div>
+            <div class="phone-row"><span>Waiting Approvals</span><span class="badge warn">1 Plan Pending</span></div>
+            <div class="phone-row"><span>Last Morning Brief</span><span class="badge pass">06:00Z PASS</span></div>
+          </div>
+          <div class="phone-card hidden" id="buddy-phase-d">
+            <h3>Estate Status (Phase D &middot; Post-v1)</h3>
+            <div class="phone-row"><span>Azure Plane (avd-azure)</span><span class="badge pass">92% PASS</span></div>
+            <div class="phone-row"><span>Entra ID (avd-entra)</span><span class="badge pass">90% PASS</span></div>
+            <div class="phone-row"><span>Intune (avd-intune)</span><span class="badge warn">78% WARN</span></div>
+            <div class="phone-row"><span>M365 &amp; FSLogix (avd-m365)</span><span class="badge pass">88% PASS</span></div>
+            <div class="phone-row"><span>Power Platform</span><span class="badge pass">85% PASS</span></div>
+            <div class="phone-row"><span>Meter Audit</span><span class="badge pass">0 Unapproved Running</span></div>
+            <div class="phone-row"><span>Ask Buddy about findings</span><span class="mono">/status &rarr; Chat</span></div>
+          </div>
+          <div class="phone-nav">
+            <div class="phone-tab">Approve</div>
+            <div class="phone-tab">Chat</div>
+            <div class="phone-tab active">Status</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="sec-head">
+            <h3>avd-buddy Installable Web App Status Roadmap</h3>
+            <span>avd-swarm docs/buddy-app.md</span>
+          </div>
+          <p>Toggle between the <strong>v1 Status screen (Phases A&ndash;B)</strong> and the <strong>Post-v1 Phase D Five-Plane Estate Status</strong> extension in <code>avd-ops/avd-swarm</code> (<a href="../">avd-ops.app/workbench/</a>).</p>
+          <div class="segmented" role="radiogroup" aria-label="Buddy version toggle">
+            <label><input type="radio" name="buddy-ver" value="v1" checked><span>v1 Status (Kill Switch + Token Cap + Runbooks)</span></label>
+            <label><input type="radio" name="buddy-ver" value="v2"><span>Post-v1 / Phase D (+5-Plane Estate Status<span class="dev-id"> C11/C21</span>)</span></label>
+          </div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="avd-buddy capability comparison">
+            <table>
+              <thead>
+                <tr><th scope="col">Capability</th><th scope="col">v1 (Phases A&ndash;B)</th><th scope="col">Post-v1 (Phase D)</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Kill switch, daily token cap, waiting approval count</td><td><span class="badge pass">Included</span></td><td><span class="badge pass">Included</span></td></tr>
+                <tr><td>Scheduled runbook outcomes (morning brief, drift check)</td><td><span class="badge pass">Included</span></td><td><span class="badge pass">Included</span></td></tr>
+                <tr><td>5-plane posture cards (<code>azure</code>, <code>entra</code>, <code>intune</code>, <code>m365</code>, <code>power-platform</code>)</td><td><span class="badge neutral">Not in v1</span></td><td><span class="badge pass">GET /api/status (.estate)</span></td></tr>
+                <tr><td>Model token cost to open Status tab</td><td><code>0 tokens</code></td><td><code>0 tokens</code> (deterministic JSON)</td></tr>
+                <tr><td>Estate data persisted in IndexedDB on device</td><td><code>0 bytes</code></td><td><code>0 bytes</code> (memory-only)</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="wz-stage hidden" id="tab-automation" aria-labelledby="automation-title">
+      <h2 id="automation-title">Lab &amp; companion repo</h2>
+      <p class="purpose">Generate a live status snapshot in Cloud Shell or wire up the daily workflow in your private companion repository.</p>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="sec-head">
+            <h3>Generate Status Snapshot in Cloud Shell (Lab)</h3>
+            <span>avd-current-state PR #71</span>
+          </div>
+          <p>Run this standalone block in Azure Cloud Shell (PowerShell) against your <code>&lt;lab-subscription&gt;</code> subscription ($0 spend, read-only). Download the emitted <code>avd-current-state-facts-*.json</code> and <code>avd-assessment-*.json</code> files and drop them onto Estate status:</p>
+          <div class="term">
+            <div class="term-head">
+              <span class="term-label">Collect and build status snapshot</span>
+              <button type="button" id="copy-automation-btn">Copy</button>
+            </div>
+            <pre><code id="automation-cmd">if (-not (Test-Path ~/avd-current-state)) { git clone https://github.com/avd-ops/avd-current-state.git ~/avd-current-state }
+Set-Location ~/avd-current-state; git checkout -q main; git pull -q --ff-only
+$out = Join-Path $HOME "clouddrive/avd-status-run"
+New-Item -ItemType Directory -Path $out -Force | Out-Null
+./avd_current_state_collector.ps1 -OutputDirectory (Join-Path $out "pkg")
+$pkg = Get-ChildItem (Join-Path $out "pkg") -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+./avd_current_state_facts.ps1 -PackagePath $pkg.FullName -KeyPath (Join-Path $out "estate.key") -NewKey -OutputPath $out -Assess -StatusReport</code></pre>
+          </div>
+          <div class="actions">
+            <a class="btnlink secondary" href="avd-status-offline.zip" download="avd-status-offline.zip">Download offline archive (.zip)</a>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="sec-head">
+            <h3>Private Companion Repo Daily Workflow</h3>
+            <span>samples/status-dashboard.yml</span>
+          </div>
+          <p>Copy <code>samples/status-dashboard.yml</code> into <code>.github/workflows/status-dashboard.yml</code> in your private companion repo. Every scheduled or manual run authenticates with read-only OIDC (<code>avd-ops-reader</code>), runs <code>Find-Leak</code>, uploads the offline HTML dashboard artifact, and updates the pinned <code>Status: &lt;environment&gt;</code> GitHub Issue.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<div class="after">
+  <footer class="disclaimer">
+    <p>Personal project, not for production, as is. Not affiliated with the author's employer or Microsoft. Everything runs in your browser.</p>
+  </footer>
+  <p class="credit">A <a href="https://prignano.ai/">prignano.ai</a> production</p>
+</div>
+<script defer src="status.js" integrity="sha384-MXwDwpok0pP3vCm7k69EBoLJsVgOrY1qMBW1sx7RtfOdJiFqMUY0Q0VgGXwfzvQA" crossorigin="anonymous"></script>
+</body>
+</html>

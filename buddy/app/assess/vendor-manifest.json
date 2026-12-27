@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "assess-vendor-manifest/v1",
+  "upstreamRepo": "avd-ops/avd-current-state",
+  "upstreamCommit": "a6c8feee19fbd09fb9f9f62ede4790591cb5da76",
+  "sourceRepo": "avd-ops/avd-current-state",
+  "sourceCommit": "a6c8feee19fbd09fb9f9f62ede4790591cb5da76",
+  "sourcePaths": [
+    "site/portal",
+    "site/assets/portal-theme.js"
+  ],
+  "files": {
+    "assess/assess-catalog.js": {
+      "upstreamPath": "site/portal/assess-catalog.js",
+      "upstreamSha256": "4ae93b144baf2bfe4d1a75eebb7ac3eee6015b65612c5b06d781ada9e8288b65",
+      "vendoredSha256": "4ae93b144baf2bfe4d1a75eebb7ac3eee6015b65612c5b06d781ada9e8288b65",
+      "modified": false,
+      "transform": "copy"
+    },
+    "assess/assess-core.js": {
+      "upstreamPath": "site/portal/assess-core.js",
+      "upstreamSha256": "70b21e3d15b7ac4527dca50614de0315e59dd4bb83b6ba836a772182239a1429",
+      "vendoredSha256": "70b21e3d15b7ac4527dca50614de0315e59dd4bb83b6ba836a772182239a1429",
+      "modified": false,
+      "transform": "copy"
+    },
+    "assess/index.html": {
+      "upstreamPath": "site/portal/index.html",
+      "upstreamSha256": "03be90346373b8eaf50a9ee0e2242cd8be690b843eb4c91c9874383c4cb879db",
+      "vendoredSha256": "0477979f8961dc5af398d55741fb57be35116bd6d67bfc7aa08155d76772c953",
+      "modified": true,
+      "transform": "assess-html-sri-v1",
+      "localAdaptations": [
+        "Switcher Workbench/Deploy/Status links set to relative ../, ../deploy/, ../status/",
+        "Exposed avd-assess-offline.zip download link in Settings sheet",
+        "Recomputed SHA-384 integrity and crossorigin='anonymous' on all local stylesheets and scripts"
+      ]
+    },
+    "assess/portal-config.js": {
+      "upstreamPath": "site/portal/portal-config.js",
+      "upstreamSha256": "3a32c1ff599fe0cb0aebff865af20f52e1188f3bf6c974fd6b93e532e7116c17",
+      "vendoredSha256": "3a32c1ff599fe0cb0aebff865af20f52e1188f3bf6c974fd6b93e532e7116c17",
+      "modified": false,
+      "transform": "copy"
+    },
+    "assess/portal-state.schema.json": {
+      "upstreamPath": "site/portal/portal-state.schema.json",
+      "upstreamSha256": "897cdbf9900ba3b5e8c1ac56b5a013cef34547ea33ee1aea12f25c195d058749",
+      "vendoredSha256": "897cdbf9900ba3b5e8c1ac56b5a013cef34547ea33ee1aea12f25c195d058749",
+      "modified": false,
+      "transform": "copy"
+    },
+    "assess/portal.css": {
+      "upstreamPath": "site/portal/portal.css",
+      "upstreamSha256": "965dd5d19fc7882adec794f4d98e12980103d447b0fff45fac7ecb958a1ca0be",
+      "vendoredSha256": "965dd5d19fc7882adec794f4d98e12980103d447b0fff45fac7ecb958a1ca0be",
+      "modified": false,
+      "transform": "copy"
+    },
+    "assess/portal.js": {
+      "upstreamPath": "site/portal/portal.js",
+      "upstreamSha256": "c4d0239981f036fc153fd3823d72a6fe87f26d9b8c568649f99828f94c418d2e",
+      "vendoredSha256": "c4d0239981f036fc153fd3823d72a6fe87f26d9b8c568649f99828f94c418d2e",
+      "modified": false,
+      "transform": "copy"
+    },
+    "assets/portal-theme.js": {
+      "upstreamPath": "site/assets/portal-theme.js",
+      "upstreamSha256": "6e8a94ff3126d743a0846402259d6f5b9801e1813d24b17f20889cf7296df370",
+      "vendoredSha256": "6e8a94ff3126d743a0846402259d6f5b9801e1813d24b17f20889cf7296df370",
+      "modified": false,
+      "transform": "copy"
+    }
+  }
+}

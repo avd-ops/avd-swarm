@@ -107,6 +107,13 @@ class ArtifactContractUnitTests(unittest.TestCase):
         self.assertEqual(buddy_server.REFERRER_POLICY, build_artifacts.REFERRER_POLICY)
         self.assertIn("connect-src 'none'", build_artifacts.DEPLOY_CSP_HEADER)
         self.assertIn("frame-ancestors 'none'", build_artifacts.DEPLOY_CSP_HEADER)
+        self.assertIn("form-action 'none'", build_artifacts.DEPLOY_CSP_HEADER)
+        self.assertEqual(
+            build_artifacts.DEPLOY_CSP_HEADER,
+            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+            "font-src 'self'; connect-src 'none'; frame-ancestors 'none'; base-uri 'none'; "
+            "form-action 'none'; object-src 'none'",
+        )
         self.assertIn("connect-src 'self'", build_artifacts.CSP_HEADER)
         self.assertIn("require-trusted-types-for 'script'", build_artifacts.CSP_HEADER)
         self.assertIn("trusted-types default", build_artifacts.CSP_HEADER)
@@ -135,19 +142,28 @@ class ArtifactContractUnitTests(unittest.TestCase):
 
     def test_rewrite_offline_html_rewrites_assets_and_links(self) -> None:
         sample = (
-            '<link rel="stylesheet" href="../assets/avd-ops.css">'
-            '<nav><a href="../">Workbench</a><a href="./" aria-current="true">Deploy</a></nav>'
+            '<link rel="stylesheet" href="../assets/avd-ops.css" integrity="sha384-abc" crossorigin="anonymous">'
+            '<nav><a href="../">Workbench</a><a href="../portal/">Assess</a><a href="./" aria-current="true">Deploy</a></nav>'
+            '<a href="../interrogate/">Interrogate</a>'
             '<p><a href="federalavd-deploy-offline.zip" download="federalavd-deploy-offline.zip">download the offline archive (.zip)</a></p>'
             '<a class="btnlink secondary" href="federalavd-deploy-offline.zip" download="federalavd-deploy-offline.zip">Download offline archive (.zip)</a>'
-            '<script src="../assets/engine/core.js"></script>'
+            '<a class="btnlink secondary" href="avd-assess-offline.zip" download="avd-assess-offline.zip">Download offline archive (.zip)</a>'
+            '<a class="btnlink secondary" href="avd-status-offline.zip" download="avd-status-offline.zip">Download offline archive (.zip)</a>'
+            '<script defer src="../assets/engine/core.js" integrity="sha384-def" crossorigin="anonymous"></script>'
         )
         rewritten = build_artifacts.rewrite_offline_html(sample)
         self.assertNotIn("../assets/", rewritten)
+        self.assertNotIn("integrity=", rewritten)
+        self.assertNotIn("crossorigin", rewritten)
         self.assertIn('href="assets/avd-ops.css"', rewritten)
-        self.assertIn('src="assets/engine/core.js"', rewritten)
+        self.assertIn('defer src="assets/engine/core.js"', rewritten)
         self.assertIn('href="https://avd-ops.app/workbench/"', rewritten)
+        self.assertIn('href="https://avd-ops.app/assess/"', rewritten)
+        self.assertIn('href="https://avd-ops.app/interrogate/"', rewritten)
         self.assertIn('href="index.html"', rewritten)
         self.assertNotIn("federalavd-deploy-offline.zip", rewritten)
+        self.assertNotIn("avd-assess-offline.zip", rewritten)
+        self.assertNotIn("avd-status-offline.zip", rewritten)
 
     def test_root_sw_disabled_and_deploy_has_no_sw(self) -> None:
         app_js = (ROOT / "buddy/app/app.js").read_text(encoding="utf-8")
@@ -194,23 +210,33 @@ class TwoArtifactPackagingTests(unittest.TestCase):
             self.assertTrue(swa_zip_path.is_file())
             self.assertTrue(offline_zip_path.is_file())
 
-            # Verify Zone A routes precede Zone B /* in staticwebapp.config.json
+            # Verify /.auth/me 403 and Zone A routes precede Zone B /* in staticwebapp.config.json
             swa_cfg = json.loads(swa_cfg_path.read_text(encoding="utf-8"))
             route_names = [r["route"] for r in swa_cfg["routes"]]
-            self.assertIn("/deploy", route_names)
-            self.assertIn("/deploy/*", route_names)
-            self.assertIn("/*", route_names)
-            self.assertLess(route_names.index("/deploy"), route_names.index("/*"))
-            self.assertLess(route_names.index("/deploy/*"), route_names.index("/*"))
+            for required_route in ("/.auth/me", "/.auth/me/*", "/deploy", "/deploy/*", "/assess", "/assess/*", "/status", "/status/*", "/*"):
+                self.assertIn(required_route, route_names)
+                if required_route != "/*":
+                    self.assertLess(route_names.index(required_route), route_names.index("/*"))
 
             by_route = {r["route"]: r for r in swa_cfg["routes"]}
-            for zone_a_route in ("/deploy", "/deploy/*"):
+            for auth_me in ("/.auth/me", "/.auth/me/*"):
+                self.assertIs(type(by_route[auth_me]["statusCode"]), int)
+                self.assertEqual(by_route[auth_me]["statusCode"], 403)
+
+            for bare in ("/deploy", "/assess", "/status"):
+                self.assertEqual(by_route[bare]["statusCode"], 302)
+                self.assertEqual(by_route[bare]["redirect"], bare + "/")
+
+            for zone_a_route in ("/deploy", "/deploy/*", "/assess", "/assess/*", "/status", "/status/*"):
                 hdrs = by_route[zone_a_route]["headers"]
                 self.assertEqual(hdrs["Content-Security-Policy"], build_artifacts.DEPLOY_CSP_HEADER)
                 self.assertIn("connect-src 'none'", hdrs["Content-Security-Policy"])
+                self.assertIn("form-action 'none'", hdrs["Content-Security-Policy"])
+                self.assertEqual(hdrs["X-Frame-Options"], "DENY")
                 self.assertEqual(hdrs["Referrer-Policy"], "no-referrer")
                 self.assertEqual(hdrs["X-Content-Type-Options"], "nosniff")
                 self.assertEqual(hdrs["Permissions-Policy"], "camera=(), microphone=(), geolocation=()")
+                self.assertEqual(hdrs["Cache-Control"], "no-store")
 
             zone_b_hdrs = by_route["/*"]["headers"]
             self.assertEqual(zone_b_hdrs["Content-Security-Policy"], build_artifacts.CSP_HEADER)
@@ -220,13 +246,27 @@ class TwoArtifactPackagingTests(unittest.TestCase):
             self.assertEqual(swa_cfg["globalHeaders"]["Content-Security-Policy"], build_artifacts.CSP_HEADER)
 
             nav_excl = set(swa_cfg["navigationFallback"]["exclude"])
-            for required_excl in ("/deploy/*", "/api/*", "/assets/*", "/icons/*", "/sw.js", "/manifest.webmanifest"):
+            for required_excl in (
+                "/deploy",
+                "/deploy/*",
+                "/assess",
+                "/assess/*",
+                "/status",
+                "/status/*",
+                "/api/*",
+                "/assets/*",
+                "/icons/*",
+                "/sw.js",
+                "/manifest.webmanifest",
+            ):
                 self.assertIn(required_excl, nav_excl)
 
             manifest = json.loads(swa_manifest_path.read_text(encoding="utf-8"))
             self.assertEqual(manifest["tier"], 0)
             self.assertEqual(manifest["trustZone"], "A+B")
             self.assertIn("deploy/federalavd-deploy-offline.zip", manifest["files"])
+            self.assertIn("assess/avd-assess-offline.zip", manifest["files"])
+            self.assertIn("status/avd-status-offline.zip", manifest["files"])
 
             # Verify classic-script file:// offline ZIP contents
             with zipfile.ZipFile(offline_zip_path, "r") as zf:
@@ -253,6 +293,10 @@ class TwoArtifactPackagingTests(unittest.TestCase):
                         continue
                     clean = ref.split("#", 1)[0].split("?", 1)[0]
                     self.assertIn(clean, names, f"Relative ref {ref!r} missing from offline ZIP")
+
+                offline_ds_css = zf.read("assets/avd-ops.css").decode("utf-8")
+                for font_ref in re.findall(r'url\(\s*["\']?([^"\')\s]+)["\']?\s*\)', offline_ds_css):
+                    self.assertIn(f"assets/{font_ref}", names, f"CSS url({font_ref}) missing from offline ZIP")
 
 
 class ServerPerRouteCspTests(unittest.TestCase):
