@@ -361,42 +361,63 @@ def load_docs_from_sources(
     docs: list[dict[str, Any]] = []
 
     if second_brain_dir and second_brain_dir.is_dir():
-        kb_root = second_brain_dir / "docs" / "knowledge"
-        known_errors = kb_root / "troubleshooting" / "known-errors.yaml"
-        if known_errors.is_file():
-            try:
-                data = yaml.safe_load(known_errors.read_text(encoding="utf-8")) or {}
-                for item in data.get("errors") or []:
-                    if not isinstance(item, dict) or not item.get("id"):
-                        continue
-                    err_id = str(item["id"])
-                    src = str(item.get("source", ""))
-                    cause = str(item.get("cause", "")).strip()
-                    fix = str(item.get("fix", "")).strip()
-                    docs.append(
-                        {
-                            "doc_id": f"brain/known-errors/{err_id}",
-                            "title": str(item.get("symptom", err_id)).strip(),
-                            "source": "avd-second-brain",
-                            "tags": f"{err_id} known-error troubleshooting",
-                            "summary": " ".join(p for p in (cause, f"Fix: {fix}" if fix else "") if p),
-                            "learn_url": src if src.startswith("https://learn.microsoft.com/") else "",
-                            "snippets": [],
-                        }
-                    )
-            except Exception:
-                pass
+        kb_roots: list[tuple[Path, Path]] = []
+        legacy_kb = second_brain_dir / "docs" / "knowledge"
+        if legacy_kb.is_dir():
+            kb_roots.append((second_brain_dir, legacy_kb))
+        if second_brain_dir.name == "brain":
+            sibling_kb = second_brain_dir.parent / "docs" / "knowledge"
+            if sibling_kb.is_dir():
+                kb_roots.append((second_brain_dir.parent, sibling_kb))
+            runbooks_kb = second_brain_dir / "knowledge" / "runbooks"
+            if runbooks_kb.is_dir():
+                kb_roots.append((second_brain_dir, runbooks_kb))
 
-        if kb_root.is_dir():
+        seen_doc_ids: set[str] = set()
+        for rel_base, kb_root in kb_roots:
+            known_errors = kb_root / "troubleshooting" / "known-errors.yaml"
+            if known_errors.is_file():
+                try:
+                    data = yaml.safe_load(known_errors.read_text(encoding="utf-8")) or {}
+                    for item in data.get("errors") or []:
+                        if not isinstance(item, dict) or not item.get("id"):
+                            continue
+                        err_id = str(item["id"])
+                        doc_id = f"brain/known-errors/{err_id}"
+                        if doc_id in seen_doc_ids:
+                            continue
+                        seen_doc_ids.add(doc_id)
+                        src = str(item.get("source", ""))
+                        cause = str(item.get("cause", "")).strip()
+                        fix = str(item.get("fix", "")).strip()
+                        docs.append(
+                            {
+                                "doc_id": doc_id,
+                                "title": str(item.get("symptom", err_id)).strip(),
+                                "source": "avd-second-brain",
+                                "tags": f"{err_id} known-error troubleshooting",
+                                "summary": " ".join(p for p in (cause, f"Fix: {fix}" if fix else "") if p),
+                                "learn_url": src if src.startswith("https://learn.microsoft.com/") else "",
+                                "snippets": [],
+                            }
+                        )
+                except Exception:
+                    pass
+
             for md_file in sorted(kb_root.rglob("*.md")):
                 if "schema" in md_file.parts:
                     continue
                 try:
                     raw = md_file.read_text(encoding="utf-8")
-                    rel = md_file.relative_to(second_brain_dir).as_posix()
+                    rel = md_file.relative_to(rel_base).as_posix()
+                    doc_id = f"brain/{rel}"
+                    if doc_id in seen_doc_ids:
+                        continue
+                    seen_doc_ids.add(doc_id)
                     title = md_file.stem
                     summary = ""
                     topic = ""
+                    fm_tags = ""
                     fm_match = re.match(r"^---\r?\n([\s\S]*?)\r?\n---", raw)
                     if fm_match:
                         fm = yaml.safe_load(fm_match.group(1)) or {}
@@ -404,16 +425,25 @@ def load_docs_from_sources(
                             title = str(fm.get("title") or title)
                             summary = str(fm.get("summary") or "")
                             topic = str(fm.get("topic") or "")
+                            raw_tags = fm.get("tags")
+                            if isinstance(raw_tags, list):
+                                fm_tags = " ".join(str(t) for t in raw_tags)
+                            elif isinstance(raw_tags, str):
+                                fm_tags = raw_tags
+                    body = raw[fm_match.end():] if fm_match else raw
+                    if not (fm_match and isinstance(fm, dict) and fm.get("title")):
+                        h_match = re.search(r"^#\s+(.+)$", body, re.M)
+                        if h_match:
+                            title = h_match.group(1).strip()
                     if not summary:
-                        body = raw[fm_match.end():] if fm_match else raw
                         lines = [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.strip().startswith("#")]
                         summary = " ".join(lines[:3])[:400]
                     docs.append(
                         {
-                            "doc_id": f"brain/{rel}",
+                            "doc_id": doc_id,
                             "title": title,
                             "source": "avd-second-brain",
-                            "tags": f"{topic} {rel}".strip(),
+                            "tags": f"{topic} {fm_tags} {rel}".strip(),
                             "summary": summary,
                             "learn_url": "",
                             "snippets": [],

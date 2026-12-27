@@ -600,5 +600,294 @@ class LiveAgentApiRelayTests(unittest.TestCase):
         self.assertIn("halt-agents", self.stop_reasons[0])
 
 
+class Tier2PostureGuardTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not (ROOT / "buddy/app/icons/icon-512.png").is_file():
+            build_buddy_icons.build_icons(ROOT)
+
+    def _make_valid_posture_envelope(self, pool_ref: str = "hp-remote-tier2") -> dict:
+        return {
+            "schemaVersion": "estate-posture/v1",
+            "artifactId": "posture-tier2-remote-01",
+            "layer": 0,
+            "runtimeTier": "hosted",
+            "tokenCost": 0,
+            "generatedAtUtc": "2026-12-26T22:00:00Z",
+            "provenance": [
+                {
+                    "source": "agent_api",
+                    "ref": "posture/live",
+                    "sha256Prefix": "abcdef123456",
+                }
+            ],
+            "meta": {
+                "scrubberVersion": "1.0.0",
+                "egressMode": "redacted",
+                "untrusted": True,
+            },
+            "redacted": True,
+            "_untrusted": True,
+            "payload": {
+                "planes": [{"id": "azure", "status": "ok", "gapCount": 0}],
+                "wafPillars": [{"pillar": "Reliability", "status": "ok", "openFindings": 0}],
+                "poolSummaries": [
+                    {
+                        "poolRef": pool_ref,
+                        "hostCount": 2,
+                        "healthyCount": 2,
+                        "activeSessions": 4,
+                        "status": "healthy",
+                    }
+                ],
+                "poolCount": 1,
+                "driftItems": [],
+                "openGaps": [],
+                "activeL1Quarantines": [],
+                "quarantineCount": 0,
+                "logAnalyticsMeters": {
+                    "dailyQuotaGb": 0.05,
+                    "billingAccountPaygGb": "unknown",
+                    "estimatedBillableIngestionGb": 0.0,
+                    "paidScanGb": 0.0,
+                    "retentionCostUsd": "unknown",
+                    "exportCostUsd": "unknown",
+                    "alertCostUsd": "unknown",
+                    "overQuotaDetected": False,
+                },
+                "truncated": False,
+            },
+        }
+
+    def test_tier2_posture_uses_agent_api_and_fails_closed_without_mcp_core_fallback(self) -> None:
+        test_case = self
+        self.mode = "valid"
+        self.calls = 0
+
+        class MockPostureHandler(buddy_server.BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                if self.path != "/api/artifacts/posture":
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                test_case.calls += 1
+                if test_case.mode == "valid":
+                    raw = json.dumps(test_case._make_valid_posture_envelope()).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                elif test_case.mode == "http-500":
+                    raw = json.dumps({"error": "upstream-down"}).encode("utf-8")
+                    self.send_response(500)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                elif test_case.mode == "bad-json":
+                    raw = b"{not-json"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                elif test_case.mode == "wrong-schema":
+                    env = test_case._make_valid_posture_envelope()
+                    env["schemaVersion"] = "plan-gate-inspector/v1"
+                    raw = json.dumps(env).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                elif test_case.mode == "invalid-envelope":
+                    env = test_case._make_valid_posture_envelope()
+                    del env["payload"]["poolSummaries"]
+                    raw = json.dumps(env).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+
+        agent_httpd = ThreadingHTTPServer(("127.0.0.1", 0), MockPostureHandler)
+        agent_port = agent_httpd.server_address[1]
+        agent_thread = threading.Thread(target=agent_httpd.serve_forever, daemon=True)
+        agent_thread.start()
+
+        state = buddy_server.BuddyState(
+            require_easy_auth=False,
+            sim_mode=False,
+            agent_api_url=f"http://127.0.0.1:{agent_port}",
+            token_provider=lambda: "mock-tier2-token",
+        )
+        buddy_httpd = ThreadingHTTPServer(("127.0.0.1", 0), buddy_server.make_handler(state))
+        buddy_thread = threading.Thread(target=buddy_httpd.serve_forever, daemon=True)
+        buddy_thread.start()
+        base_url = f"http://127.0.0.1:{buddy_httpd.server_address[1]}"
+
+        def fetch_posture() -> tuple[int, dict[str, str], dict]:
+            req = urllib.request.Request(f"{base_url}/api/artifacts/posture", method="GET")
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(req, timeout=5) as resp:
+                    return (
+                        resp.status,
+                        {k.lower(): v for k, v in resp.headers.items()},
+                        json.loads(resp.read().decode("utf-8")),
+                    )
+            except urllib.error.HTTPError as err:
+                return (
+                    err.code,
+                    {k.lower(): v for k, v in err.headers.items()},
+                    json.loads(err.read().decode("utf-8")),
+                )
+
+        try:
+            # 1. Valid Tier 2 posture envelope comes from agent_api (not local estate_status)
+            st, hdrs, data = fetch_posture()
+            self.assertEqual(st, 200)
+            self.assertEqual(hdrs.get("cache-control"), "no-store")
+            self.assertEqual(data["payload"]["poolSummaries"][0]["poolRef"], "hp-remote-tier2")
+            self.assertEqual(self.calls, 1)
+
+            # 2. Failure modes must return 502 tier2-posture-unavailable and never fall back to local mcp_core
+            for bad_mode in ("http-500", "bad-json", "wrong-schema", "invalid-envelope"):
+                self.mode = bad_mode
+                st_err, hdrs_err, data_err = fetch_posture()
+                self.assertEqual(st_err, 502, bad_mode)
+                self.assertEqual(hdrs_err.get("cache-control"), "no-store", bad_mode)
+                self.assertEqual(data_err["error"], "tier2-posture-unavailable", bad_mode)
+                self.assertNotIn("hp-pooled-01", json.dumps(data_err), bad_mode)
+
+            # 3. Unreachable agent_api also fails closed with 502
+            agent_httpd.shutdown()
+            agent_httpd.server_close()
+            st_down, hdrs_down, data_down = fetch_posture()
+            self.assertEqual(st_down, 502)
+            self.assertEqual(hdrs_down.get("cache-control"), "no-store")
+            self.assertEqual(data_down["error"], "tier2-posture-unavailable")
+        finally:
+            buddy_httpd.shutdown()
+            buddy_httpd.server_close()
+            agent_httpd.shutdown()
+            agent_httpd.server_close()
+
+    def test_v1_root_sw_registration_is_disabled_and_guarded(self) -> None:
+        app_js = (ROOT / "buddy/app/app.js").read_text(encoding="utf-8")
+        self.assertIn("DISABLE_ROOT_SW_V1 = true", app_js)
+        self.assertIn("isRootServiceWorkerScope", app_js)
+        self.assertIn("unregisterRootServiceWorkers", app_js)
+        self.assertIn('.register(swUrl, { scope: "./" })', app_js)
+
+        node_bin = shutil.which("node")
+        if node_bin:
+            import subprocess
+
+            script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+const code = fs.readFileSync("buddy/app/app.js", "utf8");
+
+function runAt(href) {
+  let registerCalls = [];
+  let unregisterCalls = 0;
+  let domReady = null;
+  const noop = () => {};
+  const fakeEl = () => {
+    const obj = {
+      hidden: false,
+      textContent: "",
+      value: "",
+      dataset: {},
+      style: {},
+      classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
+      setAttribute: noop,
+      getAttribute: () => "",
+      addEventListener: noop,
+      querySelector: () => obj,
+      querySelectorAll: () => [],
+      appendChild: noop,
+      replaceChildren: noop,
+      focus: noop,
+    };
+    return obj;
+  };
+  const ctx = {
+    URL,
+    URLSearchParams,
+    console,
+    setTimeout,
+    clearTimeout,
+    CustomEvent: function CustomEvent(name, detail) { this.type = name; this.detail = detail; },
+    navigator: {
+      onLine: true,
+      serviceWorker: {
+        register: (url, opts) => {
+          registerCalls.push({ url, opts });
+          return Promise.resolve({ addEventListener: noop });
+        },
+        getRegistrations: () => Promise.resolve([
+          { scope: "https://workbench.example/", unregister: () => { unregisterCalls += 1; return Promise.resolve(true); } },
+          { scope: "https://workbench.example/workbench/", unregister: () => { unregisterCalls += 100; return Promise.resolve(true); } },
+        ]),
+      },
+    },
+    window: {
+      location: { href, origin: new URL(href).origin, pathname: new URL(href).pathname, protocol: "https:", search: "", hash: "" },
+      localStorage: { getItem: () => null, setItem: noop },
+      matchMedia: () => ({ matches: false, addEventListener: noop }),
+      setTimeout: () => 0,
+      clearTimeout: noop,
+      addEventListener: noop,
+      dispatchEvent: noop,
+      innerWidth: 1280,
+    },
+    document: {
+      hidden: false,
+      documentElement: { setAttribute: noop, removeAttribute: noop },
+      body: fakeEl(),
+      createElement: () => fakeEl(),
+      createTextNode: (t) => ({ textContent: t }),
+      getElementById: () => fakeEl(),
+      querySelector: () => fakeEl(),
+      querySelectorAll: () => [],
+      addEventListener: (ev, fn) => { if (ev === "DOMContentLoaded") domReady = fn; },
+    },
+    fetch: () => Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) }),
+    AVD_BUDDY_FIXTURES: null,
+  };
+  ctx.window.window = ctx.window;
+  vm.runInNewContext(code, ctx);
+  assert(typeof domReady === "function");
+  domReady();
+  return new Promise((resolve) => setTimeout(() => resolve({ registerCalls, unregisterCalls }), 20));
+}
+
+(async () => {
+  const rootRes = await runAt("https://workbench.example/");
+  assert.strictEqual(rootRes.registerCalls.length, 0, "Root scope must not register sw.js in v1");
+  assert.strictEqual(rootRes.unregisterCalls, 1, "Existing root SW must be unregistered");
+
+  const subRes = await runAt("https://workbench.example/workbench/");
+  assert.strictEqual(subRes.registerCalls.length, 1, "Non-root subpath may register with ./ scope");
+  assert.strictEqual(subRes.registerCalls[0].opts && subRes.registerCalls[0].opts.scope, "./");
+})();
+"""
+            proc = subprocess.run(
+                [node_bin, "-e", script],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

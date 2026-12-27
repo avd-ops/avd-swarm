@@ -208,6 +208,34 @@ class WorkbenchPhase1ServerTests(unittest.TestCase):
         self.assertEqual(turn["tokenCost"], 0)
         self.assertEqual(turn["artifactTab"], "posture")
 
+    def test_p1_slash_command_tab_routing_matches_artifact_tabs(self) -> None:
+        _, _, raw = _http_req(self.base_url, "/api/status")
+        csrf = json.loads(raw.decode("utf-8"))["csrfToken"]
+
+        expected_tabs = {
+            "/assess": "posture",
+            "/triage": "posture",
+            "/cost": "posture",
+            "/deploy": "deploy",
+            "/benchmark": "benchmark",
+            "/optimize": "benchmark",
+            "/redteam": "plan",
+            "/halt": "plan",
+            "/why": "evidence",
+        }
+        for idx, (cmd, expected_tab) in enumerate(expected_tabs.items()):
+            st, _, resp = _http_req(
+                self.base_url,
+                "/api/turns",
+                method="POST",
+                body={"question": f"{cmd} check", "mode": "chief_of_staff", "idempotencyKey": f"slash-{idx}"},
+                headers={"Origin": self.base_url, "X-AVD-CSRF": csrf},
+            )
+            self.assertEqual(st, 200, cmd)
+            turn = json.loads(resp.decode("utf-8"))["turn"]
+            self.assertEqual(turn["tokenCost"], 0, cmd)
+            self.assertEqual(turn["artifactTab"], expected_tab, cmd)
+
     def test_p1_artifacts_validate_against_executable_schemas(self) -> None:
         for kind, expected_ver in (
             ("posture", "estate-posture/v1"),

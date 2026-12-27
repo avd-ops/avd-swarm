@@ -75,7 +75,7 @@ def build_sqlite_index(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build read-only FTS5 index for avd-assistant.")
-    parser.add_argument("--second-brain", type=Path, default=ROOT.parent / "avd-second-brain")
+    parser.add_argument("--second-brain", type=Path, default=ROOT.parent / "avd-ops" / "brain")
     parser.add_argument("--assess", type=Path, default=ROOT.parent / "avd-assess")
     default_remediate = ROOT / "remediate" if (ROOT / "remediate").is_dir() else (ROOT.parent / "avd-remediate")
     parser.add_argument("--remediate", type=Path, default=default_remediate)

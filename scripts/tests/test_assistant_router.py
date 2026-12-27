@@ -472,6 +472,70 @@ class AssistantServerHardeningTests(unittest.TestCase):
             finally:
                 idx.conn.close()
 
+    def test_avd_ops_brain_layout_and_default_path(self):
+        import os
+        from unittest import mock
+        from buddy import build_brain_index
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ops_root = tmp_path / "avd-ops"
+            brain_dir = ops_root / "brain"
+            (brain_dir / "knowledge" / "runbooks").mkdir(parents=True)
+            (brain_dir / "knowledge" / "runbooks" / "recover-host.md").write_text(
+                "---\ntype: runbook\ntags: [avd, drain, heartbeat]\n---\n\n"
+                "# Recover unhealthy session host\n\nDrain the host and restart RDAgentBootLoader.\n",
+                encoding="utf-8",
+            )
+            (ops_root / "docs" / "knowledge" / "troubleshooting").mkdir(parents=True)
+            (ops_root / "docs" / "knowledge" / "troubleshooting" / "known-errors.yaml").write_text(
+                "errors:\n"
+                "- id: ops-brain-err-01\n"
+                "  symptom: Kerberos ticket failure on Azure Files\n"
+                "  cause: Missing Entra Kerberos SPN\n"
+                "  fix: Enable Cloud Kerberos\n",
+                encoding="utf-8",
+            )
+            (ops_root / "docs" / "knowledge" / "operations.md").write_text(
+                "---\ntitle: AVD Operations Guide\nsummary: Standard operating procedures.\n---\nBody\n",
+                encoding="utf-8",
+            )
+
+            docs = ar.load_docs_from_sources(second_brain_dir=brain_dir)
+            doc_ids = {d["doc_id"] for d in docs}
+            self.assertIn("brain/knowledge/runbooks/recover-host.md", doc_ids)
+            self.assertIn("brain/known-errors/ops-brain-err-01", doc_ids)
+            self.assertIn("brain/docs/knowledge/operations.md", doc_ids)
+
+            idx = ar.BrainIndex(docs=docs)
+            try:
+                self.assertTrue(
+                    any(h["docId"] == "brain/knowledge/runbooks/recover-host.md" for h in idx.search("RDAgentBootLoader"))
+                )
+                self.assertTrue(
+                    any(h["docId"] == "brain/known-errors/ops-brain-err-01" for h in idx.search("Kerberos SPN"))
+                )
+            finally:
+                idx.conn.close()
+
+        # Verify default path in build_brain_index and BuddyState points to avd-ops/brain
+        captured = {}
+
+        def fake_build_sqlite_index(**kwargs):
+            captured["second_brain_dir"] = kwargs["second_brain_dir"]
+            return 1
+
+        with mock.patch.object(build_brain_index, "build_sqlite_index", side_effect=fake_build_sqlite_index):
+            rc = build_brain_index.main([])
+        self.assertEqual(rc, 0)
+        self.assertEqual(captured["second_brain_dir"], ROOT.parent / "avd-ops" / "brain")
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AVD_SECOND_BRAIN_PATH", None)
+            with mock.patch.object(ar, "load_docs_from_sources", return_value=[]) as mock_load:
+                buddy_server.BuddyState(sim_mode=True)
+            self.assertEqual(mock_load.call_args[0][0], ROOT.parent / "avd-ops" / "brain")
+
 
 if __name__ == "__main__":
     unittest.main()
