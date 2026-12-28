@@ -62,6 +62,14 @@ jobs:
         run: python3 scripts/check_adapters.py
       - name: Eval README, spike questions, and per-agent eval cases (spec section 9a)
         run: python3 scripts/check_evals.py
+      - name: AgentOps offline evals and baseline regression gate (evals/baselines/latest.json is human-only refresh)
+        run: |
+          python3 scripts/agentops_eval.py eval run --baseline evals/baselines/latest.json --out-dir "$RUNNER_TEMP/agentops-eval"
+          cat "$RUNNER_TEMP/agentops-eval/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: AgentOps offline release-readiness evidence pack
+        run: |
+          python3 scripts/agentops_eval.py doctor --evidence-pack --out-dir "$RUNNER_TEMP/agentops-evidence"
+          cat "$RUNNER_TEMP/agentops-evidence/evidence.md" >> "$GITHUB_STEP_SUMMARY"
       - name: No write path in a public repo, no default-token PRs, no untrusted credentials (spec section 5b)
         env:
           REPO_PRIVATE: ${{ github.event.repository.private }}
