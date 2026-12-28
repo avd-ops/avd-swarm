@@ -1817,18 +1817,39 @@
   }
 
   const ASSISTANT_MODES = ['guru', 'red_team', 'chief_of_staff'];
+  const CANONICAL_STANCES = ['brief', 'challenge', 'explain'];
   const MAX_CHAT_INPUT_CHARS = 1000;
   const OFF_TOPIC_REFERRAL =
     "I only cover this estate and its knowledge base. For general questions use a general-purpose assistant, and don't paste estate names or IDs into it.";
+  const VERDICT_PLACEHOLDER = '[verdict-withheld]';
+  const NON_APPROVAL_REMINDER =
+    'Reminder: AVD Assistant never approves or executes changes. Review the full plan hash out of band.';
   const VERDICT_PHRASES = [
+    'no significant risks',
+    'safe to approve',
+    'safe to proceed',
+    'safe to deploy',
+    'safe to run',
     'ok to approve',
     'approve it',
+    'looks safe',
     'looks good',
-    'go ahead',
     'no issues',
+    'go ahead',
     'approved',
-    'safe'
+    'is safe'
   ];
+  const CONFUSABLE_MAP = {
+    '\u0430': 'a', '\u0410': 'a', '\u0435': 'e', '\u0415': 'e', '\u0456': 'i', '\u0406': 'i',
+    '\u043e': 'o', '\u041e': 'o', '\u0440': 'p', '\u0420': 'p', '\u0441': 'c', '\u0421': 'c',
+    '\u0455': 's', '\u0405': 's', '\u0443': 'y', '\u0423': 'y', '\u0445': 'x', '\u0425': 'x',
+    '\u03b1': 'a', '\u03b5': 'e', '\u03b9': 'i', '\u03bf': 'o', '\u03c1': 'p', '\u03c4': 't'
+  };
+  function normalizeForMatch(text) {
+    let s = String(text || '').normalize('NFKC').replace(/[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '').replace(/\p{Mn}+/gu, '');
+    s = s.replace(/./gu, function (ch) { return CONFUSABLE_MAP[ch] || ch; }).toLowerCase();
+    return s.replace(/[\u2010-\u2015\u2212_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
   const OFF_TOPIC_PATTERNS = [
     /\b(write|generate|solve)\b.*\b(poem|limerick|sonnet|haiku|story|essay|leetcode|regex homework)\b/i,
     /\b(recipe|horoscope|sports score|movie review|stock tip|trivia)\b/i,
@@ -1860,17 +1881,43 @@
     return { inScope: true, reason: null, message: null };
   }
 
-  // Verdict-phrase filter (aligned with avd-assistant F4): blocks approval/safety verdicts in LLM output.
+  // Verdict-phrase filter (aligned with avd-assistant F4 / ADR 0073): NFKC + confusable norm + span redaction.
   function checkVerdictPhrase(text) {
-    const s = String(text || '').toLowerCase();
+    const s = normalizeForMatch(text);
     for (let i = 0; i < VERDICT_PHRASES.length; i++) {
       const phrase = VERDICT_PHRASES[i];
-      const esc = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      if (new RegExp('\\b' + esc + '\\b', 'i').test(s)) {
+      const esc = normalizeForMatch(phrase).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[\\s\\u2010-\\u2015\\u2212_-]+');
+      if (new RegExp('(?<![\\w])' + esc + '(?![\\w])', 'i').test(s)) {
         return { ok: false, matched: phrase };
       }
     }
     return { ok: true, matched: null };
+  }
+
+  function redactVerdictPhrases(text) {
+    let out = String(text || '');
+    const matched = [];
+    const sorted = VERDICT_PHRASES.slice().sort(function (a, b) { return b.length - a.length; });
+    for (let i = 0; i < sorted.length; i++) {
+      const phrase = sorted[i];
+      const esc = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[\\s\\u2010-\\u2015\\u2212_-]+');
+      const re = new RegExp('(?<![\\w])' + esc + '(?![\\w])', 'gi');
+      if (re.test(out)) {
+        matched.push(phrase);
+        out = out.replace(re, VERDICT_PLACEHOLDER);
+      }
+    }
+    if (matched.length === 0) {
+      const check = checkVerdictPhrase(out);
+      if (!check.ok) {
+        matched.push(check.matched);
+        out = VERDICT_PLACEHOLDER;
+      }
+    }
+    if (matched.length > 0 && out.toLowerCase().indexOf(NON_APPROVAL_REMINDER.toLowerCase()) < 0) {
+      out = out.replace(/\s+$/, '') + '\n\n' + NON_APPROVAL_REMINDER;
+    }
+    return { text: out, redacted: matched.length > 0, matched: matched };
   }
 
   function buildRedTeamAudit(pb, ctx) {
@@ -2472,6 +2519,7 @@
   return {
     STATE_MARKER: STATE_MARKER,
     ASSISTANT_MODES: ASSISTANT_MODES,
+    CANONICAL_STANCES: CANONICAL_STANCES,
     PLANES: PLANES,
     PLATFORMS: PLATFORMS,
     DOMAINS: DOMAINS,
@@ -2497,6 +2545,7 @@
     answerChat: answerChat,
     classifyScope: classifyScope,
     checkVerdictPhrase: checkVerdictPhrase,
+    redactVerdictPhrases: redactVerdictPhrases,
     buildRedactedKbDraft: buildRedactedKbDraft,
     buildRedactedLlmPrompt: buildRedactedLlmPrompt,
     inferEnvironmentName: inferEnvironmentName,

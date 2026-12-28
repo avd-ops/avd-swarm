@@ -58,18 +58,10 @@
 
       <span id="wb-binding-cap" class="wb-cap-pill" title="Binding remaining LLM allowance and Azure budgetGate caps">Cap: $0.25 mode · AZ $20/$150</span>
 
-      <details id="mode-pill-wrap" class="header-mode-pill">
-        <summary class="switch-pill mode-pill" aria-label="Assistant mode: Chief of Staff">
-          <span class="mode-dot" aria-hidden="true"></span>
-          <span class="switch-label"><strong id="mode-pill-text">Chief of Staff</strong></span>
-        </summary>
-        <div class="buddy-dropdown mode-dropdown" role="menu" aria-label="Choose assistant mode">
-          <button type="button" class="menu-item" data-mode="chief_of_staff" aria-pressed="true">Chief of Staff</button>
-          <button type="button" class="menu-item" data-mode="red_team" aria-pressed="false">Red Team</button>
-          <button type="button" class="menu-item" data-mode="guru" aria-pressed="false">Guru</button>
-          <button type="button" class="menu-item" data-mode="buddy" aria-pressed="false">Buddy</button>
-        </div>
-      </details>
+      <span id="stance-pill" class="switch-pill mode-pill" aria-live="polite" title="Retroactive stance selected by deterministic code">
+        <span class="mode-dot" aria-hidden="true"></span>
+        <span class="switch-label"><strong id="stance-pill-text">Brief</strong></span>
+      </span>
 
       <details id="sim-bar" class="header-sim-pill" aria-label="Public demo simulation controls" hidden>
         <summary class="header-pill-btn">Sim</summary>
@@ -566,8 +558,8 @@
     </details>
   </footer>
 
-  <script src="fixtures.js" defer integrity="sha384-B6xjxEzlqne8mfHsMZyXz+j0aZDpKiS2UW537tFs11d/9MWqySHp5Jzn5QM7LiYK"></script>
-  <script src="app.js?v=13" defer integrity="sha384-Kt00TKQbzFqjUVtrrUqgpGLQzmN+1p24Q7qEcwFhepVlilfCFzWeJ6GKwu5PEGfK"></script>
+  <script src="fixtures.js" defer integrity="sha384-gX7x0fcHAlRbm2K2uAr5eTSbkL2AO6twov9Q2wO7JG7D6JayGa0u/BHsghwPB9eH"></script>
+  <script src="app.js?v=13" defer integrity="sha384-yp/x/knBjkdYLXKSTeTJ5IkYHLh8xYl9Ca3UEFeQ+BJfybReDA4FSzV5d9qHoD0D"></script>
   <script src="workbench.js?v=4" defer integrity="sha384-mIIBFrReV+l5UbM2RNrNnfvsWJJsMU2/rAXXqe7DMxwMrZUTmuTIZ2vEcckmERtp"></script>
 </body>
 </html>

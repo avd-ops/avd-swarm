@@ -1,10 +1,10 @@
-# `avd-assistant` — Interactive Assistant & Zero-Token-First Architecture Spec
+# AVD Assistant (`avd-assistant`) — Adaptive Assistant & Zero-Token-First Architecture Spec
 
 > **Personal research project — not for production.** Provided as is, without warranty; not affiliated with the author's employer or Microsoft.
 
-- **Status:** Proposed (2026-11-17) — updated with Fable red-team fixes (`F1`–`F19`).
-- **Supersedes / Evolves:** [`buddy-app.md`](buddy-app.md), [`buddy-voice.md`](buddy-voice.md) (renaming `avd-buddy` → `avd-assistant` and demoting Buddy to one of four interactive modes).
-- **Extended by:** [`workbench-spec.md`](workbench-spec.md) (proposed 2026-12-22 — evolves the mobile chat PWA into the 3-pane **AVD Workbench**).
+- **Status:** Accepted direction (updated 2026-12-28 by `avd-ops` ADR 0073) — previously proposed 2026-11-17 with Fable red-team fixes (`F1`–`F19`).
+- **Supersedes / Evolves:** [`buddy-app.md`](buddy-app.md), [`buddy-voice.md`](buddy-voice.md) (renaming user-facing `avd-buddy` → **AVD Assistant**, Chief of Staff role, and collapsing 4 manual modes into 3 deterministic adaptive stances: `brief`, `challenge`, `explain`).
+- **Extended by:** [`workbench-spec.md`](workbench-spec.md) (evolves the mobile chat PWA into the 3-pane **AVD Workbench**; internal infra paths `buddy/`, `templates/buddy/main.bicep`, `ghcr.io/avd-ops/avd-buddy`, `governance/buddy-voice.yml`, `BUDDY_*` remain frozen per ADR 0055 §1.1 / ADR 0073 §1.1).
 - **Builds on:** [`decisions/0010-avd-buddy-container-app-hosting.md`](decisions/0010-avd-buddy-container-app-hosting.md), [`spend.md`](spend.md), [`redteam.md`](redteam.md).
 
 ---
@@ -26,7 +26,7 @@ Two core shifts drive this redesign:
 - **Live adopter deployment:** Scale-to-zero Azure Container App (`minReplicas: 0`) with Entra ID Easy Auth and GHCR digest-pinned images per [decision 0010](decisions/0010-avd-buddy-container-app-hosting.md).
 - **Icon (Shield + `><` Visor):**
   - Replaces the Clippy-style paperclip mascot in `assets/buddy/avd-buddy-icon.svg` (owner decision recorded in `assets/assistant/REVIEW.md`).
-  - Vector mark (`assets/assistant/avd-assistant-icon.svg`) using `avd-ops` Design System 3.0 tokens (`--brand` `#1ca998`, `--brand-ink` `#0d1015`): the `avd-ops` shield silhouette housing a dark geometric visor with `><` remote-session chevrons as the bot's eyes/prompt.
+  - Vector mark (`assets/assistant/svg/icon-mark-transparent.svg`; chat avatar `assets/assistant/svg/avatar-chat.svg`; folded `remediate/` copy `remediate/site/assets/brand/avd-assistant-icon.svg`) using `avd-ops` Design System 3.0 tokens (`--brand` `#1ca998`, `--brand-ink` `#0d1015`): the `avd-ops` shield silhouette housing a dark geometric visor with `><` remote-session chevrons as the bot's eyes/prompt.
   - Built into the full PWA icon set (`192`, `512`, `maskable-512`, `monochrome-512`, `apple-touch-icon` `180`, `favicon.svg`, `favicon-32.png`, `avatar.svg`).
 
 ---
@@ -57,7 +57,7 @@ The operator selects a mode in the **composer bar** (default: **Chief of Staff**
 
 ### Mode & Verdict Guardrails
 - **Code-enforced `aside` drop (`F16`):** Before `voice_check.check_reply` runs, the server deletes `aside` unless `mode == "buddy"`, logging any drop by finding name.
-- **Verdict-phrase filter (`F4`):** A protected list in `governance/assistant-voice.yml` (`safe`, `approved`, `approve it`, `ok to approve`, `no issues`, `looks good`, `go ahead`) withholds any matching Stage 3 output across all modes.
+- **Verdict-phrase filter (`F4`):** A protected list in `governance/buddy-voice.yml` (narrowed from standalone `"safe"` to `"safe to approve"`, `"safe to proceed"`, `"safe to run"`, `"safe to deploy"`, `"is safe"`, `"looks safe"`, alongside `"approved"`, `"approve it"`, `"ok to approve"`, `"no issues"`, `"no significant risks"`, `"looks good"`, `"go ahead"`) applies NFKC + confusable normalization and span redaction (`[verdict-withheld]` + non-approval reminder) across all stances.
 - **Mixed-mode history (`F14`):** Window entries are tagged with `mode`; Stage 3 receives rendered answers prefixed by mode name, and protected voice instructions specify that prior Red Team entries are questions, not evidence.
 
 ---
@@ -112,4 +112,4 @@ Invoked **only** when:
 - **Kill Switch & Retention (`F15`, `F17`, `F18`):**
   - At `halt-all`, remove the stale static-host notice from `buddy-app.md` §3; the app shows *"avd-assistant can't reach its service"* and switches to the offline view (never served from the public demo origin).
   - Server-side turn/history store enforces **90-day retention** and a per-operator size cap, covered by the leak test.
-  - False-positive stress phrases (`"scroll down"`, `"help me understand"`, `"I lost the link"`) can be added to `stress_exceptions` in `governance/assistant-voice.yml` by PR after the first sample read.
+  - False-positive stress phrases (`"scroll down"`, `"help me understand"`, `"I lost the link"`) can be added to `stress_exceptions` in `governance/buddy-voice.yml` by PR after the first sample read.

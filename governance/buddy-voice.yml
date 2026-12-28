@@ -1,5 +1,5 @@
-# avd-buddy's voice settings (docs/buddy-voice.md). Protected: no agent can loosen them.
-# Read by scripts/voice_check.py, which decides the mode in code and checks every reply.
+# AVD Assistant voice settings (docs/buddy-voice.md, ADR 0073). Protected: no agent can loosen them.
+# Read by scripts/voice_check.py, which decides the safety mode and stance in code and checks every reply.
 
 # Hard steady: never any levity, even if the operator invites it.
 hard_steady_events:
@@ -20,12 +20,12 @@ soft_steady_events:
   - judge-degraded
 
 # Operator words that make a turn soft steady. Matched as whole words, case-insensitive.
-stress_words: [urgent, asap, down, outage, broken, panic, scared, stuck, help, prod, production, emergency, deadline, worried, lost, deleted]
+stress_words: [urgent, asap, down, outage, broken, panic, scared, stuck, help, prod, production, emergency, deadline, worried, lost, deleted, error, fail, incident, breach, alert, quarantine, denied, "0x0000052e", "0xc0000022"]
 
 # Operator words that invite levity in a soft steady turn.
 levity_invites: [lol, haha, joke, funny, "make me laugh", "cheer me up"]
 
-# The aside: one optional line of wit, shown only in light mode or an invited soft steady turn.
+# The aside: one optional line of wit, locked to light calm-register turns only (ADR 0073).
 aside:
   max_chars: 140
   min_replies_between: 2          # at most one aside in every three replies
@@ -49,25 +49,36 @@ banned_terms:
 # The aside never carries a fact: no digits, links, code, IDs or names from the estate.
 aside_forbidden_patterns:
   digits: '\d'
-  link: 'https?://|www\.'
+  link: '(?i)(?:https?://|www\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|dev|app|gov|us|mil|edu|cloud|azure|local|internal)\b)'
   code: '`'
   emoticon: '(^|\s)[:;=]-?[()DPp]($|\s|[.!?,])'
-  resource_id: '/subscriptions/'
-  guid: '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-'
+  resource_id: '(?i)/subscriptions/'
+  guid: '(?i)(?:[0-9a-f]{8}-[0-9a-f]{4}-|\b[0-9a-f]{32}\b)'
 
-# Interactive assistant modes (docs/assistant-spec.md section 4, F16).
-# Only `buddy` may emit an aside; all other modes drop `aside` in code before voice_check runs.
-assistant_modes:
-  - chief_of_staff
-  - red_team
-  - guru
-  - buddy
+# Adaptive task stances (docs/assistant-spec.md, ADR 0073).
+# Routine `brief` and `explain` turns allow `light` dry-wit asides; `challenge` forces hard-steady.
+stances:
+  - brief
+  - challenge
+  - explain
 
-# Verdict phrases withheld in Stage 3 output across all modes (docs/assistant-spec.md section 4, F4).
-# Whole words / phrases, case-insensitive.
+# Legacy manual mode aliases retained strictly for backward compatibility (append-only evals v21-v24).
+legacy_mode_aliases:
+  chief_of_staff: brief
+  red_team: challenge
+  guru: explain
+  buddy: brief
+
+# Verdict phrases withheld in Stage 3 output across all stances (docs/assistant-spec.md section 4, F4).
+# Narrowed from standalone "safe" so "Safe first step" / "Safe next step" never collide (ADR 0073).
+# Whole words / phrases, case-insensitive, matched after NFKC + confusable normalization.
 verdict_phrases:
-  - "safe"
   - "safe to approve"
+  - "safe to proceed"
+  - "safe to run"
+  - "safe to deploy"
+  - "is safe"
+  - "looks safe"
   - "approved"
   - "approve it"
   - "ok to approve"

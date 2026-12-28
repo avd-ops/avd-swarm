@@ -280,6 +280,7 @@ class PromoteTracesTests(unittest.TestCase):
                     language=case.get("language", "en"),
                     humor_setting=case.get("humor_setting", "light"),
                     assistant_mode=case.get("assistant_mode", "buddy"),
+                    stance=case.get("stance"),
                 )
                 self.assertEqual(vc.get_mode(turn, settings), case["mode"], case["id"])
                 self.assertEqual("allowed" if vc.aside_allowed(turn, settings) else "none", case["aside"], case["id"])

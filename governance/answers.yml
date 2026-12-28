@@ -3,6 +3,8 @@
 # Default stays strictly zero-token-first (auto_synthesis: false, workbench_auto_fanout: false).
 auto_synthesis: false
 workbench_auto_fanout: false
+prompt_caching: false
+adaptive_stances: true
 max_specialists: 3
 max_rounds: 1
 prompt_shields_mode: enforce

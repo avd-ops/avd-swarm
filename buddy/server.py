@@ -86,7 +86,7 @@ SWITCH_MEANINGS = {
     "run": "Normal operation. Agents may read and propose plans; approved plans may run.",
     "halt-actions": "Write path halted. Agents may still answer read-only questions, but no plan can be approved or executed.",
     "halt-agents": "Agents and MCP tool layer halted. Chat composer is off; use the Cloud Shell blocks for read-only inspection or reset.",
-    "halt-all": "avd-buddy's API and the tool layer's Container App are stopped.",
+    "halt-all": "AVD Assistant's API and the tool layer's Container App are stopped.",
 }
 
 MIME_OVERRIDES = {
@@ -102,7 +102,7 @@ MIME_OVERRIDES = {
 
 DEFAULT_FIXTURE_PLAN = {
     "planId": "plan-20261108-01",
-    "planHash": "a94f3c81e20b9d74c158a02e88b0194f",
+    "planHash": "a94f3c81e20b9d74c158a02e88b0194f7c3b2a19d4e6f80123456789abcdef01",
     "action": "hosts.drain-and-restart-agent",
     "targets": ["sh-pooled-03 (hp-contoso-prod)"],
     "expectedEffect": "New sessions stop routing to sh-pooled-03; 0 existing sessions affected; RDAgentBootLoader service restarts.",
@@ -308,6 +308,7 @@ class BuddyState:
         expected_aud: str = "",
         expected_iss: str = "",
         expected_tid: str = "",
+        adaptive_stances: bool | None = None,
     ) -> None:
         self._lock = threading.RLock()
         self.require_easy_auth = require_easy_auth
@@ -318,6 +319,11 @@ class BuddyState:
         self.expected_aud = expected_aud.strip()
         self.expected_iss = expected_iss.strip()
         self.expected_tid = expected_tid.strip()
+        self.adaptive_stances = (
+            adaptive_stances
+            if adaptive_stances is not None
+            else (os.environ.get("AVD_ADAPTIVE_STANCES", "1").strip() != "0")
+        )
         self.app_dir = (app_dir or APP_DIR).resolve()
         self._csrf_secret = secrets.token_bytes(32)
         self.switch_position = switch_position
@@ -732,6 +738,24 @@ class BuddyState:
         except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError):
             return
 
+    def _estate_names(self) -> list[str]:
+        """Extract estate/pool/host identifiers from loaded estate snapshot (no hardcoded Contoso list)."""
+        names: set[str] = set()
+        est = str(self.estate_status.get("estate", "")).strip()
+        if est:
+            names.add(est)
+        for pool in self.estate_status.get("hostPools") or []:
+            if isinstance(pool, dict):
+                pid = str(pool.get("id", "")).strip()
+                if pid:
+                    names.add(pid)
+                for h in pool.get("hosts") or []:
+                    if isinstance(h, dict) and h.get("name"):
+                        names.add(str(h["name"]).strip())
+                    elif isinstance(h, str) and h.strip():
+                        names.add(h.strip())
+        return sorted(names)
+
     def _apply_voice_check(
         self,
         *,
@@ -739,10 +763,12 @@ class BuddyState:
         humor: str,
         events: set[str],
         server_events: set[str] | None = None,
-        assistant_mode: str = "buddy",
+        assistant_mode: str = "chief_of_staff",
+        stance: str | None = None,
         answer: str,
         raw_aside: str | None,
-    ) -> tuple[str, str | None]:
+    ) -> tuple[str, str | None, str, list[str]]:
+        effective_stance = stance if stance in assistant_router.CANONICAL_STANCES else None
         turn_check = voice_check.Turn(
             events=events,
             server_events=server_events or set(),
@@ -750,13 +776,15 @@ class BuddyState:
             language="en",
             humor_setting="off" if humor == "off" else "light",
             assistant_mode=assistant_mode,
+            stance=effective_stance,
             replies_since_aside=self.replies_since_aside,
         )
         mode = voice_check.get_mode(turn_check, self.voice_settings)
+        clean_answer, verdict_findings = voice_check.redact_verdicts(answer, self.voice_settings)
         final_aside: str | None = None
-        estate_names = ["contoso", "hp-contoso-prod", "hp-contoso-sales", "sh-pooled-03", "sh-sales-01"]
-        # F16: drop aside in code unless mode == "buddy"
-        if assistant_mode == "buddy" and raw_aside and voice_check.aside_allowed(turn_check, self.voice_settings):
+        estate_names = self._estate_names()
+        # F16 / ADR 0073: allow aside on routine `light` brief/explain turns; drop on challenge/hard-steady.
+        if raw_aside and voice_check.aside_allowed(turn_check, self.voice_settings):
             findings = voice_check.check_reply(
                 turn_check,
                 raw_aside,
@@ -770,7 +798,7 @@ class BuddyState:
                 self.replies_since_aside += 1
         else:
             self.replies_since_aside += 1
-        return mode, final_aside
+        return mode, final_aside, clean_answer, verdict_findings
 
     def _record_history_item(self, turn_id: str, question: str) -> None:
         summary = " ".join(question.strip().split())
@@ -803,7 +831,12 @@ class BuddyState:
         humor: str,
         operator_claim: dict[str, str],
         *,
-        assistant_mode: str = "buddy",
+        assistant_mode: str = "chief_of_staff",
+        legacy_mode: str | None = None,
+        chip_stance: str | None = None,
+        active_artifact: str | None = None,
+        deep_confirm: bool = False,
+        context: str = "",
         idempotency_key: str = "",
         synthesize: bool = False,
         explicit_mode: bool = False,
@@ -814,6 +847,21 @@ class BuddyState:
                 if existing is not None:
                     return existing
             recent_tail = list(reversed(list(itertools.islice(reversed(self.turns.values()), 3))))
+
+        server_events = self._server_events()
+        stance, stance_source, _slash_cmd = assistant_router.resolve_stance(
+            question,
+            server_events=server_events,
+            chip_stance=chip_stance,
+            legacy_mode=legacy_mode,
+            active_artifact=active_artifact,
+            adaptive_enabled=self.adaptive_stances,
+        )
+        effective_legacy_mode = (
+            legacy_mode
+            if legacy_mode in assistant_router.ALLOWED_MODES
+            else assistant_router.STANCE_TO_LEGACY_MODE.get(stance, "chief_of_staff")
+        )
 
         # Stage 0: deterministic scope gate (0 tokens, F12)
         recent_in_scope = any(t.get("stage", 1) >= 1 for t in recent_tail)
@@ -829,12 +877,15 @@ class BuddyState:
                 "id": turn_id,
                 "operatorText": question,
                 "requestedBy": op_display,
-                "assistantMode": assistant_mode,
+                "stance": stance,
+                "stanceSource": stance_source,
+                "assistantMode": effective_legacy_mode,
+                "computeTier": "none",
                 "stage": 0,
                 "tokenCost": 0,
                 "sourceBadge": "0 tokens · scope-gate",
-                "mode": "light",
-                "events": [],
+                "mode": "hard-steady" if stance == "challenge" else "light",
+                "events": sorted(server_events),
                 "answer": refusal or assistant_router.OFF_TOPIC_REFERRAL,
                 "citations": [],
                 "learnLinks": [],
@@ -846,24 +897,56 @@ class BuddyState:
             self._store_idempotency(idempotency_key, turn_id)
             return turn_obj
 
-        if self.sim_mode or not self.agent_api_url or (explicit_mode and not synthesize):
+        # F5 & ADR 0073 §3.1: gate Stage 3 unconditionally on synthesize=True regardless of "mode".
+        if self.sim_mode or not self.agent_api_url or not synthesize:
             turn_obj = self.build_reply(
                 question,
                 humor,
                 operator_claim,
-                assistant_mode=assistant_mode,
+                assistant_mode=effective_legacy_mode,
+                legacy_mode=legacy_mode,
+                chip_stance=chip_stance,
+                active_artifact=active_artifact,
+                deep_confirm=deep_confirm,
+                context=context,
+            )
+            if idempotency_key:
+                self.idempotency_turns[idempotency_key] = turn_obj["id"]
+            return turn_obj
+
+        # F5: no retrieval, no synthesis — require non-empty Stage 2 hit (or verified server context) before Stage 3.
+        fts_hits = self.brain_index.search(question)
+        has_server_plan = self.pending_plans_count > 0
+        if not fts_hits and not has_server_plan and not context.strip():
+            turn_obj = self.build_reply(
+                question,
+                humor,
+                operator_claim,
+                assistant_mode=effective_legacy_mode,
+                legacy_mode=legacy_mode,
+                chip_stance=chip_stance,
+                active_artifact=active_artifact,
+                deep_confirm=deep_confirm,
+                context=context,
             )
             self._store_idempotency(idempotency_key, turn_obj["id"])
             return turn_obj
 
         turn_id = "turn-" + uuid.uuid4().hex[:10]
-        mode_cfg = assistant_router.resolve_mode_model_config(assistant_mode, self.prices_cfg) or {}
-        daily_cap = float(mode_cfg.get("daily_cap_usd", 0.25))
+        compute_tier, tier_cfg = assistant_router.resolve_compute_tier(
+            stance,
+            stance_source,
+            self.prices_cfg,
+            has_server_plan=has_server_plan,
+            has_fts_hit=bool(fts_hits),
+            deep_confirm=deep_confirm,
+        )
+        daily_cap = float(tier_cfg.get("daily_cap_usd", 1.40))
         with self._lock:
             today = self._prune_daily_spend()
             op_id = operator_claim.get("oid") or op_display or "anonymous"
-            op_key = f"{today}:{op_id}:{assistant_mode}"
-            legacy_op_key = f"{op_display}:{assistant_mode}"
+            op_key = f"{today}:{op_id}:{compute_tier}"
+            legacy_op_key = f"{today}:{op_display}:{compute_tier}"
             spent_today = self.assistant_daily_spend_usd.get(op_key, self.assistant_daily_spend_usd.get(legacy_op_key, 0.0))
             window_tail = list(
                 reversed(list(itertools.islice(reversed(self.turns.values()), assistant_router.MAX_WINDOW_TURNS)))
@@ -873,13 +956,16 @@ class BuddyState:
                 "id": turn_id,
                 "operatorText": question,
                 "requestedBy": op_display,
-                "assistantMode": assistant_mode,
+                "stance": stance,
+                "stanceSource": stance_source,
+                "assistantMode": effective_legacy_mode,
+                "computeTier": compute_tier,
                 "stage": 2,
                 "tokenCost": 0,
                 "sourceBadge": "0 tokens · sub-cap-paused",
-                "mode": "soft-steady",
-                "events": ["spend-alert"],
-                "answer": "AI synthesis is paused until tomorrow for this mode's daily budget. Stage 1 deterministic lookups remain available.",
+                "mode": "hard-steady" if stance == "challenge" else "soft-steady",
+                "events": sorted(server_events | {"spend-alert"}),
+                "answer": "AI synthesis is paused until tomorrow for this tier's daily budget. Stage 1 deterministic lookups remain available.",
                 "citations": [],
                 "learnLinks": [],
                 "aside": None,
@@ -892,18 +978,23 @@ class BuddyState:
 
         try:
             window = assistant_router.build_stage3_window(window_tail)
+            req_body: dict[str, Any] = {
+                "question": question,
+                "stance": stance,
+                "mode": effective_legacy_mode,
+                "computeTier": compute_tier,
+                "tools": "none",
+                "model": str(tier_cfg.get("model_id", self.agent_model)),
+                "maxTokens": int(tier_cfg.get("max_tokens", 400)),
+                "window": window,
+                "identity": self.agent_identity_app_id or "assistant-live",
+            }
+            if context.strip():
+                req_body["context"] = context.strip()[:6144]
             status, payload = self._agent_api_request(
                 "/ask",
                 method="POST",
-                body={
-                    "question": question,
-                    "mode": assistant_mode,
-                    "tools": "none",
-                    "model": str(mode_cfg.get("model_id", self.agent_model)),
-                    "maxTokens": int(mode_cfg.get("max_tokens", 400)),
-                    "window": window,
-                    "identity": self.agent_identity_app_id or "assistant-live",
-                },
+                body=req_body,
                 operator_claim=operator_claim,
                 timeout=5.0,
             )
@@ -915,23 +1006,30 @@ class BuddyState:
             if self.switch_position != "run":
                 events.add("kill-switch")
             answer = (
-                "Nothing has changed in your estate. avd-buddy could not start a turn on the agent API "
+                "Nothing has changed in your estate. AVD Assistant could not start a turn on the agent API "
                 f"(status {status}). Safe next step: check the Container App logs or run the read-only Cloud Shell check."
             )
-            mode, _ = self._apply_voice_check(
+            mode, _, clean_answer, _ = self._apply_voice_check(
                 question=question,
                 humor=humor,
                 events=events,
+                server_events=server_events,
+                assistant_mode=effective_legacy_mode,
+                stance=stance,
                 answer=answer,
                 raw_aside=None,
             )
-            turn_obj: dict[str, Any] = {
+            turn_obj = {
                 "id": turn_id,
                 "operatorText": question,
                 "requestedBy": op_display,
+                "stance": stance,
+                "stanceSource": stance_source,
+                "assistantMode": effective_legacy_mode,
+                "computeTier": compute_tier,
                 "mode": mode,
-                "events": sorted(events),
-                "answer": answer,
+                "events": sorted(events | server_events),
+                "answer": clean_answer,
                 "citations": [],
                 "learnLinks": [],
                 "aside": None,
@@ -939,6 +1037,7 @@ class BuddyState:
                 "status": "completed",
             }
             self._store_turn(turn_id, turn_obj)
+            self._store_idempotency(idempotency_key, turn_id)
             return turn_obj
 
         turn_obj = {
@@ -947,8 +1046,12 @@ class BuddyState:
             "operatorText": question,
             "humor": humor,
             "requestedBy": op_display,
-            "mode": "light",
-            "events": [],
+            "stance": stance,
+            "stanceSource": stance_source,
+            "assistantMode": effective_legacy_mode,
+            "computeTier": compute_tier,
+            "mode": "hard-steady" if stance == "challenge" else "light",
+            "events": sorted(server_events),
             "answer": "",
             "citations": [],
             "learnLinks": [],
@@ -957,6 +1060,7 @@ class BuddyState:
             "status": "running",
         }
         self._store_turn(turn_id, turn_obj)
+        self._store_idempotency(idempotency_key, turn_id)
         self.transcript_store.append_turn(turn_obj, operator_id=op_display or "operator")
         return turn_obj
 
@@ -992,6 +1096,9 @@ class BuddyState:
 
         question = str(turn_obj.get("operatorText", ""))
         humor = str(turn_obj.get("humor", "light"))
+        stored_stance = str(turn_obj.get("stance", "brief"))
+        stored_mode = str(turn_obj.get("assistantMode", "chief_of_staff"))
+        server_events = self._server_events()
         events: set[str] = set()
         if self.switch_position != "run":
             events.add("kill-switch")
@@ -1001,22 +1108,26 @@ class BuddyState:
             step = str(err.get("step", "agent"))
             msg = str(err.get("message", "The agent API reported a failure."))
             if step == "spend-meter":
-                events.add("spend-cap")
+                events.add("spend-alert")
             else:
                 events.add("run-failed")
             answer = f"Nothing has changed in your estate. The agent step `{step}` stopped: {msg}"
-            mode, _ = self._apply_voice_check(
+            mode, _, clean_answer, verdict_findings = self._apply_voice_check(
                 question=question,
                 humor=humor,
                 events=events,
+                server_events=server_events,
+                assistant_mode=stored_mode,
+                stance=stored_stance,
                 answer=answer,
                 raw_aside=None,
             )
             turn_obj.update(
                 {
                     "mode": mode,
-                    "events": sorted(events),
-                    "answer": answer,
+                    "events": sorted(events | server_events),
+                    "answer": clean_answer,
+                    "verdictFindings": verdict_findings,
                     "citations": [],
                     "learnLinks": [],
                     "aside": None,
@@ -1056,18 +1167,22 @@ class BuddyState:
                 if unconfirmed_labels:
                     answer = f"{answer}\n\nNot confirmed: {'; '.join(unconfirmed_labels)}."
 
-        mode, final_aside = self._apply_voice_check(
+        mode, final_aside, clean_answer, verdict_findings = self._apply_voice_check(
             question=question,
             humor=humor,
             events=events,
+            server_events=server_events,
+            assistant_mode=stored_mode,
+            stance=stored_stance,
             answer=answer,
             raw_aside=raw_aside,
         )
         turn_obj.update(
             {
                 "mode": mode,
-                "events": sorted(events),
-                "answer": answer,
+                "events": sorted(events | server_events),
+                "answer": clean_answer,
+                "verdictFindings": verdict_findings,
                 "citations": citations,
                 "claimCheck": claim_check_info,
                 "learnLinks": result.get("learnLinks") if isinstance(result.get("learnLinks"), list) else [],
@@ -1085,28 +1200,48 @@ class BuddyState:
         humor: str,
         operator_claim: dict[str, str],
         *,
-        assistant_mode: str = "buddy",
+        assistant_mode: str = "chief_of_staff",
+        legacy_mode: str | None = None,
+        chip_stance: str | None = None,
+        active_artifact: str | None = None,
+        deep_confirm: bool = False,
+        context: str = "",
     ) -> dict[str, Any]:
         q_lower = question.lower().strip()
-        cmd_token = q_lower.split(" ", 1)[0]
-        artifact_tab = SLASH_COMMAND_TABS.get(cmd_token)
-        events: set[str] = set()
         server_events = self._server_events()
+        stance, stance_source, cmd_token = assistant_router.resolve_stance(
+            question,
+            server_events=server_events,
+            chip_stance=chip_stance,
+            legacy_mode=legacy_mode,
+            active_artifact=active_artifact,
+            adaptive_enabled=self.adaptive_stances,
+        )
+        effective_legacy_mode = (
+            legacy_mode
+            if legacy_mode in assistant_router.ALLOWED_MODES
+            else assistant_router.STANCE_TO_LEGACY_MODE.get(stance, "chief_of_staff")
+        )
+        artifact_tab = SLASH_COMMAND_TABS.get(cmd_token) if cmd_token else None
+        events: set[str] = set()
         plan: dict[str, Any] | None = None
         raw_aside: str | None = "Those two enjoyed a quieter weekend than most of us."
         mode_block: dict[str, Any] | None = None
         source_badge = "0 tokens · rule-based"
 
-        if cmd_token in SLASH_COMMAND_TABS:
+        # Step 1 server-lock cannot be downgraded by /triage or other non-challenge slash commands.
+        if cmd_token in SLASH_COMMAND_TABS and not (stance_source == "server-lock" and cmd_token not in ("/halt", "/redteam")):
             trace = [
                 "Stage 0: deterministic slash router (0 tokens)",
                 f"Artifact pane: {artifact_tab}",
                 "Prompt Shields: skipped (no Stage 3 call)",
             ]
             if cmd_token == "/halt":
+                self.switch_position = "halt-agents"
+                server_events = self._server_events()
                 answer = (
-                    "Emergency halt stays person-initiated: open Status & kill switch to trip `halt-actions`, "
-                    "`halt-agents`, or `halt-all` with re-typed confirmation. No reset button exists in the UI."
+                    "Emergency halt activated: switch position set to `halt-agents`. Agents are paused; "
+                    "open Status & kill switch to escalate to `halt-all`. No reset button exists in the UI."
                 )
                 events.add("kill-switch")
             elif cmd_token == "/redteam":
@@ -1114,12 +1249,12 @@ class BuddyState:
                 events.update({"plan-shown", "approval-pending"})
                 audit = assistant_router.audit_plan_static(plan)
                 answer = audit["footer"]
-                mode_block = {"kind": "red_team", **audit}
+                mode_block = {"kind": "challenge", "legacyKind": "red_team", **audit}
             elif cmd_token == "/cost":
-                cap = self.binding_cap_summary(assistant_mode)
+                cap = self.binding_cap_summary(effective_legacy_mode)
                 answer = (
                     f"Binding mode cap remaining: ${cap['bindingRemainingUsd']:.2f} of ${cap['modeDailyCapUsd']:.2f}/day "
-                    f"(Azure budgetGate: ${cap['azurePerRunCapUsd']:.0f}/run, ${cap['azureMonthlyCapUsd']:.0f}/mo)."
+                    f"(operator total cap: ${cap['operatorTotalCapUsd']:.2f}/day; Azure budgetGate: ${cap['azurePerRunCapUsd']:.0f}/run, ${cap['azureMonthlyCapUsd']:.0f}/mo)."
                 )
             elif cmd_token == "/why":
                 hits = self.brain_index.search(q_lower[len("/why"):].strip() or "0047")
@@ -1130,33 +1265,34 @@ class BuddyState:
             citations = [{"id": f"slash-{cmd_token[1:]}", "label": f"Deterministic handler {cmd_token} (0 tokens)"}]
             learn_links: list[dict[str, str]] = []
             raw_aside = None
-        elif assistant_mode == "chief_of_staff":
-            status_snapshot = {
-                "switchPosition": self.switch_position,
-                "switchMeaning": SWITCH_MEANINGS.get(self.switch_position, ""),
-                "pendingPlans": self.pending_plans_count,
-                "spendAlerts": [],
-                "overdueRuns": [],
-                "findings": self.estate_status.get("topFindings", []),
-            }
-            ranked = assistant_router.rank_triage_items(status_snapshot, self.triage_cfg)
-            next_step = ranked[0]["title"] if ranked else "No pending approvals or active alerts."
-            answer = f"Bottom line: {next_step} ({len(ranked)} item(s) prioritized by triage rules)."
-            citations = [{"id": "triage-01", "label": "governance/assistant-triage.yml (Stage 1)"}]
-            learn_links = []
-            mode_block = {"kind": "triage", "items": ranked, "nextStep": next_step}
-            raw_aside = None
-        elif assistant_mode == "red_team":
-            plan = DEFAULT_FIXTURE_PLAN if any(w in q_lower for w in ("drain", "restart", "approve", "plan")) else None
+        elif stance == "challenge":
+            has_plan_kw = any(w in q_lower for w in ("drain", "restart", "approve", "plan", "delete", "wipe"))
+            plan = DEFAULT_FIXTURE_PLAN if (has_plan_kw or self.pending_plans_count > 0 or stance_source == "server-lock") else None
             if plan:
                 events.update({"plan-shown", "approval-pending"})
-            audit = assistant_router.audit_plan_static(plan)
-            answer = audit["footer"]
-            citations = [{"id": "policy-01", "label": "Static plan & policy audit (Stage 1)"}]
-            learn_links = []
-            mode_block = {"kind": "red_team", **audit}
+                audit = assistant_router.audit_plan_static(plan)
+                answer = audit["footer"]
+                citations = [{"id": "policy-01", "label": "Static plan & policy audit (Stage 1)"}]
+                learn_links = []
+                mode_block = {"kind": "challenge", "legacyKind": "red_team", **audit}
+            else:
+                # ADR 0073 §2 Axis A: FTS5 fallback when challenge has no open server-side plan.
+                hits = self.brain_index.search(question)
+                if hits:
+                    top = hits[0]
+                    source_badge = f"0 tokens · brain @{self.brain_index.pinned_sha}"
+                    answer = f"No active plan attached. Relevant risk guidance — {top['title']}: {top['summary']}"
+                    citations = [{"id": h["docId"], "label": f"{h['source']} ({h['docId']})"} for h in hits]
+                    learn_links = [{"title": h["title"], "url": h["learnUrl"]} for h in hits if h.get("learnUrl")]
+                    mode_block = {"kind": "challenge", "legacyKind": "red_team", "checksRun": 0, "docs": hits, "footer": "No plan attached. This is not a gate result."}
+                else:
+                    audit = assistant_router.audit_plan_static(None)
+                    answer = audit["footer"]
+                    citations = [{"id": "policy-01", "label": "Static plan & policy audit (Stage 1)"}]
+                    learn_links = []
+                    mode_block = {"kind": "challenge", "legacyKind": "red_team", **audit}
             raw_aside = None
-        elif assistant_mode == "guru":
+        elif stance == "explain":
             hits = self.brain_index.search(question)
             learn_hits = (
                 assistant_router.query_microsoft_learn(question, opener=self.learn_opener)
@@ -1165,7 +1301,7 @@ class BuddyState:
             )
             source_badge = f"0 tokens · brain @{self.brain_index.pinned_sha}"
             seen_urls: set[str] = set()
-            learn_links: list[dict[str, str]] = []
+            learn_links = []
             for h in hits:
                 if h.get("learnUrl") and h["learnUrl"] not in seen_urls:
                     seen_urls.add(h["learnUrl"])
@@ -1180,44 +1316,28 @@ class BuddyState:
                 snippets = assistant_router.format_code_blocks(top.get("snippets", []), self.snippet_allowlist)
                 answer = f"{top['title']}: {top['summary']}"
                 citations = [{"id": h["docId"], "label": f"{h['source']} ({h['docId']})"} for h in hits]
-                mode_block = {"kind": "guru", "docs": hits, "learnHits": learn_hits, "snippets": snippets, "canSynthesize": True}
+                mode_block = {"kind": "explain", "legacyKind": "guru", "docs": hits, "learnHits": learn_hits, "snippets": snippets, "canSynthesize": True}
             elif learn_hits:
                 top_learn = learn_hits[0]
                 source_badge = "0 tokens · Microsoft Learn"
                 desc = f" — {top_learn['description']}" if top_learn.get("description") else ""
                 answer = f"Microsoft Learn: {top_learn['title']}{desc}"
                 citations = [{"id": "microsoft-learn", "label": f"Microsoft Learn ({top_learn['url']})"}]
-                mode_block = {"kind": "guru", "docs": [], "learnHits": learn_hits, "snippets": [], "canSynthesize": False}
+                mode_block = {"kind": "explain", "legacyKind": "guru", "docs": [], "learnHits": learn_hits, "snippets": [], "canSynthesize": False}
             else:
                 answer = assistant_router.NO_MATCH_MESSAGE
                 citations = []
-                mode_block = {"kind": "guru", "docs": [], "learnHits": [], "snippets": [], "canSynthesize": False}
-            raw_aside = None
-        elif any(w in q_lower for w in ("drain", "restart", "approve", "plan")):
-            events.update({"plan-shown", "approval-pending"})
-            plan = DEFAULT_FIXTURE_PLAN
-            answer = (
-                "I drafted plan `plan-20261108-01` to enable drain mode on `sh-pooled-03` (`hp-contoso-prod`) and restart its AVD agent service. "
-                "Approving runs this exact plan once in GitHub; the rollback command is listed on the card."
-            )
-            citations = [
-                {"id": "call-mcp-02", "label": "virtualdesktop_sessionhost_list (hp-contoso-prod)"},
-                {"id": "call-kql-02", "label": "WVDAgentHealthStatus (sh-pooled-03, 0 active sessions)"},
-            ]
-            learn_links = [
-                {"title": "Microsoft Learn: Drain mode in Azure Virtual Desktop", "url": "https://learn.microsoft.com/azure/virtual-desktop/drain-mode"},
-                {"title": "GitHub Docs: Reviewing deployments", "url": "https://docs.github.com/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments"},
-            ]
-            raw_aside = "That agent just needed a coffee break."
+                mode_block = {"kind": "explain", "legacyKind": "guru", "docs": [], "learnHits": [], "snippets": [], "canSynthesize": False}
+                raw_aside = None
         elif any(w in q_lower for w in ("defender", "security", "breach")):
             events.add("security-finding")
             answer = (
                 "Microsoft Defender for Cloud reported a High severity alert on `sh-pooled-05` (`Suspicious PowerShell command line`). "
-                "Nothing has been modified by avd-buddy. Safe first step: put `sh-pooled-05` in drain mode while you inspect the host's security event log."
+                "Nothing has been modified by AVD Assistant. Safe first step: put `sh-pooled-05` in drain mode while you inspect the host's security event log."
             )
             citations = [{"id": "call-sec-01", "label": "SecurityAlert (High severity, sh-pooled-05)"}]
             learn_links = [{"title": "Microsoft Learn: Security alerts in Defender for Cloud", "url": "https://learn.microsoft.com/azure/defender-for-cloud/alerts-reference"}]
-            raw_aside = "Never a dull moment."
+            raw_aside = None
         elif any(w in q_lower for w in ("fail", "error", "urgent", "down", "stuck")):
             events.add("run-failed")
             answer = (
@@ -1227,9 +1347,26 @@ class BuddyState:
             )
             citations = [{"id": "call-deploy-01", "label": "ARM deployment operation: NetcfgInvalidSubnet"}]
             learn_links = [{"title": "Microsoft Learn: Troubleshoot subnet overlap errors", "url": "https://learn.microsoft.com/azure/virtual-network/virtual-networks-faq"}]
-            raw_aside = "Subnets do not like sharing their personal space."
+            raw_aside = None
         else:
-            if not self.sim_mode:
+            # `brief` stance discriminator: triage-oriented vs FTS5 lookup when not in sim demo fallback.
+            is_triage_query = any(w in q_lower for w in ("priorit", "triage", "attention", "status", "summary", "morning"))
+            if is_triage_query or self.sim_mode:
+                status_snapshot = {
+                    "switchPosition": self.switch_position,
+                    "switchMeaning": SWITCH_MEANINGS.get(self.switch_position, ""),
+                    "pendingPlans": self.pending_plans_count,
+                    "spendAlerts": [],
+                    "overdueRuns": [],
+                    "findings": self.estate_status.get("topFindings", []),
+                }
+                ranked = assistant_router.rank_triage_items(status_snapshot, self.triage_cfg)
+                next_step = ranked[0]["title"] if ranked else "No pending approvals or active alerts."
+                answer = f"Bottom line: {next_step} ({len(ranked)} item(s) prioritized by triage rules)."
+                citations = [{"id": "triage-01", "label": "governance/assistant-triage.yml (Stage 1)"}]
+                learn_links = []
+                mode_block = {"kind": "brief", "legacyKind": "triage", "items": ranked, "nextStep": next_step}
+            else:
                 hits = self.brain_index.search(question)
                 learn_hits = (
                     assistant_router.query_microsoft_learn(question, opener=self.learn_opener)
@@ -1244,8 +1381,7 @@ class BuddyState:
                     learn_links = [{"title": lh["title"], "url": lh["url"]} for lh in learn_hits if lh.get("url")]
                     if top.get("learnUrl") and all(l["url"] != top["learnUrl"] for l in learn_links):
                         learn_links.insert(0, {"title": top["title"], "url": top["learnUrl"]})
-                    mode_block = {"kind": "guru", "docs": hits, "learnHits": learn_hits, "snippets": [], "canSynthesize": True}
-                    raw_aside = None
+                    mode_block = {"kind": "brief", "legacyKind": "guru", "docs": hits, "learnHits": learn_hits, "snippets": [], "canSynthesize": True}
                 elif learn_hits:
                     top_learn = learn_hits[0]
                     source_badge = "0 tokens · Microsoft Learn"
@@ -1253,48 +1389,48 @@ class BuddyState:
                     answer = f"Microsoft Learn: {top_learn['title']}{desc}"
                     citations = [{"id": "microsoft-learn", "label": f"Microsoft Learn ({top_learn['url']})"}]
                     learn_links = [{"title": lh["title"], "url": lh["url"]} for lh in learn_hits if lh.get("url")]
-                    mode_block = {"kind": "guru", "docs": [], "learnHits": learn_hits, "snippets": [], "canSynthesize": False}
-                    raw_aside = None
+                    mode_block = {"kind": "brief", "legacyKind": "guru", "docs": [], "learnHits": learn_hits, "snippets": [], "canSynthesize": False}
                 else:
                     answer = assistant_router.NO_MATCH_MESSAGE
                     citations = []
                     learn_links = []
                     raw_aside = None
-            else:
-                answer = (
-                    "Two hosts were idle all weekend: `sh-sales-01` and `sh-sales-02` in `hp-contoso-sales` had zero sessions from Friday 18:00 UTC to Monday 08:00 UTC. "
-                    "Why it matters: a running VM bills compute every hour even with zero sessions, whereas a stopped (deallocated) VM stops compute billing while its OS disk keeps billing."
-                )
-                citations = [
-                    {"id": "call-kql-01", "label": "WVDAgentHealthStatus & WVDConnections (48h window)"},
-                    {"id": "call-cost-01", "label": "Cost Management: forecast_costs (rg-contoso-prod-avd)"},
-                ]
-                learn_links = [
-                    {"title": "Microsoft Learn: Azure VM states and billing", "url": "https://learn.microsoft.com/azure/virtual-machines/states-billing"},
-                ]
 
-        mode, final_aside = self._apply_voice_check(
+        mode, final_aside, clean_answer, verdict_findings = self._apply_voice_check(
             question=question,
             humor=humor,
             events=events,
             server_events=server_events,
-            assistant_mode=assistant_mode,
+            assistant_mode=effective_legacy_mode,
+            stance=stance,
             answer=answer,
             raw_aside=raw_aside,
         )
         op_display = operator_claim.get("name") or operator_claim.get("oid", "")
+        compute_tier, _ = assistant_router.resolve_compute_tier(
+            stance,
+            stance_source,
+            self.prices_cfg,
+            has_server_plan=(plan is not None or self.pending_plans_count > 0),
+            has_fts_hit=bool((mode_block or {}).get("docs")),
+            deep_confirm=deep_confirm,
+        )
         turn_id = "turn-" + uuid.uuid4().hex[:10]
         turn_obj: dict[str, Any] = {
             "id": turn_id,
             "operatorText": question,
             "requestedBy": op_display,
-            "assistantMode": assistant_mode,
+            "stance": stance,
+            "stanceSource": stance_source,
+            "assistantMode": effective_legacy_mode,
+            "computeTier": compute_tier,
             "stage": 1,
             "tokenCost": 0,
             "sourceBadge": source_badge,
             "mode": mode,
             "events": sorted(events | server_events),
-            "answer": answer,
+            "answer": clean_answer,
+            "verdictFindings": verdict_findings,
             "citations": citations,
             "learnLinks": learn_links,
             "aside": final_aside,
@@ -1714,19 +1850,70 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 if state.switch_position in ("halt-agents", "halt-all"):
                     self._send_json(409, {"error": "halted", "switchPosition": state.switch_position})
                     return
-                if "model" in body or "effort" in body:
-                    self._send_json(400, {"error": "client-model-override-forbidden"})
+                if not isinstance(body, dict):
+                    self._send_json(400, {"error": "invalid-json-object"})
+                    return
+                forbidden_keys = {"model", "effort", "compute_tier", "computetier", "maxtokens", "identity", "tools"}
+                allowed_top_keys = {
+                    "question", "mode", "stance", "activeartifact", "idempotencykey",
+                    "humor", "synthesize", "deepconfirm", "context",
+                }
+                def _has_forbidden_key(obj: Any) -> str | None:
+                    if isinstance(obj, dict):
+                        for k, v in obj.items():
+                            kl = str(k).lower()
+                            if kl in forbidden_keys:
+                                return str(k)
+                            nested = _has_forbidden_key(v)
+                            if nested:
+                                return nested
+                    elif isinstance(obj, list):
+                        for item in obj:
+                            nested = _has_forbidden_key(item)
+                            if nested:
+                                return nested
+                    return None
+                hit_key = _has_forbidden_key(body)
+                if hit_key:
+                    self._send_json(400, {"error": "client-model-override-forbidden", "key": hit_key})
+                    return
+                unknown_keys = [str(k) for k in body.keys() if str(k).lower() not in allowed_top_keys]
+                if unknown_keys:
+                    self._send_json(400, {"error": "unknown-request-key", "keys": sorted(unknown_keys)})
                     return
                 question = str(body.get("question", "")).strip()
                 if not question:
                     self._send_json(400, {"error": "empty-question"})
                     return
-                has_explicit_mode = "mode" in body
                 idempotency_key = str(body.get("idempotencyKey", "")).strip()
-                if has_explicit_mode and not idempotency_key:
+                if not idempotency_key:
                     self._send_json(400, {"error": "missing-idempotency-key"})
                     return
-                assistant_mode = assistant_router.normalize_mode(body.get("mode")) if has_explicit_mode else "buddy"
+                has_explicit_mode = "mode" in body
+                legacy_mode: str | None = None
+                if has_explicit_mode:
+                    raw_mode = str(body.get("mode") or "").strip()
+                    if raw_mode not in assistant_router.ALLOWED_MODES:
+                        self._send_json(400, {"error": "invalid-mode"})
+                        return
+                    legacy_mode = raw_mode
+                chip_stance: str | None = None
+                if "stance" in body and body.get("stance") is not None:
+                    raw_stance = str(body.get("stance")).strip().lower()
+                    if raw_stance not in assistant_router.CANONICAL_STANCES:
+                        self._send_json(400, {"error": "invalid-stance"})
+                        return
+                    chip_stance = raw_stance
+                raw_context = str(body.get("context", "") or "")
+                if len(raw_context) > 6144:
+                    self._send_json(400, {"error": "context-too-long"})
+                    return
+                if raw_context and transcript_store.redact_text(raw_context) != raw_context:
+                    self._send_json(400, {"error": "unredacted-context-rejected"})
+                    return
+                active_artifact = str(body.get("activeArtifact", "") or "").strip() or None
+                deep_confirm = bool(body.get("deepConfirm", False))
+                assistant_mode = legacy_mode if legacy_mode else "chief_of_staff"
                 humor = str(body.get("humor", "light"))
                 synthesize = bool(body.get("synthesize", False))
                 turn_obj = state.start_turn(
@@ -1734,6 +1921,11 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     humor,
                     principal,
                     assistant_mode=assistant_mode,
+                    legacy_mode=legacy_mode,
+                    chip_stance=chip_stance,
+                    active_artifact=active_artifact,
+                    deep_confirm=deep_confirm,
+                    context=raw_context,
                     idempotency_key=idempotency_key,
                     synthesize=synthesize,
                     explicit_mode=has_explicit_mode,

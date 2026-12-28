@@ -278,7 +278,7 @@ class ServerAndIntegrationTests(unittest.TestCase):
         status, _, raw = self._request(
             "/api/turns",
             method="POST",
-            body={"question": "Which hosts were idle all weekend?", "humor": "light"},
+            body={"question": "Which hosts were idle all weekend?", "humor": "light", "idempotencyKey": "light-1"},
         )
         self.assertEqual(status, 200)
         payload = json.loads(raw.decode("utf-8"))
@@ -298,7 +298,7 @@ class ServerAndIntegrationTests(unittest.TestCase):
         status2, _, raw2 = self._request(
             "/api/turns",
             method="POST",
-            body={"question": "Which hosts were idle all weekend?", "humor": "off"},
+            body={"question": "Which hosts were idle all weekend?", "humor": "off", "idempotencyKey": "light-2"},
         )
         self.assertEqual(status2, 200)
         turn2 = json.loads(raw2.decode("utf-8"))["turn"]
@@ -309,7 +309,7 @@ class ServerAndIntegrationTests(unittest.TestCase):
         status, _, raw = self._request(
             "/api/turns",
             method="POST",
-            body={"question": "Drain host 3 and restart its agent", "humor": "light"},
+            body={"question": "Drain host 3 and restart its agent", "humor": "light", "idempotencyKey": "plan-1"},
         )
         self.assertEqual(status, 200)
         turn = json.loads(raw.decode("utf-8"))["turn"]
@@ -543,7 +543,59 @@ class LiveAgentApiRelayTests(unittest.TestCase):
         )
 
     def test_live_relay_polls_running_to_done_and_enforces_voice_check(self) -> None:
-        # 1. Status syncs spend and cap from agent_api /healthz
+        # Omitting "mode" without idempotencyKey MUST return 400 (ADR 0073 §3.1).
+        bad_code, bad_data = self._request(
+            "/api/turns",
+            method="POST",
+            body={"question": "Which hosts were idle all weekend?"},
+        )
+        self.assertEqual(bad_code, 400)
+        self.assertEqual(bad_data["error"], "missing-idempotency-key")
+
+        # Recursive case-insensitive rejection of forbidden override keys & unknown keys.
+        ov_code, ov_data = self._request(
+            "/api/turns",
+            method="POST",
+            body={"question": "Idle hosts?", "idempotencyKey": "ov-1", "nested": {"ComputeTier": "deep"}},
+        )
+        self.assertEqual(ov_code, 400)
+        self.assertEqual(ov_data["error"], "client-model-override-forbidden")
+
+        unk_code, unk_data = self._request(
+            "/api/turns",
+            method="POST",
+            body={"question": "Idle hosts?", "idempotencyKey": "unk-1", "extra": 1},
+        )
+        self.assertEqual(unk_code, 400)
+        self.assertEqual(unk_data["error"], "unknown-request-key")
+
+        # 2. Starting a turn with synthesize=False stays 0 tokens even when "mode" is omitted (F5).
+        f5_code, f5_data = self._request(
+            "/api/turns",
+            method="POST",
+            body={"question": "Which hosts were idle all weekend?", "idempotencyKey": "f5-0", "synthesize": False},
+        )
+        self.assertEqual(f5_code, 200)
+        self.assertEqual(f5_data["turn"]["tokenCost"], 0)
+
+        # 3. Verify poll_turn() emits 'spend-alert' (not 'spend-cap') on spend-meter failure.
+        spend_turn_id = "turn-spend-test"
+        self.state.turns[spend_turn_id] = {
+            "id": spend_turn_id,
+            "jobId": "job-spend-fail",
+            "operatorText": "Idle hosts?",
+            "humor": "light",
+            "stance": "brief",
+            "assistantMode": "chief_of_staff",
+            "status": "running",
+        }
+        self.agent_jobs["job-spend-fail"] = {"status": "failed", "error": {"step": "spend-meter", "message": "Cap reached."}}
+        sp_code, sp_data = self._request(f"/api/turns/{spend_turn_id}?after=0")
+        self.assertEqual(sp_code, 200)
+        self.assertIn("spend-alert", sp_data["turn"]["events"])
+        self.assertNotIn("spend-cap", sp_data["turn"]["events"])
+
+        # 4. Status syncs spend and cap from agent_api /healthz
         status_code, status_data = self._request("/api/status")
         self.assertEqual(status_code, 200)
         self.assertFalse(status_data["simMode"])
@@ -553,7 +605,13 @@ class LiveAgentApiRelayTests(unittest.TestCase):
         post_code, post_data = self._request(
             "/api/turns",
             method="POST",
-            body={"question": "Which hosts were idle all weekend?", "humor": "light"},
+            body={
+                "question": "Which hosts were idle all weekend?",
+                "humor": "light",
+                "idempotencyKey": "live-1",
+                "synthesize": True,
+                "context": "Estate snapshot idle host summary.",
+            },
         )
         self.assertEqual(post_code, 202)
         self.assertEqual(post_data["status"], "running")

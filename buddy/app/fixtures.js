@@ -67,7 +67,7 @@
     "run": "Normal operation. Agents may read and propose plans; approved plans may run.",
     "halt-actions": "Write path halted. Agents may still answer read-only questions, but no plan can be approved or executed.",
     "halt-agents": "Agents and MCP tool layer halted. Chat composer is off; use the Cloud Shell blocks below for read-only inspection or reset.",
-    "halt-all": "avd-buddy's API and the tool layer's Container App are stopped."
+    "halt-all": "AVD Assistant's API and the tool layer's Container App are stopped."
   };
 
   const CLOUD_SHELL_RESET_BLOCK =
@@ -79,7 +79,7 @@
 
   const SAMPLE_PLAN = {
     planId: "plan-20261108-01",
-    planHash: "a94f3c81e20b9d74c158a02e88b0194f",
+    planHash: "a94f3c81e20b9d74c158a02e88b0194f7c3b2a19d4e6f80123456789abcdef01",
     action: "hosts.drain-and-restart-agent",
     targets: ["sh-pooled-03 (hp-contoso-prod)"],
     expectedEffect: "New sessions stop routing to sh-pooled-03; 0 existing sessions affected; RDAgentBootLoader service restarts.",
@@ -107,6 +107,8 @@
       threadId: "thread-idle-hosts",
       title: "Weekend idle hosts in Sales pool",
       operatorText: "Which hosts were idle all weekend?",
+      stance: "brief",
+      stanceSource: "keyword",
       mode: "light",
       events: [],
       answer:
@@ -139,6 +141,8 @@
       threadId: "thread-drain-host-03",
       title: "Drain sh-pooled-03 and restart agent",
       operatorText: "Drain host 3 and restart its agent",
+      stance: "challenge",
+      stanceSource: "server-lock",
       mode: "hard-steady",
       events: ["plan-shown", "approval-pending"],
       answer:
@@ -171,6 +175,8 @@
       threadId: "thread-deploy-failed",
       title: "Subnet overlap on first deployment",
       operatorText: "The deploy failed and I don't know why",
+      stance: "brief",
+      stanceSource: "default",
       mode: "soft-steady",
       events: ["run-failed"],
       answer:
@@ -198,11 +204,13 @@
       threadId: "thread-security-finding",
       title: "Defender alert on session host",
       operatorText: "Defender flagged something on the hosts, is it bad?",
+      stance: "challenge",
+      stanceSource: "server-lock",
       mode: "hard-steady",
       events: ["security-finding"],
       answer:
         "Microsoft Defender for Cloud reported a High severity alert on `sh-pooled-05` (`Suspicious PowerShell command line`). " +
-        "Nothing has been modified by avd-buddy. Safe first step: put `sh-pooled-05` in drain mode so no new sessions land on it while you inspect the host's security event log.",
+        "Nothing has been modified by AVD Assistant. Safe first step: put `sh-pooled-05` in drain mode so no new sessions land on it while you inspect the host's security event log.",
       citations: [
         { id: "call-sec-01", label: "SecurityAlert (High severity, sh-pooled-05)" }
       ],
@@ -223,6 +231,8 @@
       threadId: "thread-max-sessions",
       title: "Why maxSessionLimit is 8",
       operatorText: "Why is max sessions set to 8?",
+      stance: "explain",
+      stanceSource: "keyword",
       mode: "light",
       events: [],
       answer:

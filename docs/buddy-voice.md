@@ -1,4 +1,6 @@
-# avd-buddy's voice: a teacher with a sense of humor
+# AVD Assistant (`avd-buddy`) voice: a teacher with a sense of humor
+
+> **Updated by `avd-ops` ADR 0073 (2026-12-28):** Locks `light` calm-register dry wit as the signature `avd-ops` UX flavor on routine `brief` and `explain` turns, forces `hard-steady` on every `challenge` turn, and adopts canonical `F4` span redaction (`[verdict-withheld]` + non-approval reminder) with narrowed `"safe"` approval phrases. Internal file `governance/buddy-voice.yml` stays frozen per ADR 0055 §1.1.
 
 - **Status:** Proposed. Spec for avd-buddy and every agent whose text it shows; nothing is built.
 - **Builds with:** avd-buddy and the coordinator (build order step 2). The mode rules and the aside check are pure functions now ([`scripts/voice_check.py`](../scripts/voice_check.py), settings in [`governance/buddy-voice.yml`](../governance/buddy-voice.yml), cases in [`evals/voice/cases.yml`](../evals/voice/cases.yml)), so the rules are fixed before anything uses them, as with the judge auditor.

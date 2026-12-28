@@ -22,6 +22,59 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED_MODES = ("chief_of_staff", "red_team", "guru", "buddy")
 DEFAULT_MODE = "chief_of_staff"
+CANONICAL_STANCES = ("brief", "challenge", "explain")
+DEFAULT_STANCE = "brief"
+LEGACY_MODE_TO_STANCE = {
+    "chief_of_staff": "brief",
+    "buddy": "brief",
+    "red_team": "challenge",
+    "guru": "explain",
+}
+STANCE_TO_LEGACY_MODE = {
+    "brief": "chief_of_staff",
+    "challenge": "red_team",
+    "explain": "guru",
+}
+HARD_STEADY_LOCK_EVENTS = frozenset(
+    {
+        "plan-shown",
+        "approval-pending",
+        "destructive-step",
+        "data-loss-risk",
+        "gate-refused",
+        "security-finding",
+        "kill-switch",
+    }
+)
+STANDALONE_SLASH_TO_STANCE = {
+    "/redteam": "challenge",
+    "/halt": "challenge",
+    "/why": "explain",
+    "/triage": "brief",
+    "/assess": "brief",
+    "/deploy": "brief",
+    "/benchmark": "brief",
+    "/optimize": "brief",
+    "/cost": "brief",
+}
+_SLASH_EXACT_RE = re.compile(r"^\s*(/[a-z]+)(?:\s+(.+?))?\s*$", re.IGNORECASE)
+_CHALLENGE_KW_RE = re.compile(
+    r"\b(?:red[\s-]?team|stress[\s-]?test|challenge|risks?|blast\s+radius|rollback|"
+    r"audit\s+(?:this|the)\s+plan|destructive|approve|drain\s+(?:host|node|sh-)|"
+    r"delete\s+(?:(?:the|this|an?|old|prod|staging|test|session|host)\s+)*(?:pool|share|host|backup)|wipe)\b",
+    re.IGNORECASE,
+)
+_EXPLAIN_KW_RE = re.compile(
+    r"\b(?:why\s+is|why\s+did|why\s+are|what\s+is\s+(?!our\s+(?:spend|cost|status|budget)\b)|what's|how\s+does|how\s+do|explain|"
+    r"compare|difference\s+between|fslogix|kql|runbook|playbook|shortpath|"
+    r"architecture|decision\s+\d+)\b",
+    re.IGNORECASE,
+)
+_BRIEF_KW_RE = re.compile(
+    r"\b(?:priorit(?:y|ies)|triage|needs?\s+my\s+attention|what\s+needs|status|"
+    r"summary|idle\s+hosts?|morning\s+brief|back\s+to\s+priorities|cost|spend)\b",
+    re.IGNORECASE,
+)
 MAX_INPUT_CHARS = 1000
 MAX_RETRIEVAL_BYTES = 6144
 MAX_WINDOW_TURNS = 8
@@ -88,6 +141,104 @@ def normalize_mode(mode: str | None) -> str:
     if mode in ALLOWED_MODES:
         return str(mode)
     return DEFAULT_MODE
+
+
+def normalize_stance(stance: str | None, *, fallback: str = DEFAULT_STANCE) -> str:
+    s = str(stance or "").strip().lower()
+    if s in CANONICAL_STANCES:
+        return s
+    if s in LEGACY_MODE_TO_STANCE:
+        return LEGACY_MODE_TO_STANCE[s]
+    return fallback
+
+
+def parse_standalone_slash(question: str) -> str:
+    """Return slash token only when it leads a standalone slash command."""
+    m = _SLASH_EXACT_RE.match(str(question or ""))
+    if not m:
+        return ""
+    token = m.group(1).lower()
+    if token not in STANDALONE_SLASH_TO_STANCE:
+        return ""
+    return token
+
+
+def resolve_stance(
+    question: str,
+    *,
+    server_events: set[str] | frozenset[str] | None = None,
+    chip_stance: str | None = None,
+    legacy_mode: str | None = None,
+    active_artifact: str | None = None,
+    adaptive_enabled: bool = True,
+) -> tuple[str, str, str]:
+    """Deterministically resolve `(stance, stance_source, slash_cmd)` per ADR 0073 §2 Axis A.
+
+    Precedence:
+      1. Server-locked `challenge` on any persisted hard-steady event (cannot be downgraded).
+      2. Exact standalone slash command, 1-click chip override, or allowlisted deprecated `mode`.
+      3. Untrusted client `activeArtifact` hint (`plan-gate` -> challenge, `evidence` -> explain).
+      4. Whole-word regex keywords (tie-break: challenge > explain > brief) when adaptive is on.
+    """
+    slash_cmd = parse_standalone_slash(question)
+    locked_hits = (server_events or set()) & HARD_STEADY_LOCK_EVENTS
+    if locked_hits:
+        return "challenge", "server-lock", slash_cmd
+
+    if slash_cmd:
+        return STANDALONE_SLASH_TO_STANCE[slash_cmd], "slash", slash_cmd
+
+    if chip_stance and str(chip_stance).strip().lower() in CANONICAL_STANCES:
+        return str(chip_stance).strip().lower(), "chip", ""
+
+    if legacy_mode and str(legacy_mode).strip() in ALLOWED_MODES:
+        return LEGACY_MODE_TO_STANCE[str(legacy_mode).strip()], "legacy-mode", ""
+
+    artifact = str(active_artifact or "").strip().lower()
+    if artifact in ("plan-gate", "plan", "plans"):
+        return "challenge", "artifact-hint", ""
+    if artifact in ("evidence", "kb", "lineage"):
+        return "explain", "artifact-hint", ""
+
+    if not adaptive_enabled:
+        return "brief", "rollback-default", ""
+
+    text = str(question or "")
+    if _CHALLENGE_KW_RE.search(text):
+        return "challenge", "keyword", ""
+    if _EXPLAIN_KW_RE.search(text):
+        return "explain", "keyword", ""
+    if _BRIEF_KW_RE.search(text):
+        return "brief", "keyword", ""
+    return DEFAULT_STANCE, "default", ""
+
+
+def resolve_compute_tier(
+    stance: str,
+    stance_source: str,
+    prices_cfg: dict[str, Any],
+    *,
+    has_server_plan: bool = False,
+    has_fts_hit: bool = False,
+    deep_confirm: bool = False,
+) -> tuple[str, dict[str, Any]]:
+    """Resolve server-pinned compute tier (`fast` vs `deep`) per ADR 0073 §3.1.
+
+    Untrusted keywords, chips, artifact hints, and deprecated `mode` aliases always default to `fast`.
+    `deep` requires explicit operator opt-in (`deep_confirm`) or server-verified context.
+    """
+    tiers = prices_cfg.get("compute_tiers") or {}
+    fast_cfg = dict(tiers.get("fast") or {"provider": "anthropic", "model_id": "claude-haiku-5-5", "effort": "low", "max_tokens": 400, "daily_cap_usd": 1.40, "prompt_caching": False})
+    deep_cfg = dict(tiers.get("deep") or {"provider": "anthropic", "model_id": "claude-sonnet-5-5", "effort": "medium", "max_tokens": 1000, "daily_cap_usd": 1.00, "prompt_caching": False})
+
+    verified_deep = (
+        bool(deep_confirm)
+        or (stance == "challenge" and bool(has_server_plan))
+        or (stance == "explain" and bool(has_fts_hit))
+    )
+    if verified_deep and stance_source not in ("rollback-default",):
+        return "deep", deep_cfg
+    return "fast", fast_cfg
 
 
 def classify_scope(
@@ -313,7 +464,7 @@ def build_stage3_window(
     *,
     limit: int = MAX_WINDOW_TURNS,
 ) -> list[dict[str, str]]:
-    """Bounded sliding window (F11, F14): operator text + rendered answers only, tagged by mode.
+    """Bounded sliding window (F11, F14): operator text + rendered answers only, tagged by stance.
 
     Excludes retrieved bodies, asides, Red Team assumption lists, and Stage 1 cards.
     """
@@ -321,11 +472,11 @@ def build_stage3_window(
     for t in turns[-limit:]:
         op = str(t.get("operatorText", "")).strip()
         ans = str(t.get("answer", "")).strip()
-        mode = normalize_mode(t.get("assistantMode"))
+        stance = normalize_stance(t.get("stance") or t.get("assistantMode"))
         if op:
-            window.append({"role": "user", "mode": mode, "content": op})
+            window.append({"role": "user", "stance": stance, "mode": stance, "content": op})
         if ans:
-            window.append({"role": "assistant", "mode": mode, "content": f"[{mode}] {ans}"})
+            window.append({"role": "assistant", "stance": stance, "mode": stance, "content": f"[{stance}] {ans}"})
     return window
 
 

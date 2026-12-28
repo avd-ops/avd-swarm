@@ -466,10 +466,11 @@
       <span id="chat-mode-badge">Offline deterministic ($0, zero network)</span>
       <span id="chat-redact-badge">Redactor active</span>
     </div>
-    <div class="chat-modes" role="group" aria-label="Assistant mode">
-      <button type="button" class="mode-chip active" data-mode="guru" aria-pressed="true">Guru</button>
-      <button type="button" class="mode-chip" data-mode="red_team" aria-pressed="false">Red Team</button>
-      <button type="button" class="mode-chip" data-mode="chief_of_staff" aria-pressed="false">Chief of Staff</button>
+    <div class="chat-modes" role="group" aria-label="Adaptive assistant stance">
+      <span id="chat-stance-pill" class="mode-chip active" aria-live="polite" title="Retroactive stance selected by deterministic code">Brief</span>
+      <button type="button" class="mode-chip" data-stance-pivot="challenge" aria-label="Challenge this">Challenge this</button>
+      <button type="button" class="mode-chip" data-stance-pivot="explain" aria-label="Explain why">Explain why</button>
+      <button type="button" class="mode-chip" data-stance-pivot="brief" aria-label="Back to priorities">Back to priorities</button>
     </div>
     <div class="chat-messages" id="chat-messages" role="log" aria-live="polite"></div>
     <div class="chat-prompts" aria-label="Suggested questions">
