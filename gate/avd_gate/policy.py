@@ -22,6 +22,15 @@ from typing import Any
 
 import yaml
 
+from .arc import (
+    ARC_API_VERSION,
+    ARC_APPROVE_ENVIRONMENT,
+    MAX_ARC_OUTPUT_BYTES,
+    MAX_ARC_TIMEOUT_SECONDS,
+    MIN_ARC_AGENT_VERSION,
+    semver_gte,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ALLOWED_DECISIONS = ("allow", "deny")
 FORBIDDEN_V1_6_FEATURES = (
@@ -42,6 +51,23 @@ REQUIRED_TOP_KEYS = (
     "budgetGate",
     "window",
 )
+OPTIONAL_TOP_KEYS = ("arcRunCommand",)
+_ARC_POLICY_KEYS = frozenset(
+    {
+        "standing",
+        "apiVersion",
+        "environment",
+        "identities",
+        "inlineOnly",
+        "maxOutputBytes",
+        "maxTimeoutInSeconds",
+        "asyncExecution",
+        "forbidRunAsPassword",
+        "minAgentVersion",
+        "requiredOsType",
+        "requiredAgentStatus",
+    }
+)
 
 
 def load_policy(root: Path | None = None) -> dict[str, Any]:
@@ -52,7 +78,7 @@ def load_policy(root: Path | None = None) -> dict[str, Any]:
         raise FileNotFoundError(f"missing governance/policy.yml at {path}")
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError("governance/policy.yml must be a YAML mapping")
+        raise ValueError("governance/policy.yml must be a YAML mapping")  # noqa: TRY004
     return data
 
 
@@ -69,7 +95,7 @@ def validate_policy_schema(policy: object, catalog_actions: set[str] | None = No
     for req in REQUIRED_TOP_KEYS:
         if req not in policy:
             errors.append(f"policy.yml: missing required key {req!r}")
-    extra = set(policy) - set(REQUIRED_TOP_KEYS)
+    extra = set(policy) - set(REQUIRED_TOP_KEYS) - set(OPTIONAL_TOP_KEYS)
     if extra:
         errors.append(f"policy.yml: unknown top-level key(s): {', '.join(sorted(extra))}")
 
@@ -185,6 +211,48 @@ def validate_policy_schema(policy: object, catalog_actions: set[str] | None = No
             errors.append("policy.yml: window.requireReasonDuringBusinessHours must be true")
         if window.get("stopSpendAlwaysAllowed") is not True:
             errors.append("policy.yml: window.stopSpendAlwaysAllowed must be true (spend.md section 3.3)")
+
+    if "arcRunCommand" in policy:
+        arc_cfg = policy.get("arcRunCommand")
+        if not isinstance(arc_cfg, dict):
+            errors.append("policy.yml: arcRunCommand must be a mapping")
+        else:
+            unknown_arc = set(arc_cfg) - _ARC_POLICY_KEYS
+            if unknown_arc:
+                errors.append(f"policy.yml: arcRunCommand has unknown key(s): {', '.join(sorted(unknown_arc))}")
+            if arc_cfg.get("standing") != "guarded":
+                errors.append("policy.yml: arcRunCommand.standing must be 'guarded'")
+            if arc_cfg.get("apiVersion") != ARC_API_VERSION:
+                errors.append(f"policy.yml: arcRunCommand.apiVersion must be {ARC_API_VERSION!r}")
+            if arc_cfg.get("environment") != ARC_APPROVE_ENVIRONMENT:
+                errors.append(f"policy.yml: arcRunCommand.environment must be {ARC_APPROVE_ENVIRONMENT!r}")
+            ids = arc_cfg.get("identities")
+            if (
+                not isinstance(ids, list)
+                or not ids
+                or not all(isinstance(x, str) and x.startswith("approve-arc-") for x in ids)
+            ):
+                errors.append("policy.yml: arcRunCommand.identities must be a non-empty list of approve-arc-* strings")
+            if arc_cfg.get("inlineOnly") is not True:
+                errors.append("policy.yml: arcRunCommand.inlineOnly must be true")
+            max_out = arc_cfg.get("maxOutputBytes")
+            if isinstance(max_out, bool) or not isinstance(max_out, int) or not (1 <= max_out <= MAX_ARC_OUTPUT_BYTES):
+                errors.append(f"policy.yml: arcRunCommand.maxOutputBytes must be an integer in 1..{MAX_ARC_OUTPUT_BYTES}")
+            max_to = arc_cfg.get("maxTimeoutInSeconds")
+            if isinstance(max_to, bool) or not isinstance(max_to, int) or not (1 <= max_to <= MAX_ARC_TIMEOUT_SECONDS):
+                errors.append(
+                    f"policy.yml: arcRunCommand.maxTimeoutInSeconds must be an integer in 1..{MAX_ARC_TIMEOUT_SECONDS}"
+                )
+            if arc_cfg.get("asyncExecution") is not False:
+                errors.append("policy.yml: arcRunCommand.asyncExecution must be false")
+            if arc_cfg.get("forbidRunAsPassword") is not True:
+                errors.append("policy.yml: arcRunCommand.forbidRunAsPassword must be true")
+            if not semver_gte(arc_cfg.get("minAgentVersion"), MIN_ARC_AGENT_VERSION):
+                errors.append(f"policy.yml: arcRunCommand.minAgentVersion must be semver >= {MIN_ARC_AGENT_VERSION!r}")
+            if arc_cfg.get("requiredOsType") != "Windows":
+                errors.append("policy.yml: arcRunCommand.requiredOsType must be 'Windows'")
+            if arc_cfg.get("requiredAgentStatus") != "Connected":
+                errors.append("policy.yml: arcRunCommand.requiredAgentStatus must be 'Connected'")
 
     return errors
 
@@ -367,7 +435,7 @@ def policy_refusals(plan: object, state: object = None, root: Path | None = None
     st = state if isinstance(state, dict) else {}
     try:
         policy = load_policy(root)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return [f"policy: failed to load governance/policy.yml ({type(exc).__name__})"]
     schema_errors = validate_policy_schema(policy)
     if schema_errors:
@@ -389,7 +457,7 @@ def classify_policy_change(
     if schema_errs:
         return "raises", schema_errs
 
-    for fixed_key in ("engine", "defaultDecision", "limits", "window"):
+    for fixed_key in ("engine", "defaultDecision", "limits", "window", "arcRunCommand"):
         if before.get(fixed_key) != after.get(fixed_key):
             return "raises", [f"{path}:{fixed_key}: changed"]
 

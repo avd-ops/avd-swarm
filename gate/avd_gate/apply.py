@@ -17,26 +17,34 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 import hashlib
+import hmac
 import json
+import re
 import unicodedata
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import yaml
 
+from .arc import (
+    arc_runcommand_refusals,
+    is_arc_runcommand_plan,
+    verify_pinned_script_lf_sha256,
+)
 from .cosign import verify_cosignature
 from .evidence import (
-    CLOUD_ENVIRONMENTS,
-    CLOUDS,
+    CLOUD_ENVIRONMENTS,  # noqa: F401
+    CLOUDS,  # noqa: F401
     cloud_refusals,
     data_loss_guard_refusals,
-    executor_evidence_refusals,
+    executor_evidence_refusals,  # noqa: F401
     external_executor_refusals,
-    refusals as evidence_refusals,
-    resolve_cloud_environment,
+    resolve_cloud_environment,  # noqa: F401
 )
+from .evidence import refusals as evidence_refusals
 from .policy import policy_refusals
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -68,6 +76,48 @@ _PLACEMENT_BLOCK_CONTEXT: dict[str, str] = {
     ),
 }
 FORBIDDEN_PLAN_SECRET_KEYS = ("registrationToken", "token", "secret", "password", "keyVaultSecretValue")
+_BATCH_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
+
+
+def approval_batch_refusals(
+    plan: object,
+    runner_env: dict | None = None,
+    expected_batch_hash: str | None = None,
+) -> list[str]:
+    """Fail-closed validation of L2 `approvalBatchHash` digests using constant-time `hmac.compare_digest`."""
+    has_expected = expected_batch_hash is not None
+    has_plan = isinstance(plan, dict) and "approvalBatchHash" in plan
+    has_env = isinstance(runner_env, dict) and "approvalBatchHash" in runner_env
+    if not (has_expected or has_plan or has_env):
+        return []
+
+    out: list[str] = []
+    digests: list[str] = []
+    sources: list[tuple[str, object]] = []
+    if has_expected:
+        sources.append(("expected", expected_batch_hash))
+    if has_plan and isinstance(plan, dict):
+        sources.append(("plan", plan.get("approvalBatchHash")))
+    if has_env and isinstance(runner_env, dict):
+        sources.append(("runner_env", runner_env.get("approvalBatchHash")))
+
+    for label, val in sources:
+        if not isinstance(val, str) or not _BATCH_SHA256_RE.fullmatch(val):
+            out.append(f"approval-batch: {label} approvalBatchHash must be a 64-char lowercase hex SHA-256 digest")
+        else:
+            digests.append(val)
+
+    if (has_expected or has_env) and not has_plan:
+        out.append("approval-batch: plan is missing approvalBatchHash")
+
+    if len(digests) >= 2:
+        anchor = digests[0]
+        for other in digests[1:]:
+            if not hmac.compare_digest(anchor, other):
+                out.append("approval-batch: approvalBatchHash mismatch")
+                break
+
+    return out
 
 
 def is_arc_compatible_action(action: str) -> bool:
@@ -239,40 +289,57 @@ def catalog_action_refusals(
             f"5a: circuit breaker tripped for {action}: {failures_24h} failed verification(s)/rollback(s) in 24h (cap {cb_cap})"
         )
 
-    # 3. Run Command fixed script SHA-256, no parameters, and dedicated identity (spec section 5a)
-    cat_rc = manifest.get("runCommand")
-    plan_rc = plan.get("runCommand")
-    if plan_rc is not None and not isinstance(cat_rc, dict):
-        out.append(f"5a: action {action} does not permit Run Command")
-    if isinstance(cat_rc, dict):
-        for forbidden_rc_key in ("inlineScript", "parameters", "args"):
-            if forbidden_rc_key in plan or (isinstance(plan_rc, dict) and forbidden_rc_key in plan_rc):
-                out.append(f"5a: Run Command takes no {forbidden_rc_key} from the agent")
-        script_rel = str(cat_rc.get("script") or "")
-        pinned_sha = str(cat_rc.get("sha256") or "")
-        dedicated_id = str(cat_rc.get("identity") or "")
-        script_path = base_root / script_rel
-        if not script_path.is_file():
-            out.append(f"5a: Run Command script {script_rel!r} is missing")
-        else:
-            actual_sha = hashlib.sha256(script_path.read_bytes()).hexdigest()
-            if actual_sha != pinned_sha:
-                out.append(f"5a: Run Command script {script_rel} sha256 {actual_sha} does not match catalog pin {pinned_sha}")
-        if isinstance(plan_rc, dict):
-            if "script" in plan_rc and plan_rc.get("script") != script_rel:
-                out.append(f"5a: plan runCommand.script {plan_rc.get('script')!r} does not match catalog {script_rel!r}")
-            if "sha256" in plan_rc and plan_rc.get("sha256") != pinned_sha:
-                out.append(f"5a: plan runCommand.sha256 {plan_rc.get('sha256')!r} does not match catalog {pinned_sha!r}")
-            if "identity" in plan_rc and plan_rc.get("identity") != dedicated_id:
-                out.append(
-                    f"5a: plan runCommand.identity {plan_rc.get('identity')!r} does not match dedicated identity {dedicated_id!r}"
-                )
-            if plan_rc.get("deleteRunCommandAfter", True) is not True:
-                out.append("5a: Run Command must set deleteRunCommandAfter: true")
-        if "runCommandSha256" in st and st.get("runCommandSha256") != pinned_sha:
-            out.append("5a: live Run Command script sha256 does not match catalog pin")
-        if isinstance(runner_env, dict) and "approveIdentity" in runner_env:
-            if runner_env.get("approveIdentity") != dedicated_id:
+    # 3. Dual-transport Run Command vs Arc Run Command enforcement (spec section 5a, ADR 0069 Wave 2C)
+    if "transport" in plan and plan.get("transport") not in ("runCommand", "arcRunCommand"):
+        out.append(f"5a: unsupported transport {plan.get('transport')!r}")
+
+    if is_arc_runcommand_plan(plan, st):
+        if "runCommand" in plan and plan.get("runCommand") is not None:
+            out.append("5a: Arc plan must not specify Azure VM runCommand")
+        if plan.get("transport") == "runCommand":
+            out.append("5a: Arc plan must not specify transport='runCommand'")
+        out.extend(arc_runcommand_refusals(plan, st, manifest, runner_env=runner_env, root=base_root))
+    else:
+        if "arcRunCommand" in plan or plan.get("transport") == "arcRunCommand":
+            out.append("5a: Azure VM plan must not specify arcRunCommand or transport=arcRunCommand")
+        if isinstance(runner_env, dict) and runner_env.get("approveEnvironment") == "approve-arc":
+            out.append("5a: non-Arc plan must not run in approve-arc environment")
+        cat_rc = manifest.get("runCommand")
+        plan_rc = plan.get("runCommand")
+        if plan_rc is not None and not isinstance(cat_rc, dict):
+            out.append(f"5a: action {action} does not permit Run Command")
+        if isinstance(cat_rc, dict):
+            for forbidden_rc_key in ("inlineScript", "parameters", "args"):
+                if forbidden_rc_key in plan or (isinstance(plan_rc, dict) and forbidden_rc_key in plan_rc):
+                    out.append(f"5a: Run Command takes no {forbidden_rc_key} from the agent")
+            script_rel = str(cat_rc.get("script") or "")
+            pinned_sha = str(cat_rc.get("sha256") or "")
+            dedicated_id = str(cat_rc.get("identity") or "")
+            script_path = base_root / script_rel
+            if not script_path.is_file():
+                out.append(f"5a: Run Command script {script_rel!r} is missing")
+            else:
+                actual_sha = hashlib.sha256(script_path.read_bytes()).hexdigest()
+                if actual_sha != pinned_sha:
+                    out.append(f"5a: Run Command script {script_rel} sha256 {actual_sha} does not match catalog pin {pinned_sha}")
+            if isinstance(plan_rc, dict):
+                if "script" in plan_rc and plan_rc.get("script") != script_rel:
+                    out.append(f"5a: plan runCommand.script {plan_rc.get('script')!r} does not match catalog {script_rel!r}")
+                if "sha256" in plan_rc and plan_rc.get("sha256") != pinned_sha:
+                    out.append(f"5a: plan runCommand.sha256 {plan_rc.get('sha256')!r} does not match catalog {pinned_sha!r}")
+                if "identity" in plan_rc and plan_rc.get("identity") != dedicated_id:
+                    out.append(
+                        f"5a: plan runCommand.identity {plan_rc.get('identity')!r} does not match dedicated identity {dedicated_id!r}"
+                    )
+                if plan_rc.get("deleteRunCommandAfter", True) is not True:
+                    out.append("5a: Run Command must set deleteRunCommandAfter: true")
+            if "runCommandSha256" in st and st.get("runCommandSha256") != pinned_sha:
+                out.append("5a: live Run Command script sha256 does not match catalog pin")
+            if (
+                isinstance(runner_env, dict)
+                and "approveIdentity" in runner_env
+                and runner_env.get("approveIdentity") != dedicated_id
+            ):
                 out.append(
                     f"5a: runner approveIdentity {runner_env.get('approveIdentity')!r} does not match dedicated {dedicated_id!r}"
                 )
@@ -317,9 +384,13 @@ def host_precondition_refusals(action: str, state: object, plan_id: str = "") ->
     drained_by_plan = state.get("drainedByPlanId")
     if allow_new_session is None or not isinstance(allow_new_session, bool):
         out.append("5a: allowNewSession is unknown (notDrainedByOthers fails closed)")
-    elif allow_new_session is False and drained_by_plan not in (plan_id, None if action == "host.drain" and state.get("initialAllowNewSession") is False else plan_id):
-        if not (action == "host.drain" and state.get("preserveInitialDrainState") is True):
-            out.append("5a: notDrainedByOthers: host is already in drain mode set by another actor")
+    elif (
+        allow_new_session is False
+        and drained_by_plan
+        not in (plan_id, None if action == "host.drain" and state.get("initialAllowNewSession") is False else plan_id)
+        and not (action == "host.drain" and state.get("preserveInitialDrainState") is True)
+    ):
+        out.append("5a: notDrainedByOthers: host is already in drain mode set by another actor")
 
     # 2. Unknown sessions count as occupied (noActiveSessions)
     if action in ("host.restart-agent", "host.recycle-empty", "host.reregister", "host.stop"):
@@ -395,6 +466,8 @@ def canonical_plan_hash(plan: dict, live_state: dict | None = None) -> str:
     resolved_hp = state.get("hostPlacement") if "hostPlacement" in state else plan.get("hostPlacement")
     if resolved_hp is not None:
         material["hostPlacement"] = resolved_hp
+    if "transport" in plan:
+        material["transport"] = plan["transport"]
     encoded = json.dumps(material, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -411,6 +484,7 @@ def check_plan(
             "planId": "unknown",
             "planHash": "",
             "action": "unknown",
+            "useArcIdentity": False,
             "passedCount": 0,
             "failedCount": 1,
             "status": "refused",
@@ -429,16 +503,19 @@ def check_plan(
             *host_precondition_refusals(action, state, plan_id=plan_id),
             *catalog_action_refusals(plan, state, runner_env=runner_env, root=root),
             *policy_refusals(plan, state, root=root),
+            *approval_batch_refusals(plan, runner_env=runner_env),
         ],
     ]
     reasons = [r for group in rule_groups for r in group]
     passed_count = sum(1 for group in rule_groups if not group)
     failed_count = len(reasons)
     digest = canonical_plan_hash(plan, state if isinstance(state, dict) else None)
+    use_arc = bool(is_arc_runcommand_plan(plan, state if isinstance(state, dict) else None))
     return {
         "planId": plan_id,
         "planHash": digest,
         "action": action,
+        "useArcIdentity": use_arc,
         "passedCount": passed_count,
         "failedCount": failed_count,
         "status": "ready" if failed_count == 0 else "refused",
@@ -459,6 +536,7 @@ def apply_approved_plan(
     cosign_config: dict[str, Any] | None = None,
     now_utc: datetime | None = None,
     ticket_adapter: Any = None,
+    expected_batch_hash: str | None = None,
 ) -> dict:
     """Executes an approved plan inside the `approve` environment after re-reading the kill switch and live state
     (spec section 5 step 7, section 5a, section 6d). Fails closed on any drift or missing verification."""
@@ -468,7 +546,7 @@ def apply_approved_plan(
     # 1. Kill switch check before any live read or write
     try:
         position = str(read_flag()).strip()
-    except Exception:
+    except Exception:  # noqa: BLE001
         return {
             "planId": plan_id,
             "planHash": approved_hash,
@@ -492,7 +570,7 @@ def apply_approved_plan(
     # 2. Live state re-read & gate re-evaluation (spec section 5 step 7)
     try:
         live_state = read_live_state()
-    except Exception:
+    except Exception:  # noqa: BLE001
         return {
             "planId": plan_id,
             "planHash": approved_hash,
@@ -539,6 +617,19 @@ def apply_approved_plan(
             "reasons": placement_errs,
         }
 
+    # 2b-bis. L2 approvalBatchHash digest enforcement (constant-time hmac.compare_digest)
+    batch_errs = approval_batch_refusals(plan, runner_env=runner_env, expected_batch_hash=expected_batch_hash)
+    if batch_errs:
+        return {
+            "planId": plan_id,
+            "planHash": gate_check["planHash"],
+            "action": action,
+            "passedCount": gate_check["passedCount"],
+            "failedCount": len(batch_errs),
+            "status": "refused",
+            "reasons": batch_errs,
+        }
+
     # 2c. Optional / policy-required signed co-signature verification (docs/notifications.md section 5)
     cfg = cosign_config or {}
     cosign_required = bool(plan.get("requireCosign") is True or cfg.get("required") is True)
@@ -564,6 +655,37 @@ def apply_approved_plan(
                 "reasons": cosign_reasons,
             }
 
+    # 2d. Execution-time LF + SHA-256 tamper verification immediately before apply_action on Arc plans
+    if is_arc_runcommand_plan(plan, live_state):
+        base_root = root or REPO_ROOT
+        manifest = load_action_catalog(base_root).get(action)
+        cat_arc = manifest.get("arcRunCommand") if isinstance(manifest, dict) else None
+        if not isinstance(cat_arc, dict):
+            return {
+                "planId": plan_id,
+                "planHash": approved_hash,
+                "action": action,
+                "passedCount": gate_check["passedCount"],
+                "failedCount": 1,
+                "status": "refused",
+                "reasons": [f"5a: action {action!r} is missing arcRunCommand catalog pin at execution time"],
+            }
+        exec_script_errs = verify_pinned_script_lf_sha256(
+            base_root,
+            str(cat_arc.get("script") or ""),
+            str(cat_arc.get("sha256") or ""),
+        )
+        if exec_script_errs:
+            return {
+                "planId": plan_id,
+                "planHash": approved_hash,
+                "action": action,
+                "passedCount": gate_check["passedCount"],
+                "failedCount": len(exec_script_errs),
+                "status": "refused",
+                "reasons": exec_script_errs,
+            }
+
     # 3. Apply action and require positive post-action verification + no compliance regression (spec section 5a, governance 2.5)
     try:
         effect = apply_action(plan, live_state)
@@ -572,7 +694,7 @@ def apply_approved_plan(
             or (isinstance(live_state, dict) and live_state.get("complianceRegressed") is True)
         )
         verified = (not compliance_regressed) and (verify_action(plan, live_state, effect) is True)
-    except Exception:
+    except Exception:  # noqa: BLE001
         compliance_regressed = False
         verified = False
 

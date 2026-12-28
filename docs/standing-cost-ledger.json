@@ -127,6 +127,18 @@
       "pricingTimestamp": "2026-12-26",
       "freeGrantAssumptions": "Disabled in templates/buddy/main.bicep so zero ingestion or retention charges accrue.",
       "status": "priced"
+    },
+    {
+      "resource": "Azure Arc Run Command & Resource-Group RBAC Roles (Wave 2C)",
+      "region": "centralus",
+      "sku": "Microsoft.HybridCompute/machines/runCommands (standing: guarded) + Resource-Group Custom Roles (avd-arc-runcommand-rbac)",
+      "quantity": 1,
+      "unitPriceUsd": 0.0,
+      "billingUnit": "control-plane/month",
+      "monthlyRecurringUsd": 0.0,
+      "pricingTimestamp": "2026-12-26",
+      "freeGrantAssumptions": "Azure RBAC custom roles and guarded offline Arc Run Command catalog/gate definitions carry $0.00/mo standing charge (live Arc Run Command paths stay standing: guarded until a spend-gated lab pass).",
+      "status": "priced"
     }
   ],
   "scannerNoiseModel": {

@@ -1,18 +1,19 @@
 # Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Tests for scripts/check_actions.py (spec section 5a) and scripts/check_timelock.py (governance section 2.6)."""
 
-from datetime import datetime, timedelta, timezone
 import shutil
 import sys
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-import check_actions  # noqa: E402
-import check_timelock  # noqa: E402
+import check_actions
+import check_timelock
 
 
 class ActionCatalogTests(unittest.TestCase):
@@ -23,6 +24,15 @@ class ActionCatalogTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
         shutil.copytree(ROOT / "catalog/actions", tmp / "catalog/actions")
+        edit(tmp)
+        return check_actions.check(tmp)
+
+    def with_full_copy(self, edit):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        shutil.copytree(ROOT / "catalog/actions", tmp / "catalog/actions")
+        shutil.copytree(ROOT / "templates", tmp / "templates")
+        shutil.copy2(ROOT / ".gitattributes", tmp / ".gitattributes")
         edit(tmp)
         return check_actions.check(tmp)
 
@@ -75,6 +85,68 @@ class ActionCatalogTests(unittest.TestCase):
 
         errors = self.with_copy(drop_secret_flag)
         self.assertTrue(any("host.reregister must set secretsInActionOnly: true" in e for e in errors), errors)
+
+    def test_wave2c_crlf_gitattributes_and_parameterless_diag_enforced(self):
+        def crlf_and_missing_gitattr(r):
+            diag_ps1 = r / "catalog/actions/scripts/Get-AvdArcDiagnostics.ps1"
+            diag_ps1.write_bytes(diag_ps1.read_bytes().replace(b"\n", b"\r\n"))
+            (r / ".gitattributes").write_text("* text=auto\n", encoding="utf-8", newline="\n")
+
+        errors = self.with_full_copy(crlf_and_missing_gitattr)
+        self.assertTrue(any("must use LF line endings" in e for e in errors), errors)
+        self.assertTrue(any("does not match" in e or "doesn't match" in e for e in errors), errors)
+        self.assertTrue(any(".gitattributes: must include '*.ps1 text eol=lf'" in e for e in errors), errors)
+
+        def param_in_diag_and_active_standing(r):
+            diag_ps1 = r / "catalog/actions/scripts/Get-AvdArcDiagnostics.ps1"
+            diag_ps1.write_text(
+                diag_ps1.read_text(encoding="utf-8") + "\nparam([string]$HostName)\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            diag_yml = r / "catalog/actions/host.arc-diagnostics.yml"
+            diag_yml.write_text(
+                diag_yml.read_text(encoding="utf-8")
+                .replace("standing: guarded", "standing: active")
+                .replace("allowParameters: false", "allowParameters: true"),
+                encoding="utf-8",
+                newline="\n",
+            )
+
+        errors2 = self.with_full_copy(param_in_diag_and_active_standing)
+        self.assertTrue(any("host.arc-diagnostics must declare standing: guarded" in e for e in errors2), errors2)
+        self.assertTrue(any("arcRunCommand.standing must be 'guarded'" in e for e in errors2), errors2)
+        self.assertTrue(any("host.arc-diagnostics requires arcRunCommand.allowParameters: false" in e for e in errors2), errors2)
+        self.assertTrue(any("strictly parameterless" in e for e in errors2), errors2)
+
+    def test_wave2c_rbac_bicep_lint_catches_escalation(self):
+        def duplicate_runcommand_writer(r):
+            extra = r / "templates/rbac/extra-arc.bicep"
+            extra.write_text(
+                "targetScope = 'resourceGroup'\n"
+                "var actions = [\n"
+                "  'Microsoft.HybridCompute/machines/runCommands/write'\n"
+                "  'Microsoft.HybridCompute/machines/extensions/*'\n"
+                "  'Azure Connected Machine Resource Administrator'\n"
+                "]\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            rbac = r / "templates/rbac/avd-arc-runcommand-rbac.bicep"
+            rbac.write_text(
+                rbac.read_text(encoding="utf-8")
+                .replace("targetScope = 'resourceGroup'", "targetScope = 'subscription'")
+                .replace("resourceGroup().id", "subscription().id"),
+                encoding="utf-8",
+                newline="\n",
+            )
+
+        errors = self.with_full_copy(duplicate_runcommand_writer)
+        self.assertTrue(any("extra-arc.bicep" in e and "runCommands/write" in e for e in errors), errors)
+        self.assertTrue(any("extensions/*" in e for e in errors), errors)
+        self.assertTrue(any("Azure Connected Machine Resource Administrator" in e for e in errors), errors)
+        self.assertTrue(any("targetScope for Arc RunCommand RBAC must be 'resourceGroup'" in e for e in errors), errors)
+        self.assertTrue(any("never target subscription" in e for e in errors), errors)
 
 
 class TimelockTests(unittest.TestCase):
@@ -199,7 +271,7 @@ class TimelockTests(unittest.TestCase):
         self.assertEqual(rb_budget_high["effect"], "raises")
 
     def test_solo_mode_timelock_and_clock_reset(self):
-        t0 = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
+        t0 = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
         low_change = check_timelock.classify_change(
             "governance/gateway.yml",
             self.gateway_yaml,
@@ -251,7 +323,7 @@ class TimelockTests(unittest.TestCase):
         self.assertFalse(no_issue["passed"])
 
     def test_team_mode_requires_human_approvals_and_ignores_ai_bots(self):
-        t0 = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
+        t0 = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
         high_change = check_timelock.classify_change(
             "governance/gateway.yml",
             self.gateway_yaml,
@@ -288,6 +360,56 @@ class TimelockTests(unittest.TestCase):
         )
         self.assertTrue(approved_team["passed"])
         self.assertEqual(approved_team["validApprovals"], 2)
+
+    def test_wave2c_changes_classify_as_raises_without_bypass(self):
+        diag_yaml = (ROOT / "catalog/actions/host.arc-diagnostics.yml").read_text(encoding="utf-8")
+        restart_after = (ROOT / "catalog/actions/host.restart-agent.yml").read_text(encoding="utf-8")
+        restart_data = yaml.safe_load(restart_after)
+        restart_data.pop("arcRunCommand", None)
+        restart_before = yaml.safe_dump(restart_data, sort_keys=False)
+
+        policy_after = (ROOT / "governance/policy.yml").read_text(encoding="utf-8")
+        policy_data = yaml.safe_load(policy_after)
+        policy_data.pop("arcRunCommand", None)
+        policy_data["rules"] = [r for r in policy_data["rules"] if r.get("id") != "allow-arc-runcommand-actions"]
+        policy_before = yaml.safe_dump(policy_data, sort_keys=False)
+
+        rbac_bicep = (ROOT / "templates/rbac/avd-arc-runcommand-rbac.bicep").read_text(encoding="utf-8")
+        approve_yml = (ROOT / "templates/workflows/approve.yml").read_text(encoding="utf-8")
+
+        changes = [
+            check_timelock.classify_change("catalog/actions/host.arc-diagnostics.yml", None, diag_yaml, self.policy),
+            check_timelock.classify_change("catalog/actions/host.restart-agent.yml", restart_before, restart_after, self.policy),
+            check_timelock.classify_change("governance/policy.yml", policy_before, policy_after, self.policy),
+            check_timelock.classify_change("templates/rbac/avd-arc-runcommand-rbac.bicep", None, rbac_bicep, self.policy),
+            check_timelock.classify_change("templates/workflows/approve.yml", "name: Approve\n", approve_yml, self.policy),
+        ]
+        for change in changes:
+            self.assertTrue(change["protected"], change)
+            self.assertEqual(change["effect"], "raises", change)
+
+        t0 = datetime(2026, 12, 28, 9, 0, tzinfo=UTC)
+        pending = check_timelock.evaluate_timelock(
+            changes,
+            approvers=["owner"],
+            last_commit_utc=t0,
+            now_utc=t0 + timedelta(hours=12),
+            pinned_issue_open=True,
+        )
+        self.assertFalse(pending["passed"])
+        self.assertEqual(pending["status"], "pending")
+        self.assertEqual(pending["overallEffect"], "raises")
+        self.assertTrue(pending["timelockRequired"])
+
+        passed = check_timelock.evaluate_timelock(
+            changes,
+            approvers=["owner"],
+            last_commit_utc=t0,
+            now_utc=t0 + timedelta(hours=72),
+            pinned_issue_open=True,
+        )
+        self.assertTrue(passed["passed"])
+        self.assertEqual(passed["status"], "pass")
 
 
 if __name__ == "__main__":

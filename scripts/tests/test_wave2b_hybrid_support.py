@@ -846,9 +846,31 @@ class R4PlanGateGuardrailTests(unittest.TestCase):
         self.assertFalse(gate_apply.is_arc_compatible_action("HOST.RESTART-AGENT"))
 
         # azure-local
-        for ok_action in ("host.drain", "host.restart-agent"):
-            res = gate_apply.check_plan(_valid_gate_plan(action=ok_action, host_placement="azure-local"), root=ROOT)
-            self.assertEqual(res["status"], "ready", res)
+        res_drain_local = gate_apply.check_plan(_valid_gate_plan(action="host.drain", host_placement="azure-local"), root=ROOT)
+        self.assertEqual(res_drain_local["status"], "ready", res_drain_local)
+        self.assertFalse(res_drain_local["useArcIdentity"])
+
+        arc_restart_local = _valid_gate_plan(action="host.restart-agent", host_placement="azure-local")
+        arc_restart_local["preconditionState"].update(
+            {
+                "osType": "Windows",
+                "agentStatus": "Connected",
+                "agentVersion": "1.40.0",
+                "runCommandHandlerEnabled": True,
+                "machineName": "arc-host-01",
+                "resourceGroup": "rg-arc-avd-01",
+            }
+        )
+        res_restart_local = gate_apply.check_plan(
+            arc_restart_local,
+            runner_env={
+                "approveIdentity": "approve-arc-restart-agent",
+                "approveEnvironment": "approve-arc",
+            },
+            root=ROOT,
+        )
+        self.assertEqual(res_restart_local["status"], "ready", res_restart_local)
+        self.assertTrue(res_restart_local["useArcIdentity"])
         self.assertEqual(
             gate_apply.placement_refusals(
                 _valid_gate_plan(action="host.arc-diagnostics", host_placement="azure-local"),
@@ -870,9 +892,31 @@ class R4PlanGateGuardrailTests(unittest.TestCase):
             self.assertTrue(any("azure-local" in r for r in res["reasons"]), res["reasons"])
 
         # avd-hybrid
-        for ok_action in ("host.drain", "host.restart-agent"):
-            res = gate_apply.check_plan(_valid_gate_plan(action=ok_action, host_placement="avd-hybrid"), root=ROOT)
-            self.assertEqual(res["status"], "ready", res)
+        res_drain_hybrid = gate_apply.check_plan(_valid_gate_plan(action="host.drain", host_placement="avd-hybrid"), root=ROOT)
+        self.assertEqual(res_drain_hybrid["status"], "ready", res_drain_hybrid)
+        self.assertFalse(res_drain_hybrid["useArcIdentity"])
+
+        arc_restart_hybrid = _valid_gate_plan(action="host.restart-agent", host_placement="avd-hybrid")
+        arc_restart_hybrid["preconditionState"].update(
+            {
+                "osType": "Windows",
+                "agentStatus": "Connected",
+                "agentVersion": "1.40.0",
+                "runCommandHandlerEnabled": True,
+                "machineName": "arc-host-02",
+                "resourceGroup": "rg-arc-avd-01",
+            }
+        )
+        res_restart_hybrid = gate_apply.check_plan(
+            arc_restart_hybrid,
+            runner_env={
+                "approveIdentity": "approve-arc-restart-agent",
+                "approveEnvironment": "approve-arc",
+            },
+            root=ROOT,
+        )
+        self.assertEqual(res_restart_hybrid["status"], "ready", res_restart_hybrid)
+        self.assertTrue(res_restart_hybrid["useArcIdentity"])
         self.assertEqual(
             gate_apply.placement_refusals(
                 _valid_gate_plan(action="host.arc-diagnostics", host_placement="avd-hybrid"),
@@ -1004,13 +1048,17 @@ class R5LedgerAndWave2CExclusionTests(unittest.TestCase):
             self.assertEqual(item["monthlyRecurringUsd"], 0.0, item["resource"])
 
     def test_wave2c_exclusions_enforced(self) -> None:
+        # Wave 2C implements arcRunCommand, host.arc-diagnostics, RBAC Bicep, approve-arc, and $0.00/mo ledger item,
+        # while preserving zero L3 disconnected support, zero BYO-deployer VM templates, and standing: guarded.
         restart_yml = (ROOT / "catalog/actions/host.restart-agent.yml").read_text(encoding="utf-8")
-        self.assertNotIn("arcRunCommand", restart_yml)
+        self.assertIn("arcRunCommand:", restart_yml)
+        self.assertIn("standing: guarded", restart_yml)
 
         action_ymls = sorted(p.name for p in (ROOT / "catalog/actions").glob("*.yml"))
         self.assertEqual(
             action_ymls,
             [
+                "host.arc-diagnostics.yml",
                 "host.drain.yml",
                 "host.recycle-empty.yml",
                 "host.reregister.yml",
@@ -1019,11 +1067,41 @@ class R5LedgerAndWave2CExclusionTests(unittest.TestCase):
                 "host.stop.yml",
             ],
         )
-        self.assertFalse((ROOT / "catalog/actions/host.arc-diagnostics.yml").exists())
+        diag_yml = (ROOT / "catalog/actions/host.arc-diagnostics.yml").read_text(encoding="utf-8")
+        self.assertIn("standing: guarded", diag_yml)
 
         scripts = sorted(p.name for p in (ROOT / "catalog/actions/scripts").iterdir() if p.is_file())
-        self.assertEqual(scripts, ["Restart-AvdAgent.ps1"])
-        self.assertFalse((ROOT / "templates/rbac/avd-arc-runcommand-rbac.bicep").exists())
+        self.assertEqual(scripts, ["Get-AvdArcDiagnostics.ps1", "Restart-AvdAgent.ps1"])
+
+        rbac_bicep = ROOT / "templates/rbac/avd-arc-runcommand-rbac.bicep"
+        self.assertTrue(rbac_bicep.is_file())
+        rbac_text = rbac_bicep.read_text(encoding="utf-8")
+        self.assertIn("targetScope = 'resourceGroup'", rbac_text)
+        self.assertNotIn("Microsoft.Compute/virtualMachines", rbac_text)
+        self.assertNotIn("Microsoft.DesktopVirtualization/hostPools", rbac_text)
+
+        approve_yml = (ROOT / "templates/workflows/approve.yml").read_text(encoding="utf-8")
+        self.assertIn("environment: approve-arc", approve_yml)
+
+        # Zero L3 disconnected support invariant preserved
+        byo_schema = json.loads((ROOT / "contracts/artifacts/byo-blueprint.v1.schema.json").read_text(encoding="utf-8"))
+        self.assertEqual(byo_schema["properties"]["connectivity"]["enum"], ["connected", "intermittent"])
+        self.assertNotIn("disconnected", byo_schema["properties"]["connectivity"]["enum"])
+
+        # Zero BYO-deployer VM/host-pool templates in templates/
+        rbac_biceps = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "templates/rbac").rglob("*.bicep"))
+        self.assertEqual(rbac_biceps, ["templates/rbac/avd-arc-runcommand-rbac.bicep"])
+        for bicep in (ROOT / "templates").rglob("*.bicep"):
+            bicep_text = bicep.read_text(encoding="utf-8")
+            self.assertNotIn("Microsoft.Compute/virtualMachines", bicep_text, bicep)
+            self.assertNotIn("Microsoft.DesktopVirtualization/hostPools", bicep_text, bicep)
+            self.assertNotIn("Microsoft.AzureStackHCI/", bicep_text, bicep)
+
+        # Wave 2C ledger item carries $0.00/mo recurring delta
+        ledger = json.loads((ROOT / "docs/standing-cost-ledger.json").read_text(encoding="utf-8"))
+        wave2c_items = [it for it in ledger["items"] if "Wave 2C" in it["resource"]]
+        self.assertEqual(len(wave2c_items), 1)
+        self.assertEqual(wave2c_items[0]["monthlyRecurringUsd"], 0.0)
 
 
 if __name__ == "__main__":
