@@ -13,6 +13,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -421,6 +422,7 @@ class AssessStatusServerParityTests(unittest.TestCase):
                         "claims": [
                             {"typ": "oid", "val": "op-assess-1"},
                             {"typ": "preferred_username", "val": "operator@contoso.com"},
+                            {"typ": "exp", "val": str(int(time.time()) + 1800)},
                         ]
                     }
                 ).encode("utf-8")

@@ -20,7 +20,7 @@ param swarmMcpAppId string
 @description('Entra tenant ID (<tenant-id>).')
 param tenantId string = tenant().tenantId
 
-@description('Public hostname of avd-swarm-mcp (used to compute exact M365 widget origin).')
+@description('Public ASCII DNS hostname of avd-swarm-mcp (<= 253 chars, lowercase [a-z0-9-] labels, no leading/trailing hyphens or dots; used to compute exact M365 widget origin and RFC 9728 WWW-Authenticate metadata).')
 param mcpHostname string = 'mcp.contoso.example'
 
 @description('Comma-separated Entra client app IDs treated as interactive-harness (isPerson: false).')
@@ -29,12 +29,21 @@ param harnessAppIds string = ''
 @description('Comma-separated exact allowed CORS origins in addition to the computed M365 widget origin.')
 param allowedOrigins string = ''
 
-@description('Exact allowed CORS origins for ACA ingress.corsPolicy (e.g. computed 16-hex M365 widget origin https://<sha256(mcpHostname)[:16]>.widget-renderer.usercontent.microsoft plus explicit allowedOrigins). Empty array leaves ingress corsPolicy unset; never pass wildcard *.')
+@description('Exact non-wildcard HTTPS CORS origins for ACA ingress.corsPolicy (e.g. computed 16-hex M365 widget origin https://<sha256(mcpHostname)[:16]>.widget-renderer.usercontent.microsoft plus explicit allowedOrigins). Empty array leaves ingress corsPolicy unset; never pass wildcard * (runtime and CI enforce non-wildcard origins).')
 param corsAllowedOrigins array = []
 
 @description('Kill-switch position (run, halt-actions, halt-agents, halt-all).')
 @allowed(['run', 'halt-actions', 'halt-agents', 'halt-all'])
 param switchPosition string = 'run'
+
+@description('Monthly Azure resource group budget alert in USD (default $1).')
+param monthlyBudgetUsd int = 1
+
+@description('Optional email for the $1 resource group budget alert; leave empty to skip budget notification.')
+param budgetAlertEmail string = ''
+
+@description('Start date (YYYY-MM-01) for the monthly budget resource when budgetAlertEmail is set.')
+param budgetStartDate string = '2026-11-01'
 
 @description('Short unique suffix.')
 param suffix string = take(uniqueString(resourceGroup().id), 6)
@@ -68,16 +77,20 @@ resource mcpApp 'Microsoft.App/containerApps@2024-03-01' = {
         corsPolicy: empty(corsAllowedOrigins) ? null : {
           allowedOrigins: corsAllowedOrigins
           allowedMethods: [
-            'GET'
             'POST'
             'OPTIONS'
           ]
           allowedHeaders: [
             'Authorization'
             'Content-Type'
+            'MCP-Protocol-Version'
+            'Mcp-Method'
+            'Mcp-Name'
             'Mcp-Session-Id'
+            'Accept'
           ]
           exposeHeaders: [
+            'WWW-Authenticate'
             'Mcp-Session-Id'
           ]
           maxAge: 600
@@ -105,6 +118,9 @@ resource mcpApp 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'SWARM_MCP_HARNESS_APP_IDS', value: harnessAppIds }
             { name: 'SWARM_MCP_ALLOWED_ORIGINS', value: allowedOrigins }
             { name: 'KILL_SWITCH_POSITION', value: switchPosition }
+            // Application Insights disabled; APPINSIGHTS_DISABLED='true' alone does not stop ACA
+            // platform Log Analytics billing unless the Consumption managed environment sets
+            // appLogsConfiguration.destination == 'none' (--logs-destination none).
             { name: 'APPINSIGHTS_DISABLED', value: 'true' }
           ]
           probes: [
@@ -145,6 +161,12 @@ resource mcpApp 'Microsoft.App/containerApps@2024-03-01' = {
   }
 }
 
+// Built-in authentication ("Easy Auth"): AllowAnonymous permits unauthenticated RFC 9728 PRM
+// discovery (/.well-known/oauth-protected-resource*) and server-emitted 401 + WWW-Authenticate
+// challenges, while Easy Auth strips untrusted external X-MS-CLIENT-PRINCIPAL* headers and
+// cryptographically validates Entra Bearer JWTs when present. http_server.py fails closed on
+// missing/invalid principals and enforces per-tool OAuth scopes.
+// Live ACA smoke-test gate: verify invalid Bearer tokens never populate X-MS-CLIENT-PRINCIPAL.
 resource mcpAuth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = {
   parent: mcpApp
   name: 'current'
@@ -153,11 +175,7 @@ resource mcpAuth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = {
       enabled: true
     }
     globalValidation: {
-      unauthenticatedClientAction: 'Return401'
-      excludedPaths: [
-        '/healthz'
-        '/.well-known/oauth-authorization-server'
-      ]
+      unauthenticatedClientAction: 'AllowAnonymous'
     }
     identityProviders: {
       azureActiveDirectory: {
@@ -177,6 +195,32 @@ resource mcpAuth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = {
     login: {
       tokenStore: {
         enabled: false
+      }
+    }
+  }
+}
+
+// Optional RG budget alert named distinctly from budget-avdswarm-assistant-${suffix} so both
+// templates can deploy into the same resource group without colliding. Note: Consumption budgets
+// apply at resourceGroup scope, so when co-deployed with Buddy both track shared RG spend.
+resource mcpBudget 'Microsoft.Consumption/budgets@2023-11-01' = if (!empty(budgetAlertEmail)) {
+  name: 'budget-avdswarm-mcp-${suffix}'
+  properties: {
+    category: 'Cost'
+    amount: monthlyBudgetUsd
+    timeGrain: 'Monthly'
+    timePeriod: {
+      startDate: budgetStartDate
+    }
+    notifications: {
+      actual80: {
+        enabled: true
+        operator: 'GreaterThan'
+        threshold: 80
+        contactEmails: [
+          budgetAlertEmail
+        ]
+        thresholdType: 'Actual'
       }
     }
   }

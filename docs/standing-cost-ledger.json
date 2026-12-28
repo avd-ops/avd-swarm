@@ -47,29 +47,65 @@
     {
       "resource": "ca-avdswarm-buddy (Container App vCPU)",
       "region": "centralus",
-      "sku": "Consumption 0.25 vCPU (minReplicas 0, maxReplicas 2)",
+      "sku": "Consumption 0.25 vCPU (minReplicas 0, maxReplicas 1)",
       "quantity": 0.25,
       "unitPriceUsd": 0.000024,
       "billingUnit": "vCPU-second active ($0.000003/vCPU-second idle)",
       "monthlyRecurringUsd": 0.0,
       "pricingTimestamp": "2026-12-26",
-      "freeGrantAssumptions": "minReplicas=0 scales to zero at $0 idle; periodic scanner/healthz wake-ups consume shared subscription grant (180,000 vCPU-s/mo).",
+      "freeGrantAssumptions": "minReplicas=0 scales to zero at $0 idle; maxReplicas=1 halves ceiling and avoids CSRF split-brain; periodic scanner/healthz wake-ups consume shared subscription grant (180,000 vCPU-s/mo across up to 4 ACA apps).",
       "status": "priced"
     },
     {
       "resource": "ca-avdswarm-buddy (Container App Memory)",
       "region": "centralus",
-      "sku": "Consumption 0.5 GiB (minReplicas 0, maxReplicas 2)",
+      "sku": "Consumption 0.5 GiB (minReplicas 0, maxReplicas 1)",
       "quantity": 0.5,
       "unitPriceUsd": 0.000003,
       "billingUnit": "GiB-second active and idle",
       "monthlyRecurringUsd": 0.0,
       "pricingTimestamp": "2026-12-26",
-      "freeGrantAssumptions": "minReplicas=0 scales to zero at $0 idle; periodic scanner/healthz wake-ups consume shared subscription grant (360,000 GiB-s/mo).",
+      "freeGrantAssumptions": "minReplicas=0 scales to zero at $0 idle; maxReplicas=1; periodic scanner/healthz wake-ups consume shared subscription grant (360,000 GiB-s/mo across up to 4 ACA apps).",
       "status": "priced"
     },
     {
       "resource": "ca-avdswarm-buddy (HTTP Requests)",
+      "region": "centralus",
+      "sku": "Consumption External HTTPS Ingress (pre-compressed gzip + ETag/304 static caching)",
+      "quantity": 1,
+      "unitPriceUsd": 0.4,
+      "billingUnit": "1,000,000 requests",
+      "monthlyRecurringUsd": 0.0,
+      "pricingTimestamp": "2026-12-26",
+      "freeGrantAssumptions": "Covered by shared subscription grant (2,000,000 requests/mo); static assets use pre-compressed gzip and ETag/304; unauthenticated /api/* fails closed at buddy/server.py.",
+      "status": "priced"
+    },
+    {
+      "resource": "ca-avdswarm-mcp (Container App vCPU)",
+      "region": "centralus",
+      "sku": "Consumption 0.5 vCPU (minReplicas 0, maxReplicas 1)",
+      "quantity": 0.5,
+      "unitPriceUsd": 0.000024,
+      "billingUnit": "vCPU-second active ($0.000003/vCPU-second idle)",
+      "monthlyRecurringUsd": 0.0,
+      "pricingTimestamp": "2026-12-26",
+      "freeGrantAssumptions": "Mode B optional hosted MCP server; minReplicas=0 scales to zero at $0 idle; shares 180,000 vCPU-s/mo subscription grant across 4 apps (buddy, agentsApp, mcpServer, avd-swarm-mcp).",
+      "status": "priced"
+    },
+    {
+      "resource": "ca-avdswarm-mcp (Container App Memory)",
+      "region": "centralus",
+      "sku": "Consumption 1 GiB (minReplicas 0, maxReplicas 1)",
+      "quantity": 1,
+      "unitPriceUsd": 0.000003,
+      "billingUnit": "GiB-second active and idle",
+      "monthlyRecurringUsd": 0.0,
+      "pricingTimestamp": "2026-12-26",
+      "freeGrantAssumptions": "Mode B optional hosted MCP server; minReplicas=0 scales to zero at $0 idle; shares 360,000 GiB-s/mo subscription grant across 4 apps.",
+      "status": "priced"
+    },
+    {
+      "resource": "ca-avdswarm-mcp (HTTP Requests)",
       "region": "centralus",
       "sku": "Consumption External HTTPS Ingress",
       "quantity": 1,
@@ -77,7 +113,7 @@
       "billingUnit": "1,000,000 requests",
       "monthlyRecurringUsd": 0.0,
       "pricingTimestamp": "2026-12-26",
-      "freeGrantAssumptions": "Covered by shared subscription grant (2,000,000 requests/mo); unauthenticated requests fail at Easy Auth.",
+      "freeGrantAssumptions": "Covered by shared 2,000,000 requests/mo subscription grant; unauthenticated POST /mcp returns fail-closed 401 + RFC 9728 WWW-Authenticate.",
       "status": "priced"
     },
     {
@@ -177,15 +213,75 @@
       "totalMonthlyUsd": 0.1946
     }
   },
+  "mcpScannerNoiseModel": {
+    "description": "Mode B optional ca-avdswarm-mcp (0.5 vCPU, 1 GiB) standalone 300s cooldown model at 8 wake-ups/day (240 windows/month) and 50,000 HTTP requests/month, sharing the subscription grant across 4 ACA apps (buddy, agentsApp, mcpServer, avd-swarm-mcp).",
+    "replicaVcpu": 0.5,
+    "replicaMemoryGib": 1.0,
+    "cooldownWindowSeconds": 300,
+    "wakeupsPerMonth": 240,
+    "requestsPerMonth": 50000,
+    "sharedFourAppGrantModel": {
+      "apps": [
+        "ca-avdswarm-buddy (0.25 vCPU, 0.5 GiB)",
+        "agentsApp (0.5 vCPU, 1 GiB)",
+        "mcpServer (0.5 vCPU, 1 GiB)",
+        "ca-avdswarm-mcp (0.5 vCPU, 1 GiB)"
+      ],
+      "combinedVcpuSecondsPer300sWake": 525.0,
+      "combinedGibSecondsPer300sWake": 1050.0,
+      "maxCombined300sWindowsWithinFreeGrant": 342
+    },
+    "monthlyConsumption": {
+      "vcpuSeconds": 36000.0,
+      "gibSeconds": 72000.0,
+      "requests": 50000
+    },
+    "withinFreeGrant": {
+      "vcpuGrantUtilizationPct": 20.0,
+      "gibGrantUtilizationPct": 20.0,
+      "requestsGrantUtilizationPct": 2.5,
+      "monthlyUsd": 0.0
+    },
+    "postGrantWorstCase": {
+      "assumption": "Subscription monthly free grant 100% exhausted by co-resident workloads; entire 300s cooldown window billed conservatively at active vCPU rate.",
+      "vcpuUsd": 0.864,
+      "memoryUsd": 0.216,
+      "requestsUsd": 0.02,
+      "totalMonthlyUsd": 1.1
+    },
+    "postGrantActiveIdleSplit": {
+      "assumption": "Subscription monthly free grant 100% exhausted; 10s active + 290s idle per 300s cooldown window.",
+      "activeSecondsPerWake": 10,
+      "idleSecondsPerWake": 290,
+      "activeVcpuUsd": 0.0288,
+      "idleVcpuUsd": 0.1044,
+      "memoryUsd": 0.216,
+      "requestsUsd": 0.02,
+      "totalMonthlyUsd": 0.3692
+    }
+  },
   "bicepAssertions": {
     "templatePath": "templates/buddy/main.bicep",
     "minReplicas": 0,
-    "maxReplicas": 2,
+    "maxReplicas": 1,
     "cpu": 0.25,
     "memory": "0.5Gi",
     "privateEndpointEnabled": false,
     "plannedMaintenanceEnabled": false,
     "appInsightsDisabled": true,
     "tokenStoreEnabled": false
+  },
+  "mcpBicepAssertions": {
+    "templatePath": "templates/mcp-server/main.bicep",
+    "minReplicas": 0,
+    "maxReplicas": 1,
+    "cpu": 0.5,
+    "memory": "1Gi",
+    "privateEndpointEnabled": false,
+    "plannedMaintenanceEnabled": false,
+    "appInsightsDisabled": true,
+    "tokenStoreEnabled": false,
+    "unauthenticatedClientAction": "AllowAnonymous",
+    "optionalBudgetNamePrefix": "budget-avdswarm-mcp-"
   }
 }

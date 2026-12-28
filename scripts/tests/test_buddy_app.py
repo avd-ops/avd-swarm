@@ -6,13 +6,17 @@ from __future__ import annotations
 
 import base64
 import gzip
+import http.client
 import json
 import re
 import shutil
+import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -24,9 +28,8 @@ for folder in (ROOT / "scripts", ROOT / "buddy", ROOT / "runner", ROOT / "spikes
     if str(folder) not in sys.path:
         sys.path.insert(0, str(folder))
 
-import build_buddy_icons  # noqa: E402
-import runbook_endpoint  # noqa: E402
-import server as buddy_server  # noqa: E402
+import build_buddy_icons
+import server as buddy_server
 
 
 def _read_png_ihdr(path: Path) -> tuple[int, int, str]:
@@ -373,6 +376,7 @@ class ServerAndIntegrationTests(unittest.TestCase):
             "claims": [
                 {"typ": "preferred_username", "val": "alice@contoso.com"},
                 {"typ": "oid", "val": "operator-claim-1"},
+                {"typ": "exp", "val": str(int(time.time()) + 1800)},
             ],
         }
         encoded = base64.b64encode(json.dumps(principal_payload).encode("utf-8")).decode("ascii")
@@ -386,11 +390,23 @@ class ContainerAppBicepTests(unittest.TestCase):
     def test_bicep_template_enforces_decision_0010(self) -> None:
         bicep_text = (ROOT / "templates/buddy/main.bicep").read_text(encoding="utf-8")
         self.assertIn("minReplicas: 0", bicep_text)
+        self.assertIn("maxReplicas: 1", bicep_text)
         self.assertIn("Microsoft.App/containerApps/authConfigs@2024-03-01", bicep_text)
         self.assertNotIn("clientSecretSettingName", bicep_text)
-        self.assertIn("RedirectToLoginPage", bicep_text)
+        self.assertIn("AllowAnonymous", bicep_text)
+        self.assertNotIn("RedirectToLoginPage", bicep_text)
+        self.assertNotIn("redirectToProvider", bicep_text)
+        self.assertNotIn("excludedPaths", bicep_text)
         self.assertIn("tokenStore: {\n        enabled: false\n      }", bicep_text)
-        for env_name in ("BUDDY_UAMI_CLIENT_ID", "MCP_APP_ID", "AGENT_IDENTITY_APP_ID", "AGENT_MODEL"):
+        for env_name in (
+            "BUDDY_UAMI_CLIENT_ID",
+            "MCP_APP_ID",
+            "AGENT_IDENTITY_APP_ID",
+            "AGENT_MODEL",
+            "BUDDY_EXPECTED_AUD",
+            "BUDDY_EXPECTED_ISS",
+            "BUDDY_EXPECTED_TID",
+        ):
             self.assertIn(f"name: '{env_name}'", bicep_text)
 
         spike_bicep = (ROOT / "spikes/s1a/infra/main.bicep").read_text(encoding="utf-8")
@@ -499,7 +515,7 @@ class LiveAgentApiRelayTests(unittest.TestCase):
         agent_api_dir = ROOT / "spikes/s1a/agent_api"
         if str(agent_api_dir) not in sys.path:
             sys.path.insert(0, str(agent_api_dir))
-        import runbook_endpoint  # noqa: E402
+        import runbook_endpoint
 
         # Delegated operator token with Mcp.Tools.ReadWrite passes
         self.assertTrue(
@@ -887,6 +903,384 @@ function runAt(href) {
                 check=False,
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+
+class BuddyHardeningTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not (ROOT / "buddy/app/icons/icon-512.png").is_file():
+            build_buddy_icons.build_icons(ROOT)
+
+    def setUp(self) -> None:
+        self.state = buddy_server.BuddyState(require_easy_auth=False, sim_mode=True)
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), buddy_server.make_handler(self.state))
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def _raw_http(self, raw_request: bytes) -> tuple[int, dict[str, str], bytes]:
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            sock.sendall(raw_request)
+            chunks: list[bytes] = []
+            while True:
+                buf = sock.recv(4096)
+                if not buf:
+                    break
+                chunks.append(buf)
+        raw_resp = b"".join(chunks)
+        head, _, body = raw_resp.partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        status_code = int(lines[0].split(" ", 2)[1])
+        hdrs: dict[str, str] = {}
+        for ln in lines[1:]:
+            if ":" in ln:
+                k, v = ln.split(":", 1)
+                hdrs[k.strip().lower()] = v.strip()
+        return status_code, hdrs, body
+
+    def test_parse_client_principal_strict_claims_and_no_bare_fallback(self) -> None:
+        now = 1_800_000_000.0
+        app_guid = "-".join(["11111111", "2222", "3333", "4444", "555555555555"])  # noqa: FLY002
+
+        def _b64(obj: object) -> str:
+            return base64.b64encode(json.dumps(obj).encode("utf-8")).decode("ascii")
+
+        # Bare X-MS-CLIENT-PRINCIPAL-ID / -NAME must fail closed
+        self.assertIsNone(
+            buddy_server.parse_client_principal(
+                {"X-MS-CLIENT-PRINCIPAL-ID": "oid-1", "X-MS-CLIENT-PRINCIPAL-NAME": "alice@contoso.com"},
+                now_ts=now,
+            )
+        )
+
+        # Invalid base64 / non-dict JSON / missing oid / missing or bad exp / future nbf -> None
+        for bad_hdr in (
+            "not-valid-base64!!!",
+            _b64(["not", "a", "dict"]),
+            _b64({"claims": [{"typ": "preferred_username", "val": "alice@contoso.com"}, {"typ": "exp", "val": str(int(now + 600))}]}),
+            _b64({"claims": [{"typ": "oid", "val": "oid-1"}]}),
+            _b64({"claims": [{"typ": "oid", "val": "oid-1"}, {"typ": "exp", "val": "NaN"}]}),
+            _b64({"claims": [{"typ": "oid", "val": "oid-1"}, {"typ": "exp", "val": "inf"}]}),
+            _b64({"claims": [{"typ": "oid", "val": "oid-1"}, {"typ": "exp", "val": str(int(now - 5))}]}),
+            _b64({"claims": [{"typ": "oid", "val": "oid-1"}, {"typ": "exp", "val": str(int(now + 600))}, {"typ": "nbf", "val": str(int(now + 60))}]}),
+        ):
+            self.assertIsNone(
+                buddy_server.parse_client_principal({"X-MS-CLIENT-PRINCIPAL": bad_hdr}, now_ts=now),
+                f"Expected None for {bad_hdr}",
+            )
+
+        # Expected aud / iss / tid enforcement (both api://<guid> and bare <guid> accepted)
+        valid_claims = [
+            {"typ": "oid", "val": "oid-1"},
+            {"typ": "preferred_username", "val": "alice@contoso.com"},
+            {"typ": "aud", "val": app_guid},
+            {"typ": "iss", "val": "https://login.microsoftonline.com/<tenant-id>/v2.0"},
+            {"typ": "tid", "val": "contoso-tid"},
+            {"typ": "exp", "val": str(int(now + 600))},
+            {"typ": "nbf", "val": str(int(now - 10))},
+        ]
+        hdr = _b64({"claims": valid_claims})
+        ok = buddy_server.parse_client_principal(
+            {"X-MS-CLIENT-PRINCIPAL": hdr},
+            expected_aud=f"api://{app_guid}",
+            expected_iss="https://login.microsoftonline.com/<tenant-id>/v2.0",
+            expected_tid="contoso-tid",
+            now_ts=now,
+        )
+        self.assertIsNotNone(ok)
+        self.assertEqual(ok["oid"], "oid-1")
+        self.assertEqual(ok["name"], "alice@contoso.com")
+
+        # Mismatched aud / iss / tid fail closed
+        self.assertIsNone(
+            buddy_server.parse_client_principal(
+                {"X-MS-CLIENT-PRINCIPAL": hdr},
+                expected_aud="api://wrong-app",
+                now_ts=now,
+            )
+        )
+        self.assertIsNone(
+            buddy_server.parse_client_principal(
+                {"X-MS-CLIENT-PRINCIPAL": hdr},
+                expected_iss="https://evil.example/v2.0",
+                now_ts=now,
+            )
+        )
+        self.assertIsNone(
+            buddy_server.parse_client_principal(
+                {"X-MS-CLIENT-PRINCIPAL": hdr},
+                expected_tid="other-tid",
+                now_ts=now,
+            )
+        )
+
+    def test_post_framing_and_body_bounds(self) -> None:
+        # Duplicate Content-Length -> 400
+        st_dup_cl, _, _ = self._raw_http(
+            b"POST /api/turns HTTP/1.1\r\n"
+            b"Host: 127.0.0.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Content-Length: 2\r\n"
+            b"Content-Length: 2\r\n\r\n{}"
+        )
+        self.assertEqual(st_dup_cl, 400)
+
+        # Duplicate Content-Type -> 400
+        st_dup_ct, _, _ = self._raw_http(
+            b"POST /api/turns HTTP/1.1\r\n"
+            b"Host: 127.0.0.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Content-Length: 2\r\n\r\n{}"
+        )
+        self.assertEqual(st_dup_ct, 400)
+
+        # Transfer-Encoding: chunked -> 411 or 501
+        st_te, _, _ = self._raw_http(
+            b"POST /api/turns HTTP/1.1\r\n"
+            b"Host: 127.0.0.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Transfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n"
+        )
+        self.assertIn(st_te, (411, 501))
+
+        # Negative / malformed Content-Length -> 400
+        for bad_len in (b"-5", b"abc"):
+            st_len, _, _ = self._raw_http(
+                b"POST /api/turns HTTP/1.1\r\n"
+                b"Host: 127.0.0.1\r\n"
+                b"Connection: close\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Content-Length: " + bad_len + b"\r\n\r\n"
+            )
+            self.assertEqual(st_len, 400, bad_len)
+
+        # > 131072 bytes -> 413
+        st_413, _, _ = self._raw_http(
+            b"POST /api/turns HTTP/1.1\r\n"
+            b"Host: 127.0.0.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Content-Length: 131073\r\n\r\n"
+        )
+        self.assertEqual(st_413, 413)
+
+        # Invalid UTF-8 -> 400
+        st_utf8, _, _ = self._raw_http(
+            b"POST /api/turns HTTP/1.1\r\n"
+            b"Host: 127.0.0.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Content-Length: 2\r\n\r\n\xff\xfe"
+        )
+        self.assertEqual(st_utf8, 400)
+
+        # Non-dict JSON body -> 400
+        st_arr, _, _ = self._raw_http(
+            b"POST /api/turns HTTP/1.1\r\n"
+            b"Host: 127.0.0.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Content-Length: 5\r\n\r\n[1,2]"
+        )
+        self.assertEqual(st_arr, 400)
+
+    def test_static_404_missing_assets_gzip_etag_and_304(self) -> None:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            for missing_path in ("/assets/does-not-exist.css", "/icons/does-not-exist.png"):
+                conn.request("GET", missing_path)
+                resp = conn.getresponse()
+                body = resp.read()
+                self.assertEqual(resp.status, 404, missing_path)
+                self.assertEqual(json.loads(body.decode("utf-8")), {"error": "not-found"}, missing_path)
+
+            conn.request("GET", "/app.js", headers={"Accept-Encoding": "gzip"})
+            resp_js = conn.getresponse()
+            js_gz = resp_js.read()
+            self.assertEqual(resp_js.status, 200)
+            self.assertEqual(resp_js.getheader("Content-Encoding"), "gzip")
+            etag = resp_js.getheader("ETag")
+            self.assertIsNotNone(etag)
+            self.assertTrue(etag)
+            self.assertIn("max-age=", resp_js.getheader("Cache-Control") or "")
+            decompressed = gzip.decompress(js_gz)
+            self.assertEqual(decompressed, (ROOT / "buddy/app/app.js").read_bytes())
+
+            conn.request("GET", "/app.js", headers={"If-None-Match": etag})
+            resp_304 = conn.getresponse()
+            body_304 = resp_304.read()
+            self.assertEqual(resp_304.status, 304)
+            self.assertEqual(body_304, b"")
+        finally:
+            conn.close()
+
+    def test_buddy_state_bounds_and_pruning(self) -> None:
+        st = buddy_server.BuddyState(require_easy_auth=False, sim_mode=True)
+        for i in range(1100):
+            st.start_turn(
+                f"Which hosts were idle {i}?",
+                "off",
+                {"oid": "op-1", "name": "alice@contoso.com"},
+                assistant_mode="buddy",
+                idempotency_key=f"k-{i}",
+            )
+        self.assertLessEqual(len(st.turns), 1024)
+        self.assertLessEqual(len(st.idempotency_turns), 2048)
+
+        # Trip audit log bounded & stale timestamps pruned
+        handler_cls = buddy_server.make_handler(st)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            st._trip_timestamps["stale-op"] = [time.monotonic() - 120.0]
+            st.assistant_daily_spend_usd["1999-01-01:alice@contoso.com:buddy"] = 0.12
+            conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+            for _ in range(5):
+                payload = json.dumps({"position": "halt-actions", "confirm": "halt-actions"}).encode("utf-8")
+                conn.request("POST", "/api/switch/trip", body=payload, headers={"Content-Type": "application/json"})
+                r = conn.getresponse()
+                r.read()
+                self.assertEqual(r.status, 200)
+            conn.close()
+            self.assertLessEqual(len(st.trip_audit_log), 500)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_buddy_ui_login_redirect_and_401_handling(self) -> None:
+        html_text = (ROOT / "buddy/app/index.html").read_text(encoding="utf-8")
+        self.assertIn('href="/.auth/login/aad?post_login_redirect_uri=/"', html_text)
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node not installed")
+
+        script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+// 1. workbench.js: 401 on /api/status must suppress /api/artifacts/* and DEMO_ARTIFACTS rendering
+const wbCode = fs.readFileSync("buddy/app/workbench.js", "utf8");
+const postureRoot = { children: [], replaceChildren() { this.children = []; }, appendChild(c) { this.children.push(c); } };
+const fetchedUrls = [];
+let wbDomReady = null;
+const noop = () => {};
+const makeEl = () => ({
+  hidden: false, textContent: "", value: "", dataset: {}, style: {}, open: false,
+  classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
+  setAttribute: noop, getAttribute: () => "", addEventListener: noop,
+  querySelector: () => makeEl(), querySelectorAll: () => [],
+  appendChild: noop, replaceChildren: noop, focus: noop, removeAttribute: noop,
+});
+const wbCtx = {
+  URL, URLSearchParams, Set, Object, Array, Number, String, Boolean, Math, JSON,
+  console, setTimeout, clearTimeout,
+  HTMLButtonElement: { prototype: {} },
+  HTMLDialogElement: { prototype: {} },
+  window: {
+    location: { href: "https://wb.example/", origin: "https://wb.example", pathname: "/", hostname: "wb.example", protocol: "https:", search: "", hash: "" },
+    localStorage: { getItem: () => null, setItem: noop },
+    history: { replaceState: noop },
+    addEventListener: noop,
+  },
+  document: {
+    documentElement: { setAttribute: noop, removeAttribute: noop },
+    getElementById: (id) => (id === "wb-posture-body" ? postureRoot : makeEl()),
+    querySelectorAll: () => [],
+    createElement: () => makeEl(),
+    createTextNode: (t) => ({ textContent: t }),
+    addEventListener: (ev, fn) => { if (ev === "DOMContentLoaded") wbDomReady = fn; },
+  },
+  fetch: async (url) => {
+    fetchedUrls.push(url);
+    return { ok: false, status: 401, json: async () => ({ error: "unauthenticated" }) };
+  },
+};
+wbCtx.window.window = wbCtx.window;
+vm.runInNewContext(wbCode, wbCtx);
+
+(async () => {
+  await wbDomReady();
+  assert.deepStrictEqual(fetchedUrls, ["/api/status"], "Must not call /api/artifacts/posture after 401");
+  assert.strictEqual(postureRoot.children.length, 0, "Must not render DEMO_ARTIFACTS after 401");
+
+  // 2. app.js: tripKillSwitch 401 routes to #screen-signin instead of #screen-halted
+  const appCode = fs.readFileSync("buddy/app/app.js", "utf8");
+  const screens = {
+    "screen-chat": { hidden: true },
+    "screen-status": { hidden: true },
+    "screen-settings": { hidden: true },
+    "screen-halted": { hidden: true },
+    "screen-signin": { hidden: true },
+    "signin-draft-note": { hidden: true, textContent: "" },
+  };
+  let clickHandler = null;
+  let appDomReady = null;
+  const appCtx = {
+    URL, URLSearchParams, Set, Object, Array, Number, String, Boolean, Math, JSON,
+    console, setTimeout, clearTimeout,
+    CustomEvent: function CustomEvent(n, d) { this.type = n; this.detail = d; },
+    navigator: { onLine: true },
+    window: {
+      location: { href: "https://wb.example/", origin: "https://wb.example", pathname: "/", protocol: "https:", search: "", hash: "" },
+      localStorage: { getItem: () => null, setItem: noop },
+      matchMedia: () => ({ matches: false, addEventListener: noop }),
+      setTimeout: () => 0, clearTimeout: noop, addEventListener: noop, dispatchEvent: noop, innerWidth: 1280,
+    },
+    document: {
+      hidden: false,
+      documentElement: { setAttribute: noop, removeAttribute: noop },
+      body: makeEl(),
+      createElement: () => makeEl(),
+      createTextNode: (t) => ({ textContent: t }),
+      getElementById: (id) => {
+        if (screens[id]) return screens[id];
+        if (id === "confirm-trip-btn") return { ...makeEl(), addEventListener: (ev, fn) => { if (ev === "click") clickHandler = fn; } };
+        if (id === "trip-target-select") return { ...makeEl(), value: "halt-actions" };
+        if (id === "trip-confirm-input") return { ...makeEl(), value: "halt-actions" };
+        return makeEl();
+      },
+      querySelector: () => makeEl(),
+      querySelectorAll: () => [],
+      addEventListener: (ev, fn) => { if (ev === "DOMContentLoaded") appDomReady = fn; },
+    },
+    fetch: async (url) => {
+      if (url === "/api/switch/trip") return { ok: false, status: 401, json: async () => ({ error: "unauthenticated" }) };
+      return { ok: false, status: 401, json: async () => ({ error: "unauthenticated" }) };
+    },
+    AVD_BUDDY_FIXTURES: null,
+  };
+  appCtx.window.window = appCtx.window;
+  vm.runInNewContext(appCode, appCtx);
+  appDomReady();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(typeof clickHandler, "function", "confirm-trip-btn click handler must be wired");
+  screens["screen-signin"].hidden = true;
+  screens["screen-halted"].hidden = true;
+  await clickHandler();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(screens["screen-signin"].hidden, false, "401 on tripKillSwitch must show sign-in screen");
+  assert.strictEqual(screens["screen-halted"].hidden, true, "401 on tripKillSwitch must not show halted screen");
+})();
+"""
+        proc = subprocess.run(
+            [node_bin, "-e", script],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
 if __name__ == "__main__":

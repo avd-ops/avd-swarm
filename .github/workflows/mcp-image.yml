@@ -92,14 +92,26 @@ jobs:
               raise RuntimeError("Container did not become ready on /healthz")
           assert health == {"ok": True, "service": "avd-swarm-mcp"}, health
 
-          # 2. OAuth metadata (DCR disabled, PKCE S256, harness scopes)
-          with urllib.request.urlopen(f"{base}/.well-known/oauth-authorization-server", timeout=5) as r:
-              assert r.status == 200, r.status
-              meta = json.loads(r.read().decode("utf-8"))
-          assert "S256" in meta.get("code_challenge_methods_supported", []), meta
-          scopes = set(meta.get("scopes_supported", []))
-          assert {"Mcp.Tools.Harness.Read", "Mcp.Tools.Harness.Propose"}.issubset(scopes), meta
-          assert "registration_endpoint" not in meta, meta
+          # 2. RFC 9728 Protected Resource Metadata (dual endpoints) & removed OAuth AS metadata
+          for prm_path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"):
+              with urllib.request.urlopen(f"{base}{prm_path}", timeout=5) as r:
+                  assert r.status == 200, (prm_path, r.status)
+                  meta = json.loads(r.read().decode("utf-8"))
+              assert meta.get("resource") == "api://avd-swarm-mcp", meta
+              assert meta.get("authorization_servers"), meta
+              assert meta.get("bearer_methods_supported") == ["header"], meta
+              scopes = set(meta.get("scopes_supported", []))
+              assert {
+                  "api://avd-swarm-mcp/Mcp.Tools.Harness.Read",
+                  "api://avd-swarm-mcp/Mcp.Tools.Harness.Propose",
+              }.issubset(scopes), meta
+              assert "registration_endpoint" not in meta, meta
+
+          try:
+              urllib.request.urlopen(f"{base}/.well-known/oauth-authorization-server", timeout=5)
+              raise AssertionError("Expected 404 on /.well-known/oauth-authorization-server")
+          except urllib.error.HTTPError as e:
+              assert e.code == 404, e.code
 
           # 3. DCR disabled (POST /register -> 403 dcr-disabled)
           req = urllib.request.Request(f"{base}/register", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
@@ -126,11 +138,15 @@ jobs:
           except urllib.error.HTTPError as e:
               assert e.code == 403, e.code
 
-          # 5. Fail-closed POST /mcp without Bearer token (401 missing-bearer)
+          # 5. Fail-closed POST /mcp without Bearer token (401 missing-bearer + RFC 9728 WWW-Authenticate)
           req = urllib.request.Request(
               f"{base}/mcp",
               data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode("utf-8"),
-              headers={"Content-Type": "application/json"},
+              headers={
+                  "Content-Type": "application/json",
+                  "Accept": "application/json",
+                  "MCP-Protocol-Version": "2026-07-28",
+              },
               method="POST",
           )
           try:
@@ -138,9 +154,11 @@ jobs:
               raise AssertionError("Expected 401 on unauthenticated POST /mcp")
           except urllib.error.HTTPError as e:
               body = json.loads(e.read().decode("utf-8"))
+              www_auth = e.headers.get("WWW-Authenticate", "")
               assert e.code == 401 and body.get("error") == "missing-bearer", (e.code, body)
+              assert 'resource_metadata="https://mcp.contoso.example/.well-known/oauth-protected-resource"' in www_auth, www_auth
 
-          print("Container smoke PASS: /healthz, oauth metadata, DCR 403, M365 widget CORS 204/403, POST /mcp 401")
+          print("Container smoke PASS: /healthz, RFC 9728 PRM, AS 404, DCR 403, M365 widget CORS 204/403, POST /mcp 401")
           PY
 
       - name: Push digest-pinned image to GHCR

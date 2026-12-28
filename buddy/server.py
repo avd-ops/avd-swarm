@@ -13,22 +13,29 @@ Serves:
 from __future__ import annotations
 
 import base64
+import binascii
 import gzip
 import hashlib
 import hmac
+import itertools
 import json
-import mimetypes
+import math
 import os
+import re
 import secrets
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections import OrderedDict, deque
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, NamedTuple
 
 import yaml
 
@@ -37,12 +44,12 @@ for _p in (ROOT, ROOT / "scripts", ROOT / "mcp_server", ROOT / "gate"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import build_buddy_icons  # noqa: E402
-import voice_check  # noqa: E402
-from avd_swarm_mcp import tools as mcp_tools  # noqa: E402
-from buddy import assistant_router  # noqa: E402
-from buddy import transcript_store  # noqa: E402
-from buddy.build_artifacts import (  # noqa: E402
+import build_buddy_icons
+import voice_check
+from avd_swarm_mcp import tools as mcp_tools
+
+from buddy import assistant_router, transcript_store
+from buddy.build_artifacts import (
     CSP_HEADER,
     DEPLOY_CSP_HEADER,
     REFERRER_POLICY,
@@ -118,33 +125,113 @@ DEFAULT_FIXTURE_PLAN = {
 }
 
 
-def parse_client_principal(headers: dict[str, str]) -> dict[str, str] | None:
-    """Extracts the verified operator identity from Container Apps Easy Auth headers (docs/buddy-app.md section 4)."""
-    lowered = {k.lower(): v for k, v in headers.items()}
-    encoded = lowered.get("x-ms-client-principal", "").strip()
-    if encoded:
-        try:
-            raw = base64.b64decode(encoded).decode("utf-8")
-            payload = json.loads(raw)
-            claims = {c.get("typ"): c.get("val") for c in payload.get("claims", []) if isinstance(c, dict)}
-            oid = (
-                claims.get("http://schemas.microsoft.com/identity/claims/objectidentifier")
-                or claims.get("oid")
-                or lowered.get("x-ms-client-principal-id", "")
-            )
-            name = (
-                claims.get("preferred_username")
-                or claims.get("name")
-                or lowered.get("x-ms-client-principal-name", "operator@contoso.com")
-            )
-            return {"oid": str(oid or "operator"), "name": str(name)}
-        except Exception:
+MAX_BODY_BYTES = 131072
+MAX_TURNS = 1024
+MAX_IDEMPOTENCY_KEYS = 2048
+MAX_TRIP_AUDIT_LOG = 500
+MAX_TRIP_RATE_KEYS = 4096
+MAX_DAILY_SPEND_KEYS = 1024
+SOCKET_TIMEOUT_S = 15.0
+MAX_CONCURRENT_REQUESTS = 64
+_DIGITS_RE = re.compile(r"\A\d+\Z")
+
+
+class StaticAsset(NamedTuple):
+    content_type: str
+    data: bytes
+    gzip_data: bytes | None
+    etag: str
+    compressible: bool
+
+
+def _parse_finite_timestamp(raw_val: Any) -> float | None:
+    if raw_val is None or isinstance(raw_val, bool):
+        return None
+    try:
+        val = float(raw_val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(val):
+        return None
+    return val
+
+
+def parse_client_principal(
+    headers: Mapping[str, str],
+    *,
+    expected_aud: str = "",
+    expected_iss: str = "",
+    expected_tid: str = "",
+    now_ts: float | None = None,
+) -> dict[str, str] | None:
+    """Extracts and validates the verified operator identity from Container Apps Easy Auth headers."""
+    lowered = {str(k).lower(): v for k, v in headers.items()}
+    encoded = str(lowered.get("x-ms-client-principal") or "").strip()
+    if not encoded:
+        return None
+    try:
+        raw = base64.b64decode(encoded, validate=True).decode("utf-8")
+        payload = json.loads(raw)
+    except (binascii.Error, ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    raw_claims = payload.get("claims")
+    if not isinstance(raw_claims, list):
+        return None
+    claims: dict[str, Any] = {}
+    for item in raw_claims:
+        if isinstance(item, dict) and item.get("typ") is not None:
+            claims[str(item["typ"])] = item.get("val")
+
+    oid = str(
+        claims.get("http://schemas.microsoft.com/identity/claims/objectidentifier")
+        or claims.get("oid")
+        or ""
+    ).strip()
+    if not oid:
+        return None
+
+    now = time.time() if now_ts is None else float(now_ts)
+    exp_val = _parse_finite_timestamp(claims.get("exp"))
+    if exp_val is None or exp_val <= now:
+        return None
+
+    if "nbf" in claims and claims.get("nbf") is not None:
+        nbf_val = _parse_finite_timestamp(claims.get("nbf"))
+        if nbf_val is None or nbf_val > now:
             return None
-    principal_id = lowered.get("x-ms-client-principal-id", "").strip()
-    principal_name = lowered.get("x-ms-client-principal-name", "").strip()
-    if principal_id or principal_name:
-        return {"oid": principal_id or "operator", "name": principal_name or "operator@contoso.com"}
-    return None
+
+    exp_aud = expected_aud.strip()
+    if exp_aud:
+        aud = str(claims.get("aud") or "").strip()
+        bare_aud = exp_aud[len("api://") :] if exp_aud.startswith("api://") else ""
+        if aud != exp_aud and (not bare_aud or aud != bare_aud):
+            return None
+
+    exp_iss = expected_iss.strip()
+    if exp_iss:
+        iss = str(claims.get("iss") or "").strip()
+        if iss != exp_iss:
+            return None
+
+    exp_tid = expected_tid.strip()
+    if exp_tid:
+        tid = str(
+            claims.get("http://schemas.microsoft.com/identity/claims/tenantid")
+            or claims.get("tid")
+            or ""
+        ).strip()
+        if tid != exp_tid:
+            return None
+
+    name = str(
+        claims.get("preferred_username")
+        or claims.get("name")
+        or claims.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name")
+        or oid
+    ).strip()
+    return {"oid": oid, "name": name or oid}
 
 
 def fetch_managed_identity_token(resource: str, client_id: str = "") -> str:
@@ -164,9 +251,9 @@ def fetch_managed_identity_token(resource: str, client_id: str = "") -> str:
         return str(data.get("access_token", ""))
 
 
-def load_static_files(app_dir: Path = APP_DIR) -> dict[str, tuple[str, bytes]]:
-    """Pre-indexes static files under buddy/app/ so request paths never touch the filesystem or mimetypes."""
-    table: dict[str, tuple[str, bytes]] = {}
+def load_static_files(app_dir: Path = APP_DIR) -> dict[str, StaticAsset]:
+    """Pre-indexes static files under buddy/app/ with pre-computed ETags and gzip payloads."""
+    table: dict[str, StaticAsset] = {}
     root = app_dir.resolve()
     for file_path in sorted(root.rglob("*")):
         if not file_path.is_file():
@@ -174,7 +261,13 @@ def load_static_files(app_dir: Path = APP_DIR) -> dict[str, tuple[str, bytes]]:
         rel = "/" + file_path.relative_to(root).as_posix()
         ext = file_path.suffix.lower()
         content_type = MIME_OVERRIDES.get(ext, "application/octet-stream")
-        table[rel] = (content_type, file_path.read_bytes())
+        data = file_path.read_bytes()
+        etag = f'"{hashlib.sha256(data).hexdigest()[:16]}"'
+        compressible = content_type.startswith(
+            ("text/", "application/javascript", "application/json", "application/manifest+json", "image/svg+xml")
+        )
+        gzip_data = gzip.compress(data, compresslevel=6, mtime=0) if (compressible and len(data) >= 256) else None
+        table[rel] = StaticAsset(content_type, data, gzip_data, etag, compressible)
     if "/index.html" in table:
         table["/"] = table["/index.html"]
     return table
@@ -212,12 +305,19 @@ class BuddyState:
         runtime_tier: str = "demo",
         app_dir: Path | None = None,
         zone_a_base_url: str = "",
+        expected_aud: str = "",
+        expected_iss: str = "",
+        expected_tid: str = "",
     ) -> None:
+        self._lock = threading.RLock()
         self.require_easy_auth = require_easy_auth
         self.sim_mode = sim_mode
         self.enforce_csrf = enforce_csrf
         self.runtime_tier = runtime_tier
         self.zone_a_base_url = zone_a_base_url.strip()
+        self.expected_aud = expected_aud.strip()
+        self.expected_iss = expected_iss.strip()
+        self.expected_tid = expected_tid.strip()
         self.app_dir = (app_dir or APP_DIR).resolve()
         self._csrf_secret = secrets.token_bytes(32)
         self.switch_position = switch_position
@@ -235,9 +335,9 @@ class BuddyState:
         self.index_cfg = assistant_router.load_yaml_safe(ROOT / "governance/assistant-index.yml")
         self.policy_cfg = assistant_router.load_yaml_safe(ROOT / "governance/policy.yml")
         self.answers_cfg = assistant_router.load_yaml_safe(ROOT / "governance/answers.yml")
-        self._trip_timestamps: dict[str, list[float]] = {}
+        self._trip_timestamps: OrderedDict[str, list[float]] = OrderedDict()
         self.pending_reservations_usd = 0.0
-        self.trip_audit_log: list[dict[str, str]] = []
+        self.trip_audit_log: deque[dict[str, str]] = deque(maxlen=MAX_TRIP_AUDIT_LOG)
         self.snippet_allowlist = assistant_router.load_snippet_allowlist(ROOT)
         self.mcp_core = mcp_tools.AvdSwarmMcpCore(
             repo_root=ROOT,
@@ -263,9 +363,9 @@ class BuddyState:
         self.learn_search = learn_search if learn_search is not None else (os.environ.get("AVD_LEARN_SEARCH", "1").strip() != "0")
         self.learn_opener = learn_opener
         self.static_files = load_static_files(self.app_dir)
-        self.turns: dict[str, dict[str, Any]] = {}
-        self.idempotency_turns: dict[str, str] = {}
-        self.assistant_daily_spend_usd: dict[str, float] = {}
+        self.turns: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self.idempotency_turns: OrderedDict[str, str] = OrderedDict()
+        self.assistant_daily_spend_usd: OrderedDict[str, float] = OrderedDict()
         self.pending_plans_count = 0
         self.transcript_store = transcript_store.TranscriptStore()
         self.replies_since_aside = 99
@@ -318,8 +418,46 @@ class BuddyState:
             ],
         }
 
+    def _store_turn(self, turn_id: str, turn_obj: dict[str, Any]) -> None:
+        with self._lock:
+            self.turns[turn_id] = turn_obj
+            self.turns.move_to_end(turn_id)
+            while len(self.turns) > MAX_TURNS:
+                self.turns.popitem(last=False)
+
+    def _store_idempotency(self, idempotency_key: str, turn_id: str) -> None:
+        if not idempotency_key:
+            return
+        with self._lock:
+            self.idempotency_turns[idempotency_key] = turn_id
+            self.idempotency_turns.move_to_end(idempotency_key)
+            while len(self.idempotency_turns) > MAX_IDEMPOTENCY_KEYS:
+                self.idempotency_turns.popitem(last=False)
+
+    def _prune_daily_spend(self, today_utc: str | None = None) -> str:
+        today = today_utc or datetime.now(UTC).strftime("%Y-%m-%d")
+        today_prefix = f"{today}:"
+        with self._lock:
+            for key in list(self.assistant_daily_spend_usd.keys()):
+                if len(key) >= 11 and key[4] == "-" and key[7] == "-" and key[10] == ":" and not key.startswith(today_prefix):
+                    del self.assistant_daily_spend_usd[key]
+            while len(self.assistant_daily_spend_usd) > MAX_DAILY_SPEND_KEYS:
+                self.assistant_daily_spend_usd.popitem(last=False)
+        return today
+
+    def _prune_trip_timestamps(self, now_ts: float) -> None:
+        with self._lock:
+            for oid in list(self._trip_timestamps.keys()):
+                fresh = [ts for ts in self._trip_timestamps[oid] if now_ts - ts < 60.0]
+                if fresh:
+                    self._trip_timestamps[oid] = fresh
+                else:
+                    del self._trip_timestamps[oid]
+            while len(self._trip_timestamps) > MAX_TRIP_RATE_KEYS:
+                self._trip_timestamps.popitem(last=False)
+
     def issue_csrf_token(self, principal_oid: str) -> str:
-        msg = f"avd-csrf:{principal_oid or 'anonymous'}".encode("utf-8")
+        msg = f"avd-csrf:{principal_oid or 'anonymous'}".encode()
         return hmac.new(self._csrf_secret, msg, hashlib.sha256).hexdigest()
 
     def verify_csrf_token(self, principal_oid: str, token: str) -> bool:
@@ -331,7 +469,9 @@ class BuddyState:
     def binding_cap_summary(self, mode: str = "chief_of_staff") -> dict[str, Any]:
         mode_cfg = assistant_router.resolve_mode_model_config(mode, self.prices_cfg) or {}
         mode_cap = float(mode_cfg.get("daily_cap_usd", 0.25))
-        spent_mode = round(sum(v for k, v in self.assistant_daily_spend_usd.items() if k.endswith(f":{mode}")), 2)
+        with self._lock:
+            self._prune_daily_spend()
+            spent_mode = round(sum(v for k, v in self.assistant_daily_spend_usd.items() if k.endswith(f":{mode}")), 2)
         pending_res = round(max(0.0, float(self.pending_reservations_usd)), 4)
         operator_total_cap = float((self.answers_cfg or {}).get("operator_daily_total_cap_usd", 1.40))
         remaining_mode = round(max(0.0, mode_cap - spent_mode - pending_res), 2)
@@ -519,7 +659,7 @@ class BuddyState:
         if self.mcp_app_id:
             try:
                 return fetch_managed_identity_token(f"api://{self.mcp_app_id}", self.buddy_uami_client_id)
-            except Exception:
+            except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError):
                 return ""
         return ""
 
@@ -575,8 +715,8 @@ class BuddyState:
                     self.token_cap_usd = float(meter["capUsd"])
                 if meter.get("stopped") and self.switch_position == "run":
                     self.switch_position = "halt-agents"
-        except Exception:
-            pass
+        except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError):
+            return
 
     def trip_agent_api_stop(self, position: str, operator_claim: dict[str, str]) -> None:
         if self.sim_mode or not self.agent_api_url or position not in ("halt-agents", "halt-all"):
@@ -589,8 +729,8 @@ class BuddyState:
                 operator_claim=operator_claim,
                 timeout=3.0,
             )
-        except Exception:
-            pass
+        except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError):
+            return
 
     def _apply_voice_check(
         self,
@@ -636,16 +776,17 @@ class BuddyState:
         summary = " ".join(question.strip().split())
         if len(summary) > 52:
             summary = summary[:49].rstrip() + "..."
-        self.history.insert(
-            0,
-            {
-                "id": f"thread-{turn_id}",
-                "title": summary or "Conversation turn",
-                "updatedAt": "Just now",
-                "presetKey": "",
-            },
-        )
-        del self.history[20:]
+        with self._lock:
+            self.history.insert(
+                0,
+                {
+                    "id": f"thread-{turn_id}",
+                    "title": summary or "Conversation turn",
+                    "updatedAt": "Just now",
+                    "presetKey": "",
+                },
+            )
+            del self.history[20:]
 
     def _server_events(self) -> set[str]:
         """Server-derived events that client screen state can add to, never remove (F2)."""
@@ -667,24 +808,27 @@ class BuddyState:
         synthesize: bool = False,
         explicit_mode: bool = False,
     ) -> dict[str, Any]:
-        if idempotency_key and idempotency_key in self.idempotency_turns:
-            existing = self.turns.get(self.idempotency_turns[idempotency_key])
-            if existing is not None:
-                return existing
+        with self._lock:
+            if idempotency_key and idempotency_key in self.idempotency_turns:
+                existing = self.turns.get(self.idempotency_turns[idempotency_key])
+                if existing is not None:
+                    return existing
+            recent_tail = list(reversed(list(itertools.islice(reversed(self.turns.values()), 3))))
 
         # Stage 0: deterministic scope gate (0 tokens, F12)
-        recent_in_scope = any(t.get("stage", 1) >= 1 for t in list(self.turns.values())[-3:])
+        recent_in_scope = any(t.get("stage", 1) >= 1 for t in recent_tail)
         ok_scope, refusal = assistant_router.classify_scope(
             question,
             has_recent_in_scope=recent_in_scope,
             has_open_plan_or_finding=self.pending_plans_count > 0,
         )
+        op_display = operator_claim.get("name") or operator_claim.get("oid", "")
         if not ok_scope:
             turn_id = "turn-" + uuid.uuid4().hex[:10]
             turn_obj: dict[str, Any] = {
                 "id": turn_id,
                 "operatorText": question,
-                "requestedBy": operator_claim.get("name", "operator@contoso.com"),
+                "requestedBy": op_display,
                 "assistantMode": assistant_mode,
                 "stage": 0,
                 "tokenCost": 0,
@@ -698,9 +842,8 @@ class BuddyState:
                 "plan": None,
                 "status": "completed",
             }
-            self.turns[turn_id] = turn_obj
-            if idempotency_key:
-                self.idempotency_turns[idempotency_key] = turn_id
+            self._store_turn(turn_id, turn_obj)
+            self._store_idempotency(idempotency_key, turn_id)
             return turn_obj
 
         if self.sim_mode or not self.agent_api_url or (explicit_mode and not synthesize):
@@ -710,19 +853,26 @@ class BuddyState:
                 operator_claim,
                 assistant_mode=assistant_mode,
             )
-            if idempotency_key:
-                self.idempotency_turns[idempotency_key] = turn_obj["id"]
+            self._store_idempotency(idempotency_key, turn_obj["id"])
             return turn_obj
 
         turn_id = "turn-" + uuid.uuid4().hex[:10]
         mode_cfg = assistant_router.resolve_mode_model_config(assistant_mode, self.prices_cfg) or {}
         daily_cap = float(mode_cfg.get("daily_cap_usd", 0.25))
-        op_key = f"{operator_claim.get('name', 'operator')}:{assistant_mode}"
-        if self.assistant_daily_spend_usd.get(op_key, 0.0) >= daily_cap:
+        with self._lock:
+            today = self._prune_daily_spend()
+            op_id = operator_claim.get("oid") or op_display or "anonymous"
+            op_key = f"{today}:{op_id}:{assistant_mode}"
+            legacy_op_key = f"{op_display}:{assistant_mode}"
+            spent_today = self.assistant_daily_spend_usd.get(op_key, self.assistant_daily_spend_usd.get(legacy_op_key, 0.0))
+            window_tail = list(
+                reversed(list(itertools.islice(reversed(self.turns.values()), assistant_router.MAX_WINDOW_TURNS)))
+            )
+        if spent_today >= daily_cap:
             turn_obj = {
                 "id": turn_id,
                 "operatorText": question,
-                "requestedBy": operator_claim.get("name", "operator@contoso.com"),
+                "requestedBy": op_display,
                 "assistantMode": assistant_mode,
                 "stage": 2,
                 "tokenCost": 0,
@@ -736,13 +886,12 @@ class BuddyState:
                 "plan": None,
                 "status": "completed",
             }
-            self.turns[turn_id] = turn_obj
-            if idempotency_key:
-                self.idempotency_turns[idempotency_key] = turn_id
+            self._store_turn(turn_id, turn_obj)
+            self._store_idempotency(idempotency_key, turn_id)
             return turn_obj
 
         try:
-            window = assistant_router.build_stage3_window(list(self.turns.values()))
+            window = assistant_router.build_stage3_window(window_tail)
             status, payload = self._agent_api_request(
                 "/ask",
                 method="POST",
@@ -758,7 +907,7 @@ class BuddyState:
                 operator_claim=operator_claim,
                 timeout=5.0,
             )
-        except Exception:
+        except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError):
             status, payload = 502, {"error": "agent-api-unreachable"}
 
         if status not in (200, 202) or not payload.get("id"):
@@ -779,7 +928,7 @@ class BuddyState:
             turn_obj: dict[str, Any] = {
                 "id": turn_id,
                 "operatorText": question,
-                "requestedBy": operator_claim.get("name", "operator@contoso.com"),
+                "requestedBy": op_display,
                 "mode": mode,
                 "events": sorted(events),
                 "answer": answer,
@@ -789,7 +938,7 @@ class BuddyState:
                 "plan": None,
                 "status": "completed",
             }
-            self.turns[turn_id] = turn_obj
+            self._store_turn(turn_id, turn_obj)
             return turn_obj
 
         turn_obj = {
@@ -797,7 +946,7 @@ class BuddyState:
             "jobId": str(payload["id"]),
             "operatorText": question,
             "humor": humor,
-            "requestedBy": operator_claim.get("name", "operator@contoso.com"),
+            "requestedBy": op_display,
             "mode": "light",
             "events": [],
             "answer": "",
@@ -807,12 +956,13 @@ class BuddyState:
             "plan": None,
             "status": "running",
         }
-        self.turns[turn_id] = turn_obj
-        self.transcript_store.append_turn(turn_obj, operator_id=operator_claim.get("name", "operator"))
+        self._store_turn(turn_id, turn_obj)
+        self.transcript_store.append_turn(turn_obj, operator_id=op_display or "operator")
         return turn_obj
 
     def poll_turn(self, turn_id: str, operator_claim: dict[str, str]) -> dict[str, Any] | None:
-        turn_obj = self.turns.get(turn_id)
+        with self._lock:
+            turn_obj = self.turns.get(turn_id)
         if not turn_obj:
             return None
         if turn_obj.get("status") != "running" or self.sim_mode or not self.agent_api_url:
@@ -830,7 +980,7 @@ class BuddyState:
                 operator_claim=operator_claim,
                 timeout=4.0,
             )
-        except Exception:
+        except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError):
             return turn_obj
 
         if status != 200:
@@ -1132,11 +1282,12 @@ class BuddyState:
             answer=answer,
             raw_aside=raw_aside,
         )
+        op_display = operator_claim.get("name") or operator_claim.get("oid", "")
         turn_id = "turn-" + uuid.uuid4().hex[:10]
         turn_obj: dict[str, Any] = {
             "id": turn_id,
             "operatorText": question,
-            "requestedBy": operator_claim.get("name", "operator@contoso.com"),
+            "requestedBy": op_display,
             "assistantMode": assistant_mode,
             "stage": 1,
             "tokenCost": 0,
@@ -1153,14 +1304,21 @@ class BuddyState:
             "trace": locals().get("trace") or ["Stage 0: scope gate passed (0 tokens)", "Stage 1: deterministic handler (0 tokens)"],
             "status": "completed",
         }
-        self.turns[turn_id] = turn_obj
-        self.transcript_store.append_turn(turn_obj, operator_id=operator_claim.get("name", "operator"))
+        self._store_turn(turn_id, turn_obj)
+        self.transcript_store.append_turn(turn_obj, operator_id=op_display or "operator")
         return turn_obj
 
 
 def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
     class BuddyRequestHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+
+        def setup(self) -> None:
+            try:
+                self.request.settimeout(SOCKET_TIMEOUT_S)
+            except OSError:
+                pass
+            super().setup()
 
         def log_message(self, fmt: str, *args: Any) -> None:
             # Quiet in tests unless BUDDY_VERBOSE is set
@@ -1179,30 +1337,43 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
 
         def _send_static(
             self,
-            content_type: str,
-            data: bytes,
+            asset: StaticAsset,
             *,
             csp: str = CSP_HEADER,
             no_store: bool = False,
         ) -> None:
+            cache_control = (
+                "no-store"
+                if no_store
+                else ("public, max-age=300" if not asset.content_type.startswith("text/html") else "no-cache")
+            )
+            if not no_store:
+                if_none_match = (self.headers.get("If-None-Match") or "").strip()
+                if if_none_match:
+                    tokens = [t.strip() for t in if_none_match.split(",") if t.strip()]
+                    if if_none_match == "*" or asset.etag in tokens or f"W/{asset.etag}" in tokens:
+                        self.send_response(304)
+                        self._send_security_headers(csp=csp)
+                        self.send_header("ETag", asset.etag)
+                        self.send_header("Cache-Control", cache_control)
+                        if asset.compressible:
+                            self.send_header("Vary", "Accept-Encoding")
+                        self.end_headers()
+                        return
+
             accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
-            compressible = content_type.startswith(("text/", "application/javascript", "application/json", "application/manifest+json", "image/svg+xml"))
-            payload = data
-            use_gzip = compressible and "gzip" in accept_enc and len(data) >= 256
-            if use_gzip:
-                payload = gzip.compress(data, compresslevel=6, mtime=0)
+            use_gzip = asset.gzip_data is not None and "gzip" in accept_enc
+            payload = asset.gzip_data if use_gzip and asset.gzip_data is not None else asset.data
             self.send_response(200)
             self._send_security_headers(csp=csp)
-            self.send_header("Content-Type", content_type)
-            if compressible:
+            self.send_header("Content-Type", asset.content_type)
+            self.send_header("ETag", asset.etag)
+            if asset.compressible:
                 self.send_header("Vary", "Accept-Encoding")
             if use_gzip:
                 self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(payload)))
-            if no_store:
-                self.send_header("Cache-Control", "no-store")
-            elif not content_type.startswith("text/html"):
-                self.send_header("Cache-Control", "public, max-age=300")
+            self.send_header("Cache-Control", cache_control)
             self.end_headers()
             self.wfile.write(payload)
 
@@ -1231,7 +1402,12 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
             if not state.require_easy_auth:
                 # Ignore client-supplied X-MS-* headers when Easy Auth is not enforcing them.
                 return {"oid": "sim-operator", "name": "operator@contoso.com"}
-            principal = parse_client_principal(dict(self.headers))
+            principal = parse_client_principal(
+                dict(self.headers),
+                expected_aud=state.expected_aud,
+                expected_iss=state.expected_iss,
+                expected_tid=state.expected_tid,
+            )
             if principal:
                 return principal
             if self.command == "POST":
@@ -1240,11 +1416,24 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
             return None
 
         def _drain_small_body(self) -> None:
-            try:
-                length = int(self.headers.get("Content-Length") or "0")
-            except ValueError:
+            if (self.headers.get("Transfer-Encoding") or "").strip():
+                self.close_connection = True
                 return
-            if 0 < length <= 65536:
+            cl_vals = self.headers.get_all("Content-Length") or []
+            if len(cl_vals) > 1:
+                self.close_connection = True
+                return
+            if not cl_vals:
+                return
+            raw_len = cl_vals[0].strip()
+            if not _DIGITS_RE.match(raw_len):
+                self.close_connection = True
+                return
+            length = int(raw_len)
+            if length > 65536:
+                self.close_connection = True
+                return
+            if length > 0:
                 self.rfile.read(length)
 
         def _check_origin_and_csrf(self, principal: dict[str, str], *, require_csrf: bool) -> bool:
@@ -1350,7 +1539,9 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 principal = self._require_principal()
                 if principal is None:
                     return
-                self._send_json(200, {"items": state.history, "retentionDays": transcript_store.RETENTION_DAYS})
+                with state._lock:
+                    items = list(state.history)
+                self._send_json(200, {"items": items, "retentionDays": transcript_store.RETENTION_DAYS})
                 return
 
             if path == "/api/transcripts/export":
@@ -1411,8 +1602,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 if entry is None:
                     self._send_json(404, {"error": "not-found"})
                     return
-                content_type, data = entry
-                self._send_static(content_type, data, csp=CSP_HEADER, no_store=True)
+                self._send_static(entry, csp=CSP_HEADER, no_store=True)
                 return
 
             if path in _ZONE_A_REDIRECTS:
@@ -1430,21 +1620,56 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 if entry is None:
                     self._send_json(404, {"error": "not-found"}, no_store=True, csp=DEPLOY_CSP_HEADER)
                     return
-                content_type, data = entry
-                self._send_static(content_type, data, csp=DEPLOY_CSP_HEADER)
+                self._send_static(entry, csp=DEPLOY_CSP_HEADER)
                 return
 
-            # Serve static files from the pre-indexed allowlist table only
+            # Serve static files from the pre-indexed allowlist table only; missing /assets/* and /icons/* return 404.
             entry = state.static_files.get(path)
             if entry is None:
-                if not path.startswith("/api/") and not path.startswith("/.auth/"):
+                if not path.startswith(("/api/", "/.auth/", "/assets/", "/icons/")):
                     entry = state.static_files.get("/index.html")
                 if entry is None:
                     self._send_json(404, {"error": "not-found"})
                     return
 
-            content_type, data = entry
-            self._send_static(content_type, data, csp=CSP_HEADER)
+            self._send_static(entry, csp=CSP_HEADER)
+
+        def _read_post_json(self) -> dict[str, Any] | None:
+            if len(self.headers.get_all("Content-Length") or []) > 1:
+                self.close_connection = True
+                self._send_json(400, {"error": "duplicate-content-length"})
+                return None
+            if len(self.headers.get_all("Content-Type") or []) > 1:
+                self.close_connection = True
+                self._send_json(400, {"error": "duplicate-content-type"})
+                return None
+            if (self.headers.get("Transfer-Encoding") or "").strip():
+                self.close_connection = True
+                self._send_json(411, {"error": "length-required"})
+                return None
+            cl_header = self.headers.get("Content-Length")
+            length = 0
+            if cl_header is not None:
+                raw_len = cl_header.strip()
+                if not _DIGITS_RE.match(raw_len):
+                    self.close_connection = True
+                    self._send_json(400, {"error": "invalid-content-length"})
+                    return None
+                length = int(raw_len)
+                if length > MAX_BODY_BYTES:
+                    self.close_connection = True
+                    self._send_json(413, {"error": "payload-too-large"})
+                    return None
+            raw_body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                body = json.loads(raw_body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self._send_json(400, {"error": "invalid-json"})
+                return None
+            if not isinstance(body, dict):
+                self._send_json(400, {"error": "invalid-json-object"})
+                return None
+            return body
 
         def do_POST(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)
@@ -1481,12 +1706,8 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 self.wfile.write(body)
                 return
 
-            length = int(self.headers.get("Content-Length", "0") or "0")
-            raw_body = self.rfile.read(length) if length > 0 else b"{}"
-            try:
-                body = json.loads(raw_body.decode("utf-8"))
-            except json.JSONDecodeError:
-                self._send_json(400, {"error": "invalid-json"})
+            body = self._read_post_json()
+            if body is None:
                 return
 
             if path == "/api/turns":
@@ -1540,23 +1761,26 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 confirm = str(body.get("confirm", "")).strip()
                 op_oid = principal.get("oid", "anonymous")
                 now_ts = time.monotonic()
-                recent = [ts for ts in state._trip_timestamps.get(op_oid, []) if now_ts - ts < 60.0]
-                if len(recent) >= 5:
-                    self._send_json(429, {"error": "trip-rate-limited"})
-                    return
-                # Governance section 2.3 & buddy-app.md section 3: can trip to halt positions only, never reset to 'run'.
-                if position not in VALID_HALT_POSITIONS:
-                    self._send_json(400, {"error": "invalid-halt-position", "allowed": list(VALID_HALT_POSITIONS)})
-                    return
-                if confirm != position:
-                    self._send_json(400, {"error": "confirmation-mismatch"})
-                    return
-                recent.append(now_ts)
-                state._trip_timestamps[op_oid] = recent
-                state.switch_position = position
-                state.trip_audit_log.append(
-                    {"requestedBy": principal["name"], "oid": op_oid, "position": position}
-                )
+                with state._lock:
+                    state._prune_trip_timestamps(now_ts)
+                    recent = list(state._trip_timestamps.get(op_oid, []))
+                    if len(recent) >= 5:
+                        self._send_json(429, {"error": "trip-rate-limited"})
+                        return
+                    # Governance section 2.3 & buddy-app.md section 3: can trip to halt positions only, never reset to 'run'.
+                    if position not in VALID_HALT_POSITIONS:
+                        self._send_json(400, {"error": "invalid-halt-position", "allowed": list(VALID_HALT_POSITIONS)})
+                        return
+                    if confirm != position:
+                        self._send_json(400, {"error": "confirmation-mismatch"})
+                        return
+                    recent.append(now_ts)
+                    state._trip_timestamps[op_oid] = recent
+                    state._trip_timestamps.move_to_end(op_oid)
+                    state.switch_position = position
+                    state.trip_audit_log.append(
+                        {"requestedBy": principal["name"], "oid": op_oid, "position": position}
+                    )
                 state.trip_agent_api_stop(position, principal)
                 self._send_json(
                     200,
@@ -1572,6 +1796,47 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
             self._send_json(404, {"error": "not-found"})
 
     return BuddyRequestHandler
+
+
+class _BoundedThreadingHttpServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = MAX_CONCURRENT_REQUESTS
+
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        RequestHandlerClass: type[BaseHTTPRequestHandler],
+        *,
+        max_concurrency: int = MAX_CONCURRENT_REQUESTS,
+        socket_timeout: float = SOCKET_TIMEOUT_S,
+    ) -> None:
+        self._concurrency_sem = threading.BoundedSemaphore(value=max_concurrency)
+        self._socket_timeout = socket_timeout
+        super().__init__(server_address, RequestHandlerClass)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._concurrency_sem.acquire(blocking=False):
+            try:
+                request.close()
+            except OSError:
+                pass
+            return
+        try:
+            request.settimeout(self._socket_timeout)
+        except OSError:
+            pass
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._concurrency_sem.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._concurrency_sem.release()
 
 
 def main(argv: list[str]) -> int:
@@ -1596,8 +1861,11 @@ def main(argv: list[str]) -> int:
         mcp_app_id=os.environ.get("MCP_APP_ID", ""),
         buddy_uami_client_id=os.environ.get("BUDDY_UAMI_CLIENT_ID", ""),
         zone_a_base_url=os.environ.get("BUDDY_ZONE_A_BASE_URL", ""),
+        expected_aud=os.environ.get("BUDDY_EXPECTED_AUD", ""),
+        expected_iss=os.environ.get("BUDDY_EXPECTED_ISS", ""),
+        expected_tid=os.environ.get("BUDDY_EXPECTED_TID", ""),
     )
-    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(state))
+    server = _BoundedThreadingHttpServer(("0.0.0.0", port), make_handler(state))
     print(f"avd-buddy listening on http://0.0.0.0:{port} (sim_mode={sim_mode}, require_easy_auth={require_auth})")
     try:
         server.serve_forever()

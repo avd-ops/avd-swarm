@@ -10,24 +10,50 @@ import urllib.parse
 from typing import Any
 
 MCP_APP_CSP = (
-    "default-src 'none'; connect-src 'none'; img-src 'none'; script-src 'self'; "
-    "style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
-    "form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; "
-    "trusted-types default"
+    "default-src 'none'; style-src 'none'; script-src 'none'; img-src 'none'; "
+    "font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'none'"
 )
+MCP_APP_MIME_TYPE = "text/html;profile=mcp-app"
+MCP_HOSTNAME_RE = re.compile(
+    r"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\Z"
+)
+PLAN_HASH_64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 
-# Never combine allow-same-origin with allow-scripts inside MCP App iframes.
-MCP_APP_SANDBOX = "allow-scripts"
-PLAN_HASH_64_RE = re.compile(r"^[0-9a-f]{64}$")
+SAMPLE_APP_SCHEMA_VERSIONS: dict[str, str] = {
+    "posture": "estate-posture/v1",
+    "plan": "plan-gate-inspector/v1",
+    "evidence": "evidence-console/v1",
+    "deploy": "deploy-blueprint/v1",
+    "benchmark": "benchmark-optimize/v1",
+    "lineage": "second-brain-lineage/v1",
+}
+
+
+def validate_mcp_hostname(mcp_hostname: str) -> str:
+    """Validate an ASCII DNS hostname (`<= 253` chars, `[a-z0-9-]`, no trailing dot/CRLF/quote)."""
+    host = (mcp_hostname or "").strip().lower()
+    if not host or len(host) > 253 or not MCP_HOSTNAME_RE.match(host):
+        raise ValueError(f"Invalid MCP hostname: {mcp_hostname!r}")
+    return host
 
 
 def compute_m365_widget_origin(mcp_hostname: str) -> str:
     """Compute the exact M365 Copilot widget renderer origin for a given MCP hostname."""
-    host = (mcp_hostname or "").strip().lower().rstrip(".")
-    if not host or "/" in host or ":" in host or " " in host:
-        raise ValueError(f"Invalid MCP hostname for widget origin: {mcp_hostname!r}")
+    host = validate_mcp_hostname(mcp_hostname)
     digest = hashlib.sha256(host.encode("utf-8")).hexdigest()[:16]
     return f"https://{digest}.widget-renderer.usercontent.microsoft"
+
+
+def build_sample_mcp_app_envelope(artifact_kind: str) -> dict[str, Any]:
+    """Return a minimal read-only envelope with the real artifact schemaVersion for `ui://` rendering."""
+    kind = str(artifact_kind or "").strip().lower()
+    if kind not in SAMPLE_APP_SCHEMA_VERSIONS:
+        raise ValueError(f"Unsupported MCP App artifact kind: {artifact_kind!r}")
+    return {
+        "schemaVersion": SAMPLE_APP_SCHEMA_VERSIONS[kind],
+        "payload": {},
+    }
 
 
 def validate_approval_route(raw_url: str | None) -> str | None:
@@ -51,12 +77,13 @@ def validate_approval_route(raw_url: str | None) -> str | None:
 
 
 def render_mcp_app_resource(artifact_kind: str, envelope: dict[str, Any]) -> dict[str, Any]:
-    """Build a sandboxed `ui://avd-workbench/<artifact>` MCP App descriptor with zero approve buttons."""
+    """Build an `ext-apps` 2026-01-26 `ui://avd-workbench/<artifact>` descriptor with zero JS or approve buttons."""
     kind = str(artifact_kind or "").strip().lower()
-    if kind not in ("posture", "plan", "evidence", "deploy", "benchmark", "lineage"):
+    if kind not in SAMPLE_APP_SCHEMA_VERSIONS:
         raise ValueError(f"Unsupported MCP App artifact kind: {artifact_kind!r}")
     payload = envelope.get("payload") if isinstance(envelope.get("payload"), dict) else {}
-    schema_ver = html.escape(str(envelope.get("schemaVersion") or f"{kind}/v1"))
+    default_schema = SAMPLE_APP_SCHEMA_VERSIONS[kind]
+    schema_ver = html.escape(str(envelope.get("schemaVersion") or default_schema))
     full_hash = str(payload.get("fullPlanHash64") or "")
     safe_hash = full_hash if PLAN_HASH_64_RE.match(full_hash) else ""
     safe_route = validate_approval_route(payload.get("approvalRoute"))
@@ -83,14 +110,20 @@ def render_mcp_app_resource(artifact_kind: str, envelope: dict[str, Any]) -> dic
     )
     return {
         "uri": f"ui://avd-workbench/{kind}",
-        "mimeType": "text/html+mcp",
-        "csp": MCP_APP_CSP,
-        "sandbox": MCP_APP_SANDBOX,
+        "mimeType": MCP_APP_MIME_TYPE,
         "text": body,
-        "meta": {
-            "untrusted": True,
-            "hasApproveButton": False,
-            "fullPlanHash64": safe_hash or None,
-            "approvalRoute": safe_route,
+        "_meta": {
+            "ui": {
+                "csp": {
+                    "connectDomains": [],
+                    "resourceDomains": [],
+                }
+            },
+            "io.avd-ops/readOnly": {
+                "untrusted": True,
+                "hasApproveButton": False,
+                "fullPlanHash64": safe_hash or None,
+                "approvalRoute": safe_route,
+            },
         },
     }

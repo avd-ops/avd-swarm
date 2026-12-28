@@ -151,7 +151,7 @@ class StandingCostLedgerTests(unittest.TestCase):
         assertions = self.ledger["bicepAssertions"]
         self.assertEqual(assertions["templatePath"], "templates/buddy/main.bicep")
         self.assertEqual(assertions["minReplicas"], 0)
-        self.assertEqual(assertions["maxReplicas"], 2)
+        self.assertEqual(assertions["maxReplicas"], 1)
         self.assertEqual(assertions["cpu"], 0.25)
         self.assertEqual(assertions["memory"], "0.5Gi")
         self.assertFalse(assertions["privateEndpointEnabled"])
@@ -160,7 +160,7 @@ class StandingCostLedgerTests(unittest.TestCase):
         self.assertFalse(assertions["tokenStoreEnabled"])
 
         self.assertRegex(self.bicep, r"minReplicas:\s*0\b")
-        self.assertRegex(self.bicep, r"maxReplicas:\s*2\b")
+        self.assertRegex(self.bicep, r"maxReplicas:\s*1\b")
         self.assertIn("cpu: json('0.25')", self.bicep)
         self.assertIn("memory: '0.5Gi'", self.bicep)
         self.assertRegex(self.bicep, r"name:\s*'APPINSIGHTS_DISABLED',\s*value:\s*'true'")
@@ -168,6 +168,16 @@ class StandingCostLedgerTests(unittest.TestCase):
         self.assertNotIn("Microsoft.Network/privateEndpoints", self.bicep)
         self.assertNotIn("plannedMaintenance", self.bicep)
         self.assertNotIn("workloadProfiles", self.bicep)
+
+        # Verify ca-avdswarm-mcp is priced in the standing cost ledger alongside Buddy
+        ledger_text = json.dumps(self.ledger)
+        self.assertIn("ca-avdswarm-mcp", ledger_text)
+        mcp_items = [i for i in self.ledger["items"] if "ca-avdswarm-mcp" in str(i.get("resource", ""))]
+        self.assertGreaterEqual(len(mcp_items), 1)
+        for item in mcp_items:
+            self.assertEqual(item["region"], "centralus")
+            self.assertEqual(item["pricingTimestamp"], "2026-12-26")
+            self.assertEqual(item["status"], "priced")
 
     def test_parity_checklist_required_gates_and_headers(self) -> None:
         self.assertIn("Personal research project", self.checklist)

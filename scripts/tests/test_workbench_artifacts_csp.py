@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -380,6 +381,7 @@ class ServerPerRouteCspTests(unittest.TestCase):
                     "claims": [
                         {"typ": "oid", "val": "op-tier2-1"},
                         {"typ": "preferred_username", "val": "operator@contoso.com"},
+                        {"typ": "exp", "val": str(int(time.time()) + 1800)},
                     ]
                 }
             ).encode("utf-8")
@@ -451,6 +453,7 @@ class ServerPerRouteCspTests(unittest.TestCase):
                         "claims": [
                             {"typ": "oid", "val": "op-deploy-1"},
                             {"typ": "preferred_username", "val": "operator@contoso.com"},
+                            {"typ": "exp", "val": str(int(time.time()) + 1800)},
                         ]
                     }
                 ).encode("utf-8")
