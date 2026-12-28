@@ -109,18 +109,18 @@ body.buddy-body {
   min-height: var(--tap);
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: 0 var(--space-3);
-  border-radius: var(--pill);
+  gap: 0.4rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line-strong);
-  font: 400 0.82rem var(--mono);
+  font: 400 0.78rem var(--mono);
   cursor: pointer;
   white-space: nowrap;
 }
 
 .switch-dot {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: var(--pill);
   flex: none;
 }
@@ -1166,17 +1166,20 @@ body.buddy-body {
 .header-notice summary,
 .header-pill-btn {
   list-style: none;
-  min-height: 2.25rem;
+  min-height: var(--tap);
   display: inline-flex;
   align-items: center;
   padding: 0 var(--space-2);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--pill);
-  background: var(--sunken);
-  color: var(--muted);
+  border: 1px solid var(--shell-line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--shell-fg);
   font: 400 0.75rem var(--mono);
   cursor: pointer;
   white-space: nowrap;
+}
+.header-pill-btn:hover {
+  background: var(--shell-hover);
 }
 
 .header-notice summary .short {
@@ -1230,8 +1233,8 @@ body.buddy-body {
 }
 
 .mode-dot {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: var(--pill);
   background: var(--accent);
   flex: none;
@@ -1270,11 +1273,6 @@ body.buddy-body {
   margin: var(--space-1) auto 0;
   max-width: var(--measure);
   text-align: center;
-}
-  border-radius: var(--radius-sm);
-  font: 400 0.82rem var(--mono);
-  color: var(--fg);
-  margin-bottom: var(--space-3);
 }
 
 .estate-findings-list {
@@ -1366,7 +1364,7 @@ body.buddy-body {
   display: inline-grid;
   place-items: center;
   padding: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--shell-line);
   background: transparent;
   color: var(--shell-fg);
@@ -1390,12 +1388,15 @@ body.buddy-body {
 
 .wb-scope-pill,
 .wb-cap-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 2rem;
   font: 400 0.75rem var(--mono);
-  padding: 0.25rem var(--space-2);
-  border-radius: var(--pill);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--shell-line);
   background: var(--shell-hover);
-  color: var(--shell-fg);
+  color: var(--shell-muted);
   white-space: nowrap;
 }
 
@@ -1736,6 +1737,12 @@ dialog.wb-dialog::backdrop {
   }
 }
 
+@media (max-width: 960px) {
+  .wb-scope-pill {
+    display: none;
+  }
+}
+
 @media (max-width: 767px) {
   .wb-scope-pill,
   .wb-cap-pill {
@@ -1744,6 +1751,41 @@ dialog.wb-dialog::backdrop {
 }
 
 @media (min-width: 768px) {
+  .buddy-top.wb-top {
+    gap: 0.4rem;
+  }
+  .wb-top-brand,
+  .wb-top-status {
+    gap: 0.4rem;
+  }
+  .wb-top .buddy-brand-btn {
+    min-height: 2rem;
+    font-size: 0.95rem;
+    padding: 0 var(--space-1);
+    gap: 0.45rem;
+  }
+  .wb-top .buddy-avatar {
+    width: 24px;
+    height: 24px;
+  }
+  .wb-top .switch-pill,
+  .wb-top .header-pill-btn {
+    height: 2rem;
+    min-height: 2rem;
+    padding: 0 0.55rem;
+    font-size: 0.75rem;
+    line-height: 1;
+  }
+  .wb-top .wb-icon-btn {
+    width: 2rem;
+    height: 2rem;
+    min-width: 2rem;
+    min-height: 2rem;
+  }
+  .wb-top .wb-icon-btn svg {
+    width: 17px;
+    height: 17px;
+  }
   .wb-mobile-only {
     display: none;
   }
