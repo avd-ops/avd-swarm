@@ -23,12 +23,45 @@
     "exportModes",
     "prBundle"
   ],
+  "$defs": {
+    "safeParamObject": {
+      "type": "object",
+      "maxProperties": 128,
+      "propertyNames": {
+        "type": "string",
+        "not": {
+          "anyOf": [
+            {
+              "pattern": "([vV][iI][rR][tT][uU][aA][lL][mM][aA][cC][hH][iI][nN][eE][aA][dD][mM][iI][nN][uU][sS][eE][rR][nN][aA][mM][eE]|[vV][iI][rR][tT][uU][aA][lL][mM][aA][cC][hH][iI][nN][eE][aA][dD][mM][iI][nN][pP][aA][sS][sS][wW][oO][rR][dD]|[dD][oO][mM][aA][iI][nN][jJ][oO][iI][nN][uU][sS][eE][rR][pP][rR][iI][nN][cC][iI][pP][aA][lL][nN][aA][mM][eE]|[dD][oO][mM][aA][iI][nN][jJ][oO][iI][nN][uU][sS][eE][rR][pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[pP][wW][dD]|[cC][lL][iI][eE][nN][tT][sS][eE][cC][rR][eE][tT]|[cC][lL][iI][eE][nN][tT]_[sS][eE][cC][rR][eE][tT]|[sS][aA][sS][tT][oO][kK][eE][nN]|[sS][aA][sS]_[tT][oO][kK][eE][nN]|[aA][pP][iI][kK][eE][yY]|[aA][pP][iI]_[kK][eE][yY]|[sS][hH][aA][rR][eE][dD][aA][cC][cC][eE][sS][sS][kK][eE][yY]|[aA][cC][cC][oO][uU][nN][tT][kK][eE][yY]|[iI][nN][sS][tT][rR][uU][mM][eE][nN][tT][aA][tT][iI][oO][nN][kK][eE][yY]|[cC][oO][nN][nN][eE][cC][tT][iI][oO][nN][sS][tT][rR][iI][nN][g]|[cC][oO][nN][nN][eE][cC][tT][iI][oO][nN]_[sS][tT][rR][iI][nN][g]|[rR][uU][nN][aA][sS][pP][aA][sS][sS][wW][oO][rR][dD])"
+            },
+            {
+              "pattern": "^(?:[rR][eE][gG][iI][sS][tT][rR][aA][tT][iI][oO][nN][tT][oO][kK][eE][nN]|[kK][eE][yY][vV][aA][uU][lL][tT][sS][eE][cC][rR][eE][tT][vV][aA][lL][uU][eE]|[sS][eE][cC][rR][eE][tT]|[tT][oO][kK][eE][nN])$"
+            }
+          ]
+        }
+      },
+      "additionalProperties": { "$ref": "#/$defs/safeParamValue" }
+    },
+    "safeParamValue": {
+      "anyOf": [
+        { "type": ["string", "number", "boolean", "null"] },
+        {
+          "type": "array",
+          "items": { "$ref": "#/$defs/safeParamValue" }
+        },
+        { "$ref": "#/$defs/safeParamObject" }
+      ]
+    }
+  },
   "properties": {
     "deployerContract": { "type": "string", "const": "federalavd-handoff/v1" },
     "targetRepo": { "type": "string", "minLength": 1, "maxLength": 128 },
     "cloudEnvironment": { "type": "string", "enum": ["commercial", "usgov", "ussec", "usnat"] },
-    "parametersJson": { "type": "object" },
-    "parametersFilePath": { "type": "string", "pattern": "^parameters/[A-Za-z0-9._/-]+\\.parameters\\.json$" },
+    "parametersJson": { "$ref": "#/$defs/safeParamObject", "x-maxDepth": 8 },
+    "parametersFilePath": {
+      "type": "string",
+      "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)parameters/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\\.parameters\\.json$"
+    },
     "pricingBasis": { "type": "string", "enum": ["retail-api-only", "pinned-rate-offline", "unknown"] },
     "pricedAtUtc": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
     "priceTtlMinutes": { "type": "integer", "minimum": 1, "maximum": 60 },
@@ -49,7 +82,10 @@
       "required": ["draftOnly", "targetPath", "allowedPrefix", "contentSha256", "contentJson"],
       "properties": {
         "draftOnly": { "type": "boolean", "const": true },
-        "targetPath": { "type": "string", "pattern": "^parameters/[A-Za-z0-9._/-]+\\.parameters\\.json$" },
+        "targetPath": {
+          "type": "string",
+          "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)parameters/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\\.parameters\\.json$"
+        },
         "allowedPrefix": { "type": "string", "const": "parameters/**/*.parameters.json" },
         "contentSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "contentJson": { "type": "string", "maxLength": 32768 }

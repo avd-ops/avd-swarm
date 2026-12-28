@@ -3,7 +3,7 @@
    Zero innerHTML (Trusted Types native compliance); https:-only links; zero in-app approve buttons;
    handles Tier 1 #token= fragment exchange, CSRF token sharing, Ctrl+K dialog, Artifact tabs, and @-mentions. */
 
-(function () {
+(function (global) {
   "use strict";
 
   const DEMO_ARTIFACTS = {
@@ -108,6 +108,21 @@
   const VALID_PALETTES = new Set(["teal", "cobalt", "slate", "forest", "amber"]);
   const VALID_FONTS = new Set(["grotesk-inter", "grotesk-plex", "system-sans", "editorial-serif", "grotesk-sans"]);
   const DEFAULT_HOSTED_ZONE_A_BASE = "https://avd-ops.app/workbench/";
+  const STATIC_LEARN_ALLOWLIST = new Set([
+    "https://learn.microsoft.com/azure/virtual-desktop/azure-local-overview",
+    "https://learn.microsoft.com/azure/virtual-desktop/hybrid-overview",
+    "https://learn.microsoft.com/azure/virtual-desktop/deploy-azure-virtual-desktop-hybrid",
+    "https://learn.microsoft.com/azure/virtual-desktop/licensing",
+    "https://learn.microsoft.com/azure/azure-local/concepts/billing",
+    "https://learn.microsoft.com/azure/azure-local/manage/disconnected-operations-overview",
+    "https://learn.microsoft.com/azure/azure-arc/servers/overview"
+  ]);
+  const PLACEMENT_LABELS = {
+    "azure": "Azure",
+    "azure-local": "Azure Local",
+    "avd-hybrid": "AVD Hybrid",
+    "mixed": "Mixed"
+  };
   let runtimeTier = "demo";
   let hostedStaticBaseUrl = DEFAULT_HOSTED_ZONE_A_BASE;
 
@@ -145,6 +160,7 @@
   }
 
   function applyAdopterTheme(cfg) {
+    if (typeof document === "undefined" || !document.documentElement) return;
     const root = document.documentElement;
     if (cfg.presetId && cfg.presetId !== "teal") root.setAttribute("data-palette", cfg.presetId);
     else root.removeAttribute("data-palette");
@@ -196,6 +212,18 @@
     }
   }
 
+  function safeLearnHref(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || ""));
+      if (u.protocol !== "https:" || u.username || u.password || u.port) return null;
+      if (u.hostname !== "learn.microsoft.com" || u.search || u.hash) return null;
+      const href = u.toString();
+      return STATIC_LEARN_ALLOWLIST.has(href) ? href : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
   function renderPosture(env) {
     const root = document.getElementById("wb-posture-body");
     if (!root) return;
@@ -204,15 +232,44 @@
     }
     root.replaceChildren();
     const p = (env && env.payload) || {};
-    root.appendChild(el("p", "wb-art-meta", "Layer 0 · " + (env.schemaVersion || "estate-posture/v1") + " · redacted: " + String(Boolean(env.redacted))));
+    root.appendChild(el("p", "wb-art-meta", "Layer 0 · " + ((env && env.schemaVersion) || "estate-posture/v1") + " · redacted: " + String(Boolean(env && env.redacted))));
 
     const poolHead = el("h3", "wb-art-h", "Host pools (" + String(p.poolCount || 0) + " post-exclusion)");
     root.appendChild(poolHead);
     const poolList = el("ul", "wb-art-list");
+    let hasHybridPool = false;
     for (const pool of p.poolSummaries || []) {
-      poolList.appendChild(el("li", "wb-art-row", pool.poolRef + " · " + pool.healthyCount + "/" + pool.hostCount + " healthy · " + pool.activeSessions + " sessions"));
+      const row = el("li", "wb-art-row");
+      row.appendChild(document.createTextNode(
+        String(pool.poolRef || "pool-unknown") + " · " + String(pool.healthyCount ?? 0) + "/" + String(pool.hostCount ?? 0) + " healthy · " + String(pool.activeSessions ?? 0) + " sessions"
+      ));
+      if (pool && typeof pool.hostPlacement === "string" && Object.prototype.hasOwnProperty.call(PLACEMENT_LABELS, pool.hostPlacement)) {
+        row.appendChild(document.createTextNode(" "));
+        row.appendChild(el("span", "wb-placement-badge", PLACEMENT_LABELS[pool.hostPlacement]));
+        if (pool.hostPlacement === "avd-hybrid") {
+          hasHybridPool = true;
+        }
+      }
+      poolList.appendChild(row);
     }
     root.appendChild(poolList);
+
+    if (p.azureLocal && typeof p.azureLocal === "object" && !Array.isArray(p.azureLocal)) {
+      root.appendChild(el("h3", "wb-art-h", "Azure Local & Arc posture"));
+      const azCard = el("div", "wb-art-card");
+      const al = p.azureLocal;
+      azCard.appendChild(el("div", "wb-art-sub", "Clusters: " + String(Number(al.clusters) || 0) + " (23H2+: " + String(Number(al.clustersRegistered23h2Plus) || 0) + ")"));
+      azCard.appendChild(el("div", "wb-art-sub", "Custom locations: " + String(Number(al.customLocations) || 0) + " · VM instances: " + String(Number(al.vmInstances) || 0)));
+      azCard.appendChild(el("div", "wb-art-sub", "Connected Machine agent connected: " + String(Number(al.connectedMachineAgentConnected) || 0)));
+      root.appendChild(azCard);
+    }
+
+    if (p.hybridIdleSpendWarning === true || hasHybridPool) {
+      const warnCard = el("div", "wb-art-card wb-caution-card");
+      warnCard.appendChild(el("strong", "", "AVD Hybrid idle-spend warning"));
+      warnCard.appendChild(el("div", "wb-art-sub", "External hypervisor/cloud schedules own 24/7 idle-cost control on avd-hybrid pools (AVD Autoscale and Start VM on Connect are ignored)."));
+      root.appendChild(warnCard);
+    }
 
     const l1Head = el("h3", "wb-art-h", "L1 quarantines — read-only (" + String(p.quarantineCount || 0) + ")");
     root.appendChild(l1Head);
@@ -308,7 +365,109 @@
     if (!root) return;
     root.replaceChildren();
     const p = (env && env.payload) || {};
-    root.appendChild(el("p", "wb-art-meta", "Layer 0 · " + (env.schemaVersion || "deploy-blueprint/v1") + " · read-only preview"));
+    const isByo = Boolean(
+      (env && env.schemaVersion === "byo-blueprint/v1") ||
+      p.deployerContract === "none" ||
+      p.schema === "byo-deployer-handoff/v1"
+    );
+
+    if (isByo) {
+      root.appendChild(el("p", "wb-art-meta", "Layer 0 · " + ((env && env.schemaVersion) || "byo-blueprint/v1") + " · BYO deployer handoff"));
+      const card = el("div", "wb-art-card");
+      const titleRow = el("div", "");
+      titleRow.appendChild(el("strong", "", "BYO Deployer Handoff"));
+      if (typeof p.hostPlacement === "string" && Object.prototype.hasOwnProperty.call(PLACEMENT_LABELS, p.hostPlacement)) {
+        titleRow.appendChild(document.createTextNode(" "));
+        titleRow.appendChild(el("span", "wb-placement-badge", PLACEMENT_LABELS[p.hostPlacement]));
+      }
+      card.appendChild(titleRow);
+      card.appendChild(el("p", "wb-art-sub", "deployerContract: none · reasonCode: " + String(p.reasonCode || "byo-deployer-required")));
+      if (p.reason) {
+        card.appendChild(el("p", "wb-art-sub", String(p.reason)));
+      }
+      card.appendChild(el("p", "wb-art-sub", "Cloud: " + String(p.cloud || "commercial") + " · Connectivity: " + String(p.connectivity || "connected") + " · Identity: " + String(p.identityConstraints || "undecided") + " · Profile storage: " + String(p.profileStorageType || "local-smb")));
+      root.appendChild(card);
+
+      if (p.hostPlacement === "avd-hybrid" || p.hostPlacement === "mixed") {
+        const warnCard = el("div", "wb-art-card wb-caution-card");
+        warnCard.appendChild(el("strong", "", "AVD Hybrid idle-spend warning"));
+        warnCard.appendChild(el("div", "wb-art-sub", "External hypervisor/cloud schedules own 24/7 idle-cost control (AVD Autoscale and Start VM on Connect are ignored)."));
+        root.appendChild(warnCard);
+      }
+
+      if (Array.isArray(p.billingDisclosures) && p.billingDisclosures.length > 0) {
+        root.appendChild(el("h3", "wb-art-h", "Billing disclosures"));
+        const bList = el("ul", "wb-art-list");
+        for (const item of p.billingDisclosures) {
+          if (!item || typeof item !== "object") continue;
+          const li = el("li", "wb-art-row wb-art-stack");
+          const status = item.pricingStatus === "manual-ceiling" && Number(item.manualCeilingUsd) > 0
+            ? "manual ceiling: $" + String(item.manualCeilingUsd)
+            : String(item.pricingStatus || "unknown");
+          li.appendChild(el("strong", "", String(item.area || item.id || "Billing") + " (" + status + ")"));
+          li.appendChild(el("span", "wb-art-sub", String(item.note || "")));
+          bList.appendChild(li);
+        }
+        root.appendChild(bList);
+      }
+
+      if (Array.isArray(p.teardownDisclosures) && p.teardownDisclosures.length > 0) {
+        root.appendChild(el("h3", "wb-art-h", "Teardown & residual-cost disclosures"));
+        const tList = el("ul", "wb-art-list");
+        for (const item of p.teardownDisclosures) {
+          if (!item || typeof item !== "object") continue;
+          const li = el("li", "wb-art-row wb-art-stack");
+          li.appendChild(el("strong", "", String(item.item || item.id || "Teardown")));
+          li.appendChild(el("span", "wb-art-sub", String(item.detail || "")));
+          tList.appendChild(li);
+        }
+        root.appendChild(tList);
+      }
+
+      if (Array.isArray(p.arcOnboardingChecklist) && p.arcOnboardingChecklist.length > 0) {
+        root.appendChild(el("h3", "wb-art-h", "Arc onboarding checklist"));
+        const aList = el("ul", "wb-art-list");
+        for (const step of p.arcOnboardingChecklist) {
+          if (!step || typeof step !== "object") continue;
+          const li = el("li", "wb-art-row wb-art-stack");
+          const reqLabel = step.required ? "required" : "optional";
+          li.appendChild(el("strong", "", String(step.plane || "host") + " · " + reqLabel));
+          li.appendChild(el("span", "wb-art-sub", String(step.step || "")));
+          aList.appendChild(li);
+        }
+        root.appendChild(aList);
+      }
+
+      if (Array.isArray(p.learnLinks) && p.learnLinks.length > 0) {
+        const validLinks = [];
+        for (const rawUrl of p.learnLinks) {
+          const href = safeLearnHref(rawUrl);
+          if (href) validLinks.push(href);
+        }
+        if (validLinks.length > 0) {
+          root.appendChild(el("h3", "wb-art-h", "Microsoft Learn references"));
+          const lList = el("ul", "wb-art-list");
+          for (const href of validLinks) {
+            const li = el("li", "wb-art-row");
+            const a = el("a", "wb-route-link", href);
+            a.href = href;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer nofollow";
+            li.appendChild(a);
+            lList.appendChild(li);
+          }
+          root.appendChild(lList);
+        }
+      }
+
+      root.appendChild(el("p", "wb-art-sub", "Zero write path in UI; BYO deployer handoff emits no automated Bicep/HCL templates."));
+      const link = el("a", "cta ghost wb-route-link", "Open FederalAVD deploy stepper");
+      link.setAttribute("href", "deploy/");
+      root.appendChild(link);
+      return;
+    }
+
+    root.appendChild(el("p", "wb-art-meta", "Layer 0 · " + ((env && env.schemaVersion) || "deploy-blueprint/v1") + " · read-only preview"));
     const card = el("div", "wb-art-card");
     card.appendChild(el("strong", "", String(p.parametersFilePath || "parameters/demo.parameters.json")));
     card.appendChild(el("p", "wb-art-sub", "Cloud: " + String(p.cloudEnvironment || "commercial") + " · Validated: " + String(p.validationStatus || p.status || "checked")));
@@ -591,9 +750,25 @@
 
   applyAdopterTheme(readAdopterTheme());
 
-  document.addEventListener("DOMContentLoaded", async () => {
-    await exchangeLocalFragmentToken();
-    await detectRuntimeTier();
-    wireWorkbench();
-  });
-})();
+  const exportedApi = {
+    PLACEMENT_LABELS: PLACEMENT_LABELS,
+    STATIC_LEARN_ALLOWLIST: STATIC_LEARN_ALLOWLIST,
+    safeLearnHref: safeLearnHref,
+    renderPosture: renderPosture,
+    renderDeploy: renderDeploy
+  };
+  if (typeof module === "object" && module && module.exports) {
+    module.exports = exportedApi;
+  }
+  if (global) {
+    global.AvdWorkbench = exportedApi;
+  }
+
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("DOMContentLoaded", async () => {
+      await exchangeLocalFragmentToken();
+      await detectRuntimeTier();
+      wireWorkbench();
+    });
+  }
+})(typeof window !== "undefined" ? window : globalThis);

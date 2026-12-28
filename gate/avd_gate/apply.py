@@ -20,6 +20,7 @@ from __future__ import annotations
 from datetime import datetime
 import hashlib
 import json
+import unicodedata
 from pathlib import Path
 from typing import Any, Callable
 
@@ -42,7 +43,103 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 WHY_KINDS = ("build", "configure", "expand", "contract", "fix", "recover", "retire")
 KILL_SWITCH_REFUSE_ACTIONS = ("halt-actions", "halt-agents", "halt-all")
 HOST_ACTIONS = ("host.drain", "host.restart-agent", "host.recycle-empty", "host.reregister", "host.stop", "host.resume")
+VALID_HOST_PLACEMENTS = ("azure", "azure-local", "avd-hybrid", "mixed")
+READ_ONLY_ACTIONS = frozenset({"host.arc-diagnostics"})
+ARC_COMPATIBLE_HOOK_ACTIONS = frozenset({"host.restart-agent", "host.arc-diagnostics"})
+PLACEMENT_ALLOWED_ACTIONS: dict[str, frozenset[str]] = {
+    "azure": frozenset(HOST_ACTIONS) | READ_ONLY_ACTIONS,
+    "azure-local": frozenset({"host.drain", "host.restart-agent"}) | READ_ONLY_ACTIONS,
+    "avd-hybrid": frozenset({"host.drain", "host.restart-agent"}) | READ_ONLY_ACTIONS,
+    "mixed": READ_ONLY_ACTIONS,
+}
+_PLACEMENT_BLOCK_CONTEXT: dict[str, str] = {
+    "azure": "only allowlisted Azure AVD host and read-only actions are permitted (default-deny)",
+    "azure-local": (
+        "blocks Azure IaaS VM additions, Azure Files profile migration (ADR 0023), "
+        "lifecycle power/recycle/reregister, Autoscale, Start VM on Connect, and Session Host Configuration"
+    ),
+    "avd-hybrid": (
+        "blocks Autoscale plans, Start VM on Connect, Azure VM start/stop/deallocate/recycle/reregister, "
+        "and Session Host Configuration"
+    ),
+    "mixed": (
+        "fail closed on all lifecycle, scaling, VM-addition, and storage mutations until split "
+        "(read-only actions only)"
+    ),
+}
 FORBIDDEN_PLAN_SECRET_KEYS = ("registrationToken", "token", "secret", "password", "keyVaultSecretValue")
+
+
+def is_arc_compatible_action(action: str) -> bool:
+    """Returns True only for canonical Wave 2C Arc-compatible hook action IDs (no alias matching)."""
+    if not isinstance(action, str) or not action:
+        return False
+    canon = unicodedata.normalize("NFKC", action).strip().casefold()
+    return action == canon and action in ARC_COMPATIBLE_HOOK_ACTIONS
+
+
+def _canonicalize_placement(raw_value: object, source: str) -> tuple[str | None, list[str]]:
+    if raw_value is None:
+        return None, []
+    if not isinstance(raw_value, str) or not raw_value:
+        return None, [f"placement: {source} hostPlacement must be a non-empty string in {VALID_HOST_PLACEMENTS}"]
+    canon = unicodedata.normalize("NFKC", raw_value).strip().casefold()
+    if raw_value != canon:
+        return None, [
+            f"placement: {source} hostPlacement {raw_value!r} is non-canonical; whitespace, case, and Unicode aliases are refused"
+        ]
+    if canon not in VALID_HOST_PLACEMENTS:
+        return None, [f"placement: {source} hostPlacement {canon!r} is not in {VALID_HOST_PLACEMENTS}"]
+    return canon, []
+
+
+def placement_refusals(plan: object, state: object = None) -> list[str]:
+    """Evaluates canonicalized action-ID allowlisting and default-deny placement guardrails.
+    Blocks whitespace/case/NFKC homoglyph action aliases, unknown actions, placement drift,
+    and mutations disallowed for azure-local, avd-hybrid, or mixed host placements."""
+    if not isinstance(plan, dict):
+        return ["placement: plan must be a mapping"]
+    out: list[str] = []
+
+    raw_action = plan.get("action")
+    action_canonical = False
+    if not isinstance(raw_action, str) or not raw_action:
+        out.append("placement: action must be a non-empty canonical string")
+    else:
+        canon_action = unicodedata.normalize("NFKC", raw_action).strip().casefold()
+        if not canon_action:
+            out.append("placement: action must be a non-empty canonical string")
+        elif raw_action != canon_action:
+            out.append(
+                f"placement: action {raw_action!r} is non-canonical; whitespace, case, and Unicode aliases are refused"
+            )
+        else:
+            action_canonical = True
+
+    plan_hp, plan_hp_errs = _canonicalize_placement(plan.get("hostPlacement"), "plan")
+    raw_state_hp = state.get("hostPlacement") if isinstance(state, dict) else None
+    state_hp, state_hp_errs = _canonicalize_placement(raw_state_hp, "live")
+    out.extend(plan_hp_errs)
+    out.extend(state_hp_errs)
+
+    if plan_hp_errs:
+        return out
+
+    effective_plan_hp = plan_hp if plan_hp is not None else "azure"
+    if not state_hp_errs and state_hp is not None and state_hp != effective_plan_hp:
+        out.append(
+            f"placement: live hostPlacement {state_hp!r} disagrees with plan hostPlacement {effective_plan_hp!r}"
+        )
+
+    if action_canonical:
+        allowed = PLACEMENT_ALLOWED_ACTIONS[effective_plan_hp]
+        if raw_action not in allowed:
+            out.append(
+                f"placement ({effective_plan_hp}): action {raw_action!r} is not allowlisted; "
+                f"{_PLACEMENT_BLOCK_CONTEXT[effective_plan_hp]}"
+            )
+
+    return out
 
 
 def load_action_catalog(root: Path | None = None) -> dict[str, dict[str, Any]]:
@@ -295,6 +392,9 @@ def canonical_plan_hash(plan: dict, live_state: dict | None = None) -> str:
         else None,
         "why": plan.get("why"),
     }
+    resolved_hp = state.get("hostPlacement") if "hostPlacement" in state else plan.get("hostPlacement")
+    if resolved_hp is not None:
+        material["hostPlacement"] = resolved_hp
     encoded = json.dumps(material, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -325,6 +425,7 @@ def check_plan(
         [*data_loss_guard_refusals(plan), *external_executor_refusals(plan)],
         [*why_refusals(plan), *cloud_refusals(plan, state, runner_env=runner_env)],
         [
+            *placement_refusals(plan, state),
             *host_precondition_refusals(action, state, plan_id=plan_id),
             *catalog_action_refusals(plan, state, runner_env=runner_env, root=root),
             *policy_refusals(plan, state, root=root),
@@ -425,7 +526,20 @@ def apply_approved_plan(
             "reasons": ["live-reread: live plan hash differs from approved hash; a new approval is required"],
         }
 
-    # 2b. Optional / policy-required signed co-signature verification (docs/notifications.md section 5)
+    # 2b. Defense-in-depth placement guardrail verification before cosign / apply_action
+    placement_errs = placement_refusals(plan, live_state)
+    if placement_errs:
+        return {
+            "planId": plan_id,
+            "planHash": gate_check["planHash"],
+            "action": action,
+            "passedCount": gate_check["passedCount"],
+            "failedCount": len(placement_errs),
+            "status": "refused",
+            "reasons": placement_errs,
+        }
+
+    # 2c. Optional / policy-required signed co-signature verification (docs/notifications.md section 5)
     cfg = cosign_config or {}
     cosign_required = bool(plan.get("requireCosign") is True or cfg.get("required") is True)
     if cosign_required or cosignature is not None:

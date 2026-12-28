@@ -6,8 +6,13 @@
   "pathMatrix": {
     "poc": {
       "template": "deployments/hostpoolPoc/hostpoolPoc.json",
-      "clouds": ["commercial", "usgov"],
-      "identitySolutions": ["EntraKerberos-CloudOnly"],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "identitySolutions": [
+        "EntraKerberos-CloudOnly"
+      ],
       "tagParamShape": "scoped-resourceGroups",
       "supportsNetworkingStep": false,
       "supportsSharedServicesStep": false,
@@ -18,7 +23,10 @@
     },
     "standard": {
       "template": "deployments/hostpools/hostpool.json",
-      "clouds": ["commercial", "usgov"],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
       "identitySolutions": [
         "ActiveDirectoryDomainServices",
         "EntraDomainServices",
@@ -36,7 +44,9 @@
     },
     "automated": {
       "template": "deployments/automatedHostPools/automatedHostPool.json",
-      "clouds": ["commercial"],
+      "clouds": [
+        "commercial"
+      ],
       "identitySolutions": [
         "ActiveDirectoryDomainServices",
         "EntraDomainServices",
@@ -141,6 +151,38 @@
     },
     "fslogixShardOptions": {
       "core": "[A-Za-z0-9._,-]{1,64}",
+      "caseSensitive": true
+    },
+    "cafToken": {
+      "core": "[a-z0-9][a-z0-9-]{0,15}",
+      "caseSensitive": true
+    },
+    "resourceTypeCode": {
+      "core": "[a-z0-9]{1,12}",
+      "caseSensitive": true
+    },
+    "tagKeyAscii": {
+      "core": "[\\x20-\\x24\\x27-\\x2e\\x30-\\x3b=\\x40-\\x5b\\x5d-\\x7e]{1,512}",
+      "caseSensitive": true
+    },
+    "tagValueSafe": {
+      "core": "[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]{0,256}",
+      "caseSensitive": true
+    },
+    "storagePrefix13": {
+      "core": "[a-z0-9]{1,13}",
+      "caseSensitive": true
+    },
+    "storagePrefix5": {
+      "core": "[a-z0-9]{1,5}",
+      "caseSensitive": true
+    },
+    "vmNameConvOverride": {
+      "core": "(?=.*SHNAME)[A-Za-z0-9][A-Za-z0-9-]{4,13}[A-Za-z0-9]",
+      "caseSensitive": true
+    },
+    "vmDiskOrNicConvOverride": {
+      "core": "[A-Za-z0-9._-]{1,80}",
       "caseSensitive": true
     }
   },
@@ -359,6 +401,124 @@
         "shard-1\n",
         "shard-1\nz"
       ]
+    },
+    "cafToken": {
+      "valid": [
+        "avd",
+        "prod-east-01",
+        "a"
+      ],
+      "invalid": [
+        "",
+        "-lead",
+        "Prod",
+        "token_01",
+        "token-exceeds-16-chars",
+        "avd\n"
+      ]
+    },
+    "resourceTypeCode": {
+      "valid": [
+        "kv",
+        "vdpool",
+        "abc123456789"
+      ],
+      "invalid": [
+        "",
+        "KV",
+        "vd-pool",
+        "vd_pool",
+        "code123456789",
+        "kv\n"
+      ]
+    },
+    "tagKeyAscii": {
+      "valid": [
+        "costCenter",
+        "org:avd-stamp_01",
+        "Environment Tier"
+      ],
+      "invalid": [
+        "",
+        "bad<tag",
+        "bad>tag",
+        "bad%tag",
+        "bad&tag",
+        "bad\\tag",
+        "bad?tag",
+        "bad/tag",
+        "bad\ntag"
+      ]
+    },
+    "tagValueSafe": {
+      "valid": [
+        "",
+        "Production AVD (East US 2)",
+        "team@contoso.com / tier-1"
+      ],
+      "invalid": [
+        "line1\nline2",
+        "null\u0000byte",
+        "tab\tchar",
+        "esc\u001bchar",
+        "del\u007fchar"
+      ]
+    },
+    "storagePrefix13": {
+      "valid": [
+        "a",
+        "fslprof01",
+        "abcdefghijklm"
+      ],
+      "invalid": [
+        "",
+        "FslProf01",
+        "fsl-prof",
+        "abcdefghijklmn",
+        "fsl\n"
+      ]
+    },
+    "storagePrefix5": {
+      "valid": [
+        "a",
+        "img01",
+        "abcde"
+      ],
+      "invalid": [
+        "",
+        "Img01",
+        "img-1",
+        "abcdef",
+        "img\n"
+      ]
+    },
+    "vmNameConvOverride": {
+      "valid": [
+        "SHNAME",
+        "avd-SHNAME-01",
+        "VDI01SHNAME1234"
+      ],
+      "invalid": [
+        "SHNAM",
+        "avd-host-01",
+        "-SHNAME",
+        "SHNAME-",
+        "avd_SHNAME",
+        "avd-SHNAME-01234",
+        "SHNAME\n"
+      ]
+    },
+    "vmDiskOrNicConvOverride": {
+      "valid": [
+        "SHNAME-osdisk",
+        "SHNAME.nic_01"
+      ],
+      "invalid": [
+        "",
+        "SHNAME osdisk",
+        "SHNAME/osdisk",
+        "SHNAME-osdisk\n"
+      ]
     }
   },
   "azureDnsSuffixes": [
@@ -393,15 +553,17 @@
     "defaultDailyQuotaGb": 0.05,
     "minDailyQuotaGb": 0.023,
     "maxDailyQuotaGb": 100,
+    "defaultLogAnalyticsOverrunUsd": 5.0,
     "defaultLogRetentionDays": 30,
+    "anfPoolSizeTiBMin": 1,
     "anfPoolSizeTiBDefault": 4,
     "hsmMinRetentionDays": 7,
     "hsmPurgeProtectedDefaultRetentionDays": 90,
     "defaultLabTtlHours": 72,
     "maxLabDeadlineDays": 14,
     "maxLivePricePages": 5,
-    "maxLivePriceRequests": 15,
-    "livePriceBudgetSeconds": 30,
+    "maxLivePriceRequests": 60,
+    "livePriceBudgetSeconds": 60,
     "ceilingMonthDays": 31,
     "ceilingMonthHours": 744,
     "regexTimeoutMs": 100
@@ -413,7 +575,9 @@
       "billingAggregation": "activeHourly",
       "fixedHorizonMode": null,
       "unit": "1 Hour",
-      "allowedUnits": ["1 Hour"],
+      "allowedUnits": [
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "sessionHostCount",
       "quantityPeriod": "hour",
@@ -433,7 +597,9 @@
       "billingAggregation": "activeHourly",
       "fixedHorizonMode": null,
       "unit": "1 Hour",
-      "allowedUnits": ["1 Hour"],
+      "allowedUnits": [
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "sessionHostCount",
       "quantityPeriod": "hour",
@@ -453,7 +619,9 @@
       "billingAggregation": "activeHourly",
       "fixedHorizonMode": null,
       "unit": "1 Hour",
-      "allowedUnits": ["1 Hour"],
+      "allowedUnits": [
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "sessionHostCount",
       "quantityPeriod": "hour",
@@ -473,7 +641,9 @@
       "billingAggregation": "activeHourly",
       "fixedHorizonMode": null,
       "unit": "1 Hour",
-      "allowedUnits": ["1 Hour"],
+      "allowedUnits": [
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "sessionHostCount",
       "quantityPeriod": "hour",
@@ -493,7 +663,9 @@
       "billingAggregation": "standingDaily",
       "fixedHorizonMode": null,
       "unit": "1 Hour",
-      "allowedUnits": ["1 Hour"],
+      "allowedUnits": [
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "helperVmCount",
       "quantityPeriod": "hour",
@@ -513,7 +685,9 @@
       "billingAggregation": "standingDaily",
       "fixedHorizonMode": null,
       "unit": "1 Hour",
-      "allowedUnits": ["1 Hour"],
+      "allowedUnits": [
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "helperVmCount",
       "quantityPeriod": "hour",
@@ -533,7 +707,9 @@
       "billingAggregation": "standingDaily",
       "fixedHorizonMode": null,
       "unit": "1 Hour",
-      "allowedUnits": ["1 Hour"],
+      "allowedUnits": [
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "natGatewayCount",
       "quantityPeriod": "hour",
@@ -554,7 +730,9 @@
       "billingAggregation": "standingDaily",
       "fixedHorizonMode": null,
       "unit": "1 Hour",
-      "allowedUnits": ["1 Hour"],
+      "allowedUnits": [
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "publicIpCount",
       "quantityPeriod": "hour",
@@ -576,7 +754,9 @@
       "billingAggregation": "standingDaily",
       "fixedHorizonMode": null,
       "unit": "1 Hour",
-      "allowedUnits": ["1 Hour"],
+      "allowedUnits": [
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "privateEndpointCount",
       "quantityPeriod": "hour",
@@ -598,7 +778,10 @@
       "billingAggregation": "fixedMonthly",
       "fixedHorizonMode": "prorateAfterFirstMonth",
       "unit": "1/Month",
-      "allowedUnits": ["1/Month", "1"],
+      "allowedUnits": [
+        "1/Month",
+        "1"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "privateDnsZoneCount",
       "quantityPeriod": "month",
@@ -620,7 +803,9 @@
       "billingAggregation": "usageQuantity",
       "fixedHorizonMode": null,
       "unit": "1 GB",
-      "allowedUnits": ["1 GB"],
+      "allowedUnits": [
+        "1 GB"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "natGatewayFlowlogsGb",
       "quantityPeriod": "month",
@@ -641,7 +826,9 @@
       "billingAggregation": "standingDaily",
       "fixedHorizonMode": null,
       "unit": "1 Hour",
-      "allowedUnits": ["1 Hour"],
+      "allowedUnits": [
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "bastionCount",
       "quantityPeriod": "hour",
@@ -662,7 +849,9 @@
       "billingAggregation": "standingDaily",
       "fixedHorizonMode": null,
       "unit": "1 Hour",
-      "allowedUnits": ["1 Hour"],
+      "allowedUnits": [
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "vpnGatewayCount",
       "quantityPeriod": "hour",
@@ -683,7 +872,9 @@
       "billingAggregation": "standingDaily",
       "fixedHorizonMode": null,
       "unit": "1 Hour",
-      "allowedUnits": ["1 Hour"],
+      "allowedUnits": [
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "erGatewayCount",
       "quantityPeriod": "hour",
@@ -704,7 +895,10 @@
       "billingAggregation": "fixedMonthly",
       "fixedHorizonMode": "ceilMonth",
       "unit": "1/Month",
-      "allowedUnits": ["1/Month", "1 Hour"],
+      "allowedUnits": [
+        "1/Month",
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "ddosCount",
       "quantityPeriod": "month",
@@ -725,7 +919,9 @@
       "billingAggregation": "standingDaily",
       "fixedHorizonMode": null,
       "unit": "1 Hour",
-      "allowedUnits": ["1 Hour"],
+      "allowedUnits": [
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "managedHsmCount",
       "quantityPeriod": "hour",
@@ -739,7 +935,7 @@
         "priceType": "Consumption"
       },
       "minFloorUsd": 3.0,
-      "note": "Permanent soft-delete hourly billing when CustomerManagedHSM is active"
+      "note": "Permanent soft-delete hourly billing ($3.00/hr floor) when CustomerManagedHSM is active"
     },
     {
       "meterKey": "disk:P10_LRS",
@@ -747,7 +943,9 @@
       "billingAggregation": "fixedMonthly",
       "fixedHorizonMode": "prorateAfterFirstMonth",
       "unit": "1/Month",
-      "allowedUnits": ["1/Month"],
+      "allowedUnits": [
+        "1/Month"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "premiumDiskCount",
       "quantityPeriod": "month",
@@ -769,7 +967,9 @@
       "billingAggregation": "fixedMonthly",
       "fixedHorizonMode": "prorateAfterFirstMonth",
       "unit": "1/Month",
-      "allowedUnits": ["1/Month"],
+      "allowedUnits": [
+        "1/Month"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "standardSsdDiskCount",
       "quantityPeriod": "month",
@@ -791,7 +991,9 @@
       "billingAggregation": "fixedMonthly",
       "fixedHorizonMode": "prorateAfterFirstMonth",
       "unit": "1/Month",
-      "allowedUnits": ["1/Month"],
+      "allowedUnits": [
+        "1/Month"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "recoveryServicesVaultCount",
       "quantityPeriod": "month",
@@ -813,7 +1015,9 @@
       "billingAggregation": "fixedMonthly",
       "fixedHorizonMode": "prorateAfterFirstMonth",
       "unit": "1/Month",
-      "allowedUnits": ["1/Month"],
+      "allowedUnits": [
+        "1/Month"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "backupVaultCount",
       "quantityPeriod": "month",
@@ -835,7 +1039,11 @@
       "billingAggregation": "fixedMonthly",
       "fixedHorizonMode": "ceilMonth",
       "unit": "1 GiB/Hour",
-      "allowedUnits": ["1 GiB/Hour", "1 TiB/Month", "1/Month"],
+      "allowedUnits": [
+        "1 GiB/Hour",
+        "1 TiB/Month",
+        "1/Month"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "anfCapacityPoolTiB",
       "quantityPeriod": "month",
@@ -848,7 +1056,7 @@
         "priceType": "Consumption"
       },
       "minFloorUsd": 100.0,
-      "note": "FederalAVD pins sizeTiB = 4 (ceilMonth minimum)"
+      "note": "Azure NetApp Files capacity pool (Microsoft Learn min 1 TiB; FederalAVD pinned template floor 4 TiB)"
     },
     {
       "meterKey": "anf:flexibleThroughput",
@@ -856,7 +1064,10 @@
       "billingAggregation": "standingDaily",
       "fixedHorizonMode": null,
       "unit": "1/Hour",
-      "allowedUnits": ["1/Hour", "1 Hour"],
+      "allowedUnits": [
+        "1/Hour",
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "anfFlexibleThroughputMiBps",
       "quantityPeriod": "hour",
@@ -877,7 +1088,10 @@
       "billingAggregation": "fixedMonthly",
       "fixedHorizonMode": "prorateAfterFirstMonth",
       "unit": "1 GiB/Month",
-      "allowedUnits": ["1 GiB/Month", "1 GB/Month"],
+      "allowedUnits": [
+        "1 GiB/Month",
+        "1 GB/Month"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "filesProvisionedGiB",
       "quantityPeriod": "month",
@@ -899,7 +1113,9 @@
       "billingAggregation": "usageQuantity",
       "fixedHorizonMode": null,
       "unit": "1 GB",
-      "allowedUnits": ["1 GB"],
+      "allowedUnits": [
+        "1 GB"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "logAnalyticsMonthlyGb",
       "quantityPeriod": "month",
@@ -920,7 +1136,9 @@
       "billingAggregation": "usageQuantity",
       "fixedHorizonMode": null,
       "unit": "1 GB",
-      "allowedUnits": ["1 GB"],
+      "allowedUnits": [
+        "1 GB"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "nvaDataProcessedGb",
       "quantityPeriod": "month",
@@ -941,7 +1159,9 @@
       "billingAggregation": "usageQuantity",
       "fixedHorizonMode": null,
       "unit": "1 GB",
-      "allowedUnits": ["1 GB"],
+      "allowedUnits": [
+        "1 GB"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "natGatewayDataProcessedGb",
       "quantityPeriod": "month",
@@ -962,7 +1182,9 @@
       "billingAggregation": "usageQuantity",
       "fixedHorizonMode": null,
       "unit": "1 GB",
-      "allowedUnits": ["1 GB"],
+      "allowedUnits": [
+        "1 GB"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "privateEndpointDataProcessedGb",
       "quantityPeriod": "month",
@@ -984,7 +1206,9 @@
       "billingAggregation": "usageQuantity",
       "fixedHorizonMode": null,
       "unit": "1M",
-      "allowedUnits": ["1M"],
+      "allowedUnits": [
+        "1M"
+      ],
       "billingUnitQuantity": 1000000,
       "quantitySource": "privateDnsQueryCount",
       "quantityPeriod": "month",
@@ -1006,7 +1230,10 @@
       "billingAggregation": "usageQuantity",
       "fixedHorizonMode": null,
       "unit": "1/Hour",
-      "allowedUnits": ["1/Hour", "1 Hour"],
+      "allowedUnits": [
+        "1/Hour",
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "filesProvisionedV2Iops",
       "quantityPeriod": "hour",
@@ -1028,7 +1255,10 @@
       "billingAggregation": "usageQuantity",
       "fixedHorizonMode": null,
       "unit": "1/Hour",
-      "allowedUnits": ["1/Hour", "1 Hour"],
+      "allowedUnits": [
+        "1/Hour",
+        "1 Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "filesProvisionedV2ThroughputMiBps",
       "quantityPeriod": "hour",
@@ -1050,7 +1280,10 @@
       "billingAggregation": "usageQuantity",
       "fixedHorizonMode": null,
       "unit": "1 GiB/Month",
-      "allowedUnits": ["1 GiB/Month", "1 GB/Month"],
+      "allowedUnits": [
+        "1 GiB/Month",
+        "1 GB/Month"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "filesOverflowSnapshotGb",
       "quantityPeriod": "month",
@@ -1072,7 +1305,9 @@
       "billingAggregation": "usageQuantity",
       "fixedHorizonMode": null,
       "unit": "1 GiB/Hour",
-      "allowedUnits": ["1 GiB/Hour"],
+      "allowedUnits": [
+        "1 GiB/Hour"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "filesSoftDeletedUsageGb",
       "quantityPeriod": "hour",
@@ -1094,7 +1329,9 @@
       "billingAggregation": "usageQuantity",
       "fixedHorizonMode": null,
       "unit": "1 GB",
-      "allowedUnits": ["1 GB"],
+      "allowedUnits": [
+        "1 GB"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "dcrDropProcessingGb",
       "quantityPeriod": "month",
@@ -1115,7 +1352,10 @@
       "billingAggregation": "usageQuantity",
       "fixedHorizonMode": null,
       "unit": "1 GB/Month",
-      "allowedUnits": ["1 GB/Month", "1 GB"],
+      "allowedUnits": [
+        "1 GB/Month",
+        "1 GB"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "logAnalyticsExtendedRetentionGb",
       "quantityPeriod": "month",
@@ -1136,7 +1376,9 @@
       "billingAggregation": "usageQuantity",
       "fixedHorizonMode": null,
       "unit": "1 GB",
-      "allowedUnits": ["1 GB"],
+      "allowedUnits": [
+        "1 GB"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "logAnalyticsBasicAuxQueryGb",
       "quantityPeriod": "month",
@@ -1157,7 +1399,9 @@
       "billingAggregation": "fixedMonthly",
       "fixedHorizonMode": "prorateAfterFirstMonth",
       "unit": "1/Month",
-      "allowedUnits": ["1/Month"],
+      "allowedUnits": [
+        "1/Month"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "monitorAlertRuleCount",
       "quantityPeriod": "month",
@@ -1178,7 +1422,9 @@
       "billingAggregation": "usageQuantity",
       "fixedHorizonMode": null,
       "unit": "1 GB",
-      "allowedUnits": ["1 GB"],
+      "allowedUnits": [
+        "1 GB"
+      ],
       "billingUnitQuantity": 1,
       "quantitySource": "networkInterAzEgressGb",
       "quantityPeriod": "month",
@@ -1193,6 +1439,196 @@
       },
       "minFloorUsd": 0.01,
       "note": "Inter-AZ and VNet peering egress transfer"
+    },
+    {
+      "meterKey": "firewall:Basic",
+      "category": "standing",
+      "billingAggregation": "standingDaily",
+      "fixedHorizonMode": null,
+      "unit": "1 Hour",
+      "allowedUnits": [
+        "1 Hour"
+      ],
+      "billingUnitQuantity": 1,
+      "quantitySource": null,
+      "quantityPeriod": "hour",
+      "tierMode": "flat",
+      "armFilterSpec": {
+        "serviceName": "Azure Firewall",
+        "skuName": "Basic",
+        "meterName": "Basic Deployment",
+        "armRegionSource": "configRegion",
+        "priceType": "Consumption"
+      },
+      "minFloorUsd": 0.3,
+      "note": "Optional hub Azure Firewall Basic hourly meter (hub-owned; not deployed directly by FederalAVD templates)"
+    },
+    {
+      "meterKey": "firewall:Standard",
+      "category": "standing",
+      "billingAggregation": "standingDaily",
+      "fixedHorizonMode": null,
+      "unit": "1 Hour",
+      "allowedUnits": [
+        "1 Hour"
+      ],
+      "billingUnitQuantity": 1,
+      "quantitySource": null,
+      "quantityPeriod": "hour",
+      "tierMode": "flat",
+      "armFilterSpec": {
+        "serviceName": "Azure Firewall",
+        "skuName": "Standard",
+        "meterName": "Standard Deployment",
+        "armRegionSource": "configRegion",
+        "priceType": "Consumption"
+      },
+      "minFloorUsd": 0.3,
+      "note": "Optional hub Azure Firewall Standard hourly meter (hub-owned; not deployed directly by FederalAVD templates)"
+    },
+    {
+      "meterKey": "firewall:Premium",
+      "category": "standing",
+      "billingAggregation": "standingDaily",
+      "fixedHorizonMode": null,
+      "unit": "1 Hour",
+      "allowedUnits": [
+        "1 Hour"
+      ],
+      "billingUnitQuantity": 1,
+      "quantitySource": null,
+      "quantityPeriod": "hour",
+      "tierMode": "flat",
+      "armFilterSpec": {
+        "serviceName": "Azure Firewall",
+        "skuName": "Premium",
+        "meterName": "Premium Deployment",
+        "armRegionSource": "configRegion",
+        "priceType": "Consumption"
+      },
+      "minFloorUsd": 0.3,
+      "note": "Optional hub Azure Firewall Premium hourly meter (hub-owned; not deployed directly by FederalAVD templates)"
     }
-  ]
+  ],
+  "learnLinks": [
+    "https://learn.microsoft.com/azure/virtual-desktop/azure-local-overview",
+    "https://learn.microsoft.com/azure/virtual-desktop/hybrid-overview",
+    "https://learn.microsoft.com/azure/virtual-desktop/deploy-azure-virtual-desktop-hybrid",
+    "https://learn.microsoft.com/azure/virtual-desktop/licensing",
+    "https://learn.microsoft.com/azure/azure-local/concepts/billing",
+    "https://learn.microsoft.com/azure/azure-local/manage/disconnected-operations-overview",
+    "https://learn.microsoft.com/azure/azure-arc/servers/overview"
+  ],
+  "byoDeployerHandoff": {
+    "billingDisclosures": [
+      {
+        "id": "azure-local-l1-l2-billing",
+        "area": "Azure Local L1/L2",
+        "pricingStatus": "unknown",
+        "note": "L1/L2 per-physical-core + AVD per-active-vCPU billing; 30d/60d trial cutoffs; verify OEM/SAN eligibility (L3 excluded)."
+      },
+      {
+        "id": "avd-hybrid-dual-entitlement",
+        "area": "AVD Hybrid",
+        "pricingStatus": "unknown",
+        "note": "Requires eligible OS entitlement + per-user AVD Hybrid license; external 24/7 compute risks double-billing."
+      },
+      {
+        "id": "arc-ws-payg-update-mgr",
+        "area": "Arc WS PAYG",
+        "pricingStatus": "unknown",
+        "note": "Arc WS PAYG bills per physical core/hr after 7d trial; Azure Update Manager carries no per-server license fee on Arc."
+      },
+      {
+        "id": "ws2016-esu-backbilling",
+        "area": "WS 2016 ESU",
+        "pricingStatus": "unknown",
+        "note": "WS 2016 ESU bills from Jan 12/13 2027 with retroactive back-billing and 5-calendar-day lag."
+      },
+      {
+        "id": "gov-preview-and-23h2-eos",
+        "area": "USGov & 23H2 EOS",
+        "pricingStatus": "unknown",
+        "note": "Azure Gov AVD on Azure Local is preview-only without Portal provisioning; N-6 / 23H2 reached EOS April 2026."
+      }
+    ],
+    "teardownDisclosures": [
+      {
+        "id": "donotdelete-locks",
+        "item": "DoNotDelete locks",
+        "detail": "Remove DoNotDelete locks before deleting Azure Local or Arc resource groups."
+      },
+      {
+        "id": "azure-local-31d-residual",
+        "item": "31-day residual ARM billing",
+        "detail": "v12.2504.1001.20+ Azure Local ARM resource bills per core until deleted or disconnected >31 days."
+      },
+      {
+        "id": "arc-resource-bridge",
+        "item": "Arc resource bridge",
+        "detail": "Delete the Arc resource bridge appliance and ARM resource during cluster teardown."
+      },
+      {
+        "id": "custom-location",
+        "item": "Custom location",
+        "detail": "Remove the custom location tied to the Arc resource bridge before RG cleanup."
+      },
+      {
+        "id": "two-storage-accounts",
+        "item": "2 storage accounts",
+        "detail": "Delete both cluster witness and infrastructure/audit storage accounts explicitly."
+      },
+      {
+        "id": "storage-paths-local-smb",
+        "item": "Storage paths",
+        "detail": "Clean up local CSVs, storage paths, and external SMB shares outside Azure ARM teardown."
+      },
+      {
+        "id": "machine-azure-arc",
+        "item": "Machine - Azure Arc",
+        "detail": "Deregister and delete projected Microsoft.HybridCompute/machines resources."
+      },
+      {
+        "id": "dedicated-key-vault-purge",
+        "item": "Dedicated Key Vault purge",
+        "detail": "Use dedicated-only Key Vaults; soft-delete and purge protection block cleanup until purged."
+      },
+      {
+        "id": "ws-payg-disenroll-lag",
+        "item": "WS PAYG disenroll lag",
+        "detail": "Disenrolling Arc Windows Server PAYG carries a 24-48h billing adjustment lag."
+      },
+      {
+        "id": "esu-5d-billing-lag",
+        "item": "ESU 5-day lag",
+        "detail": "Windows Server ESU deactivation reflects up to a 5-calendar-day billing lag."
+      }
+    ],
+    "arcOnboardingChecklist": [
+      {
+        "id": "azcmagent-connect",
+        "plane": "host",
+        "step": "Install AzureConnectedMachineAgent (azcmagent) and connect host to dedicated Arc RG.",
+        "required": true
+      },
+      {
+        "id": "cloud-device-extension",
+        "plane": "host",
+        "step": "Install CloudDeviceExtension with the AVD host pool registration token.",
+        "required": true
+      },
+      {
+        "id": "hostpool-mi-reader",
+        "plane": "azure-rbac",
+        "step": "Grant host pool Managed Identity Reader on every Arc session-host RG.",
+        "required": true
+      },
+      {
+        "id": "outbound-endpoints",
+        "plane": "network",
+        "step": "Allow outbound TCP 443 to AVD/Arc endpoints and optional UDP 3478 (block 3389).",
+        "required": true
+      }
+    ]
+  }
 }

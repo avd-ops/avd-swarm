@@ -242,6 +242,14 @@
         "D01.04"
       ],
       "status": "mapped"
+    },
+    {
+      "id": "migration",
+      "title": "Migration scenarios and wave planning",
+      "scope": "Composable source-to-target migration axes, deterministic feasibility and control rules, brownfield dispositions, profile transition Paths 1-5, pilot/bulk wave sharding, PONR fencing, and post-wave parity verification across physical endpoints, brokers, overlays, Windows 365, tenant-to-tenant, sovereign, and other-cloud VDI sources.",
+      "method": "methods/migration.md",
+      "checklist": [],
+      "status": "mapped"
     }
   ],
   "landingZone": {
@@ -5870,6 +5878,9 @@
           "c11.policy.assignments",
           "c11.policy.doNotEnforce"
         ],
+        "intake": [
+          "proposed:intake.platformGovernance"
+        ],
         "checks": [
           "asm-policy-guardrails-assigned",
           "asm-policy-enforced"
@@ -5891,7 +5902,8 @@
       "landingZone": [
         "enablePolicyGuardrails",
         "deploySubscriptionSettings"
-      ]
+      ],
+      "note": "intake.platformGovernance (optional on avd-intake/v2) records whether policy guardrails, activity log export, and budgets are platform-managed ALZ or AVD-self-contained."
     },
     {
       "id": "governance.locations",
@@ -5964,7 +5976,18 @@
       "decides": "The tags every AVD resource carries and the naming convention, and whether policy keeps them.",
       "home": {
         "decision": "proposed:governance.tags",
-        "facts": []
+        "facts": [
+          "c11.governance.requiredTagKeysChecked",
+          "c11.governance.resourcesMissingRequiredTags",
+          "c11.governance.resourcesTotalForTagging",
+          "c11.governance.tagCompliancePercent"
+        ],
+        "intake": [
+          "proposed:intake.resourceGroupStrategy"
+        ],
+        "checks": [
+          "asm-required-tags-present"
+        ]
       },
       "baseline": {
         "standing": "guidance",
@@ -5981,7 +6004,7 @@
       "landingZone": [
         "tags"
       ],
-      "note": "Cost allocation by tag is the finops pillar's cost.budget row."
+      "note": "Local-only C37 (avd-caf-binding/v1) defines org/stamp naming, requiredTagKeys, standardTags, customTags, and resourceGroups.strategy (aligned with intake.resourceGroupStrategy). Post-deploy check asm-required-tags-present verifies direct resource tags case-insensitively and exports presence-only counts without tag keys or values. Cost allocation by tag is the finops pillar's cost.budget row."
     },
     {
       "id": "governance.audit-logging",
@@ -6162,11 +6185,18 @@
         "facts": [
           "c11.hostPool.hostPlacement",
           "c11.hostPool.sessionHosts.azureLocalHosts",
-          "c11.hostPool.sessionHosts.arcConnected"
+          "c11.hostPool.sessionHosts.arcConnected",
+          "c11.azureLocal.clusters",
+          "c11.azureLocal.clustersRegistered23h2Plus",
+          "c11.azureLocal.customLocations"
         ],
         "intake": [
           "intake.residency",
           "intake.hostPlacement"
+        ],
+        "checks": [
+          "asm-hybrid-no-mixed-pool",
+          "asm-azure-local-cluster-readiness"
         ]
       },
       "baseline": {
@@ -6175,9 +6205,12 @@
           "ref:avd-hybrid-overview#arc-enabled-hosts",
           "ref:avd-azure-local#no-mixed-pools",
           "ref:avd-azure-local#multisession-and-shortpath",
+          "ref:avd-azure-local#usgov-preview-no-portal",
+          "ref:azure-local-releases#23h2-eos-april-2026",
+          "ref:arc-servers-overview#privatelinkscope-800-per-rg",
           "gap:hybrid-scope"
         ],
-        "says": "Keep Azure, AVD Hybrid and Azure Local session hosts in separate host pools; pick Azure Local when on-premises pools need Windows 10 or 11 Enterprise multi-session or Azure-managed host lifecycle, and AVD Hybrid when keeping existing hypervisors or dedicated physical servers."
+        "says": "Keep Azure, AVD Hybrid and Azure Local session hosts in separate host pools; pick Azure Local 23H2+ (preferring supported N-6 releases over 23H2 EOS April 2026) with custom locations when on-premises pools need Windows 10 or 11 Enterprise multi-session or Azure-managed host lifecycle, and AVD Hybrid when keeping existing hypervisors or dedicated physical servers."
       },
       "measure": "intake",
       "landingZone": []
@@ -6193,7 +6226,12 @@
         "facts": [
           "c11.hostPool.type",
           "c11.hostPool.sessionHosts.arcConnected",
-          "c11.hostPool.sessionHosts.azureLocalHosts"
+          "c11.hostPool.sessionHosts.azureLocalHosts",
+          "c11.hostPool.sessionHosts.clientMultisessionOnHybrid",
+          "c11.hostPool.sessionHosts.windowsServerEntraOnlyOnHybrid"
+        ],
+        "checks": [
+          "asm-hybrid-supported-os"
         ]
       },
       "baseline": {
@@ -6251,7 +6289,11 @@
           "c11.hostPool.sessionHosts.arcConnected",
           "c11.hostPool.sessionHosts.arcAgentDisconnected",
           "c11.hostPool.sessionHosts.cloudDeviceExtensionFailed",
-          "proposed:c11.hostPool.arcResourceGroupReaderAssigned"
+          "c11.hostPool.arcResourceGroupReaderAssigned"
+        ],
+        "checks": [
+          "asm-hybrid-hostpool-identity-reader",
+          "asm-hybrid-arc-extension-healthy"
         ]
       },
       "baseline": {
@@ -6282,6 +6324,9 @@
         ],
         "intake": [
           "intake.hostServicing"
+        ],
+        "checks": [
+          "asm-hybrid-no-native-autoscale"
         ]
       },
       "baseline": {
@@ -6315,9 +6360,15 @@
         "standing": "published",
         "claims": [
           "ref:avd-hybrid-overview#hybrid-licensing",
-          "ref:avd-azure-local#three-part-pricing"
+          "ref:avd-azure-local#three-part-pricing",
+          "ref:azure-local-billing#60-day-free-trial",
+          "ref:azure-local-billing#l1-l2-l3-tiers",
+          "ref:azure-local-billing#residual-billing-31-days",
+          "ref:azure-local-oem-license#oem-hardware-lifetime",
+          "ref:azure-local-baseline#oem-external-storage-terms",
+          "ref:azure-local-disconnected#supported-services-omit-avd"
         ],
-        "says": "Pair each user's OS entitlement (RDS CAL with Software Assurance or user subscription for Windows Server; eligible Microsoft 365, Windows Enterprise or VDA license for Windows client) with the AVD Hybrid user license on AVD Hybrid, or budget for user access rights plus the Azure Local per-core fee and the per-active-vCPU fee on Azure Local."
+        "says": "Pair each user's OS entitlement (RDS CAL with Software Assurance or user subscription for Windows Server; eligible Microsoft 365, Windows Enterprise or VDA license for Windows client) with the AVD Hybrid user license on AVD Hybrid, or budget for user access rights plus Azure Local L1/L2 fees (with 60-day trial, OEM external-storage pricing terms, and L3 disconnected exclusions) and the per-active-vCPU fee on Azure Local."
       },
       "measure": "intake",
       "landingZone": []
@@ -8717,6 +8768,1935 @@
           "ref:purview-agent-365#agent-365-purview-governance",
           "gap:design-tracks"
         ]
+      }
+    ]
+  },
+  "designConstraints": {
+    "scopes": [
+      "est",
+      "sub",
+      "hp",
+      "cross-scope"
+    ],
+    "classes": [
+      "infeasible",
+      "ineligible",
+      "tension"
+    ],
+    "outcomes": [
+      "blocked",
+      "conditional",
+      "unresolved",
+      "allowed"
+    ],
+    "naTaxonomy": [
+      "not-applicable-structural",
+      "not-applicable-declared",
+      "satisfied-by-alternate",
+      "waived"
+    ],
+    "rules": [
+      {
+        "id": "avd-azure-local-disconnected",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "hostPlacement",
+            "op": "eq",
+            "value": "azure-local"
+          },
+          {
+            "field": "connectivity",
+            "op": "eq",
+            "value": "disconnected"
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "unsupported-environment",
+          "enable-alternate-control"
+        ],
+        "claims": [
+          "ref:avd-azure-local#requires-azure-broker-not-standalone",
+          "ref:azure-local-disconnected#supported-services-omit-avd"
+        ],
+        "summary": "AVD on Azure Local requires Azure-hosted brokering and is absent from disconnected operations supported services.",
+        "positiveFixture": {
+          "hostPlacement": "azure-local",
+          "connectivity": "disconnected"
+        },
+        "negativeFixture": {
+          "hostPlacement": "azure-local",
+          "connectivity": "connected"
+        }
+      },
+      {
+        "id": "avd-hybrid-client-multisession",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "hostPlacement",
+            "op": "eq",
+            "value": "avd-hybrid"
+          },
+          {
+            "field": "poolType",
+            "op": "eq",
+            "value": "pooled"
+          },
+          {
+            "field": "osFamily",
+            "op": "eq",
+            "value": "windows-client"
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "migrate-off-multisession",
+          "enable-alternate-control"
+        ],
+        "claims": [
+          "ref:avd-hybrid-overview#no-client-multisession",
+          "ref:avd-hybrid-overview#supported-os"
+        ],
+        "summary": "Windows 10 and 11 Enterprise multi-session are unsupported on AVD Hybrid; pooled multi-session requires Windows Server or Azure Local.",
+        "positiveFixture": {
+          "hostPlacement": "avd-hybrid",
+          "poolType": "pooled",
+          "osFamily": "windows-client"
+        },
+        "negativeFixture": {
+          "hostPlacement": "avd-hybrid",
+          "poolType": "pooled",
+          "osFamily": "windows-server"
+        }
+      },
+      {
+        "id": "avd-hybrid-session-host-config",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "hostPlacement",
+            "op": "eq",
+            "value": "avd-hybrid"
+          },
+          {
+            "field": "sessionHostConfigEnabled",
+            "op": "eq",
+            "value": true
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "enable-alternate-control"
+        ],
+        "claims": [
+          "ref:avd-hybrid-overview#no-platform-lifecycle",
+          "ref:avd-hybrid-deploy#cloud-device-extension"
+        ],
+        "summary": "AVD Hybrid hosts must join a standard host pool created without session host configuration or native lifecycle management.",
+        "positiveFixture": {
+          "hostPlacement": "avd-hybrid",
+          "sessionHostConfigEnabled": true
+        },
+        "negativeFixture": {
+          "hostPlacement": "avd-hybrid",
+          "sessionHostConfigEnabled": false
+        }
+      },
+      {
+        "id": "avd-hybrid-server-entra-only",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "hostPlacement",
+            "op": "eq",
+            "value": "avd-hybrid"
+          },
+          {
+            "field": "osFamily",
+            "op": "eq",
+            "value": "windows-server"
+          },
+          {
+            "field": "identityLane",
+            "op": "eq",
+            "value": "entra-only"
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "switch-identity-lane"
+        ],
+        "claims": [
+          "ref:avd-hybrid-deploy#join-types-by-os"
+        ],
+        "summary": "Windows Server session hosts on AVD Hybrid require AD DS or hybrid join for RDS licensing and cannot run Entra-only.",
+        "positiveFixture": {
+          "hostPlacement": "avd-hybrid",
+          "osFamily": "windows-server",
+          "identityLane": "entra-only"
+        },
+        "negativeFixture": {
+          "hostPlacement": "avd-hybrid",
+          "osFamily": "windows-server",
+          "identityLane": "hybrid-ad"
+        }
+      },
+      {
+        "id": "sovereign-enclave-portal-gate",
+        "scope": "sub",
+        "when": [
+          {
+            "field": "isolationClass",
+            "op": "eq",
+            "value": "sovereign-enclave"
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:azure-government-roadmap#avd-ga-gov-and-secret",
+          "gap:design-tracks"
+        ],
+        "summary": "AVD is GA in Azure Government Secret (DoD IL6), but the public browser portal cannot execute inside air-gapped enclaves.",
+        "positiveFixture": {
+          "isolationClass": "sovereign-enclave"
+        },
+        "negativeFixture": {
+          "isolationClass": "sovereign-usgov"
+        }
+      },
+      {
+        "id": "e7-gsa-multisession",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "poolType",
+            "op": "eq",
+            "value": "pooled"
+          },
+          {
+            "field": "hostAgent",
+            "op": "eq",
+            "value": "sse-ztna-client"
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "migrate-off-multisession",
+          "enable-alternate-control"
+        ],
+        "claims": [
+          "ref:gsa-known-limitations#no-multi-session",
+          "gap:design-tracks"
+        ],
+        "summary": "Windows Global Secure Access client does not support pooled multi-session AVD session hosts.",
+        "positiveFixture": {
+          "poolType": "pooled",
+          "hostAgent": "sse-ztna-client"
+        },
+        "negativeFixture": {
+          "poolType": "personal",
+          "hostAgent": "sse-ztna-client"
+        }
+      },
+      {
+        "id": "entra-only-legacy-ad-auth",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "identityLane",
+            "op": "eq",
+            "value": "entra-only"
+          },
+          {
+            "field": "legacyAuthRequired",
+            "op": "eq",
+            "value": "ad-ds-ntlm-ldap"
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "switch-identity-lane"
+        ],
+        "claims": [
+          "ref:avd-authentication#external-identity-requirements",
+          "ref:entra-kerberos-overview#cloud-only-supported-workloads",
+          "gap:design-tracks"
+        ],
+        "summary": "Entra-only hosts support Entra Kerberos for Azure Files and AVD SSO, but legacy AD DS, NTLM, or LDAP apps require hybrid-ad or entra-ds.",
+        "positiveFixture": {
+          "identityLane": "entra-only",
+          "legacyAuthRequired": "ad-ds-ntlm-ldap"
+        },
+        "negativeFixture": {
+          "identityLane": "entra-only",
+          "legacyAuthRequired": "entra-kerberos-only"
+        }
+      },
+      {
+        "id": "cleanroom-cloud-ai-service",
+        "scope": "sub",
+        "when": [
+          {
+            "field": "isolationClass",
+            "op": "eq",
+            "value": "cleanroom"
+          },
+          {
+            "field": "cloudOnlyServiceEnabled",
+            "op": "eq",
+            "value": true
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "enable-alternate-control",
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:azure-government-roadmap#avd-ga-gov-and-secret",
+          "gap:design-tracks"
+        ],
+        "summary": "Cleanroom zero-exfiltration boundaries cannot attach public cloud-only AI, Purview, or Sentinel Data Lake control planes.",
+        "positiveFixture": {
+          "isolationClass": "cleanroom",
+          "cloudOnlyServiceEnabled": true
+        },
+        "negativeFixture": {
+          "isolationClass": "cleanroom",
+          "cloudOnlyServiceEnabled": false
+        }
+      },
+      {
+        "id": "cleanroom-shared-edge",
+        "scope": "cross-scope",
+        "when": [
+          {
+            "field": "isolationClass",
+            "op": "eq",
+            "value": "cleanroom"
+          },
+          {
+            "field": "sharesBoundaryWithStandard",
+            "op": "eq",
+            "value": true
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "isolate-shared-dependency"
+        ],
+        "claims": [
+          "ref:avd-security-guide#shared-responsibility",
+          "gap:design-tracks"
+        ],
+        "summary": "Cleanroom scope shares peering, storage, gallery, Log Analytics, DNS, CA exclusion, or subscription with a lower-isolation scope.",
+        "positiveFixture": {
+          "isolationClass": "cleanroom",
+          "sharesBoundaryWithStandard": true
+        },
+        "negativeFixture": {
+          "isolationClass": "cleanroom",
+          "sharesBoundaryWithStandard": false
+        }
+      },
+      {
+        "id": "gpu-grid-25-user-cap",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "gpuVendor",
+            "op": "eq",
+            "value": "nvidia"
+          },
+          {
+            "field": "poolType",
+            "op": "eq",
+            "value": "pooled"
+          },
+          {
+            "field": "maxSessionLimit",
+            "op": "gt",
+            "value": 25
+          }
+        ],
+        "class": "ineligible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "lower-availability-goal",
+          "migrate-off-multisession"
+        ],
+        "claims": [
+          "ref:avd-gpu-acceleration#grid-license-25",
+          "ref:avd-gpu-acceleration#density-tradeoff"
+        ],
+        "summary": "Azure VM sizes with an NVIDIA GPU include a GRID license limited to 25 concurrent users; fractional GPU performance density stays empirical.",
+        "positiveFixture": {
+          "gpuVendor": "nvidia",
+          "poolType": "pooled",
+          "maxSessionLimit": 30
+        },
+        "negativeFixture": {
+          "gpuVendor": "nvidia",
+          "poolType": "pooled",
+          "maxSessionLimit": 25
+        }
+      },
+      {
+        "id": "f1-ineligible",
+        "scope": "est",
+        "when": [
+          {
+            "field": "licenseSku",
+            "op": "eq",
+            "value": "m365-f1"
+          },
+          {
+            "field": "hasWindowsClientAddOn",
+            "op": "eq",
+            "value": false
+          }
+        ],
+        "class": "ineligible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "raise-license-tier"
+        ],
+        "claims": [
+          "ref:avd-licensing#eligible-windows-client-skus",
+          "ref:m365-frontline-plans#f3-no-desktop-apps"
+        ],
+        "summary": "Microsoft 365 F1 is ineligible for Windows 10 or 11 Enterprise multi-session without Windows Enterprise E3, VDA, or RDS CAL with SA.",
+        "positiveFixture": {
+          "licenseSku": "m365-f1",
+          "hasWindowsClientAddOn": false
+        },
+        "negativeFixture": {
+          "licenseSku": "m365-f1",
+          "hasWindowsClientAddOn": true
+        }
+      },
+      {
+        "id": "f3-desktop-apps",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "licenseSku",
+            "op": "eq",
+            "value": "m365-f3"
+          },
+          {
+            "field": "desktopOfficeDeployed",
+            "op": "eq",
+            "value": true
+          }
+        ],
+        "class": "ineligible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "raise-license-tier",
+          "remove-desktop-apps"
+        ],
+        "claims": [
+          "ref:m365-frontline-plans#f3-no-desktop-apps",
+          "gap:design-tracks"
+        ],
+        "summary": "Microsoft 365 F3 is AVD-eligible for Windows multi-session but excludes Microsoft 365 desktop client apps.",
+        "positiveFixture": {
+          "licenseSku": "m365-f3",
+          "desktopOfficeDeployed": true
+        },
+        "negativeFixture": {
+          "licenseSku": "m365-f3",
+          "desktopOfficeDeployed": false
+        }
+      },
+      {
+        "id": "e5-sentinel-grant-misuse",
+        "scope": "sub",
+        "when": [
+          {
+            "field": "licenseTier",
+            "op": "in",
+            "value": [
+              "e5",
+              "e7"
+            ]
+          },
+          {
+            "field": "sentinelGrantMisuseDetected",
+            "op": "eq",
+            "value": true
+          }
+        ],
+        "class": "tension",
+        "defaultOutcome": "conditional",
+        "waivable": true,
+        "resolutions": [
+          "enable-alternate-control",
+          "attest-waiver"
+        ],
+        "claims": [
+          "ref:sentinel-billing#sentinel-separate-azure-meters",
+          "gap:design-tracks"
+        ],
+        "summary": "Eligible M365 security tables require Sentinel enabled to use the E5 data grant; non-granted ingestion and Data Lake bill separate meters.",
+        "positiveFixture": {
+          "licenseTier": "e5",
+          "sentinelGrantMisuseDetected": true
+        },
+        "negativeFixture": {
+          "licenseTier": "e5",
+          "sentinelGrantMisuseDetected": false
+        }
+      },
+      {
+        "id": "q3-cost-risk-inversion",
+        "scope": "sub",
+        "when": [
+          {
+            "field": "licenseTier",
+            "op": "eq",
+            "value": "floor"
+          },
+          {
+            "field": "infraPosture",
+            "op": "eq",
+            "value": "enterprise"
+          }
+        ],
+        "class": "tension",
+        "defaultOutcome": "conditional",
+        "waivable": true,
+        "resolutions": [
+          "raise-license-tier",
+          "attest-waiver"
+        ],
+        "claims": [
+          "ref:sentinel-billing#sentinel-separate-azure-meters",
+          "ref:waf-cost-optimization-checklist#CO:08",
+          "gap:design-tracks"
+        ],
+        "summary": "Standing enterprise Azure meters paired with floor licensing require explicit attestation; regulated-itar-cui activates its regulatory catalog rather than waiving controls.",
+        "positiveFixture": {
+          "licenseTier": "floor",
+          "infraPosture": "enterprise"
+        },
+        "negativeFixture": {
+          "licenseTier": "e5",
+          "infraPosture": "enterprise"
+        }
+      },
+      {
+        "id": "near-zero-subhour-rto",
+        "scope": "sub",
+        "when": [
+          {
+            "field": "infraPosture",
+            "op": "eq",
+            "value": "near-zero"
+          },
+          {
+            "field": "availabilityClass",
+            "op": "in",
+            "value": [
+              "mission-critical-sub-hour",
+              "multi-region-active"
+            ]
+          }
+        ],
+        "class": "tension",
+        "defaultOutcome": "conditional",
+        "waivable": true,
+        "resolutions": [
+          "lower-availability-goal",
+          "attest-waiver"
+        ],
+        "claims": [
+          "obs:for-scale-curve-calibration",
+          "gap:design-tracks"
+        ],
+        "summary": "Sub-hour or multi-region active RPO/RTO goals conflict with near-zero standing cost floors; ships advisory until budget envelopes and settled C17 ledgers exist.",
+        "positiveFixture": {
+          "infraPosture": "near-zero",
+          "availabilityClass": "mission-critical-sub-hour"
+        },
+        "negativeFixture": {
+          "infraPosture": "near-zero",
+          "availabilityClass": "standard-business"
+        }
+      },
+      {
+        "id": "avd-metadata-region-commercial-geo-unsupported",
+        "scope": "sub",
+        "when": [
+          {
+            "field": "cloud",
+            "op": "eq",
+            "value": "commercial"
+          },
+          {
+            "field": "metadataScope",
+            "op": "eq",
+            "value": "geographical"
+          },
+          {
+            "field": "metadataLocation",
+            "op": "in",
+            "value": [
+              "australiasoutheast",
+              "koreasouth",
+              "southindia",
+              "brazilsouth",
+              "francecentral",
+              "germanywestcentral",
+              "norwayeast",
+              "swedencentral",
+              "switzerlandnorth",
+              "uaenorth",
+              "usgovvirginia",
+              "usgovarizona",
+              "usgovtexas"
+            ]
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:avd-data-locations#geographical-supported-regions",
+          "ref:avd-data-locations#regional-only-regions"
+        ],
+        "summary": "Selected Azure region does not support AVD geographical host-pool metadata storage in Commercial cloud.",
+        "positiveFixture": {
+          "cloud": "commercial",
+          "metadataScope": "geographical",
+          "metadataLocation": "australiasoutheast"
+        },
+        "negativeFixture": {
+          "cloud": "commercial",
+          "metadataScope": "geographical",
+          "metadataLocation": "eastus2"
+        }
+      },
+      {
+        "id": "avd-metadata-region-commercial-regional-unsupported",
+        "scope": "sub",
+        "when": [
+          {
+            "field": "cloud",
+            "op": "eq",
+            "value": "commercial"
+          },
+          {
+            "field": "metadataScope",
+            "op": "eq",
+            "value": "regional"
+          },
+          {
+            "field": "metadataLocation",
+            "op": "in",
+            "value": [
+              "uksouth",
+              "ukwest",
+              "westus3",
+              "brazilsouth",
+              "francecentral",
+              "germanywestcentral",
+              "norwayeast",
+              "swedencentral",
+              "switzerlandnorth",
+              "uaenorth",
+              "usgovvirginia",
+              "usgovarizona",
+              "usgovtexas"
+            ]
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:avd-data-locations#regional-supported-regions",
+          "ref:avd-data-locations#geographical-only-regions"
+        ],
+        "summary": "Selected Azure region does not support AVD regional host-pool metadata storage in Commercial cloud.",
+        "positiveFixture": {
+          "cloud": "commercial",
+          "metadataScope": "regional",
+          "metadataLocation": "uksouth"
+        },
+        "negativeFixture": {
+          "cloud": "commercial",
+          "metadataScope": "regional",
+          "metadataLocation": "eastus2"
+        }
+      },
+      {
+        "id": "avd-metadata-region-usgov-unsupported",
+        "scope": "sub",
+        "when": [
+          {
+            "field": "cloud",
+            "op": "eq",
+            "value": "usgov"
+          },
+          {
+            "field": "metadataLocation",
+            "op": "in",
+            "value": [
+              "eastus",
+              "eastus2",
+              "centralus",
+              "northcentralus",
+              "southcentralus",
+              "westus",
+              "westus2",
+              "westus3",
+              "canadacentral",
+              "northeurope",
+              "westeurope",
+              "uksouth",
+              "australiaeast",
+              "japaneast",
+              "southeastasia"
+            ]
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:azure-government-avd#usgov-regions",
+          "ref:avd-data-locations#usgov-metadata-regions"
+        ],
+        "summary": "Azure US Government AVD host-pool metadata storage is supported only in usgovvirginia, usgovarizona, and usgovtexas.",
+        "positiveFixture": {
+          "cloud": "usgov",
+          "metadataLocation": "eastus2"
+        },
+        "negativeFixture": {
+          "cloud": "usgov",
+          "metadataLocation": "usgovvirginia"
+        }
+      },
+      {
+        "id": "azure-hdd-os-disk-retirement",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "diskSku",
+            "op": "eq",
+            "value": "Standard_LRS"
+          }
+        ],
+        "class": "tension",
+        "defaultOutcome": "conditional",
+        "waivable": true,
+        "resolutions": [
+          "enable-alternate-control",
+          "attest-waiver"
+        ],
+        "claims": [
+          "ref:azure-hdd-os-disk-retirement#retirement-date",
+          "ref:azure-hdd-os-disk-retirement#recommended-target"
+        ],
+        "summary": "Standard HDD OS disks (Standard_LRS) retire on September 8, 2028 and auto-convert to equivalent-size Standard SSD, increasing recurring monthly OS disk spend; use StandardSSD_LRS (E10_LRS) or Premium_LRS (P10_LRS).",
+        "positiveFixture": {
+          "diskSku": "Standard_LRS"
+        },
+        "negativeFixture": {
+          "diskSku": "StandardSSD_LRS"
+        }
+      }
+    ]
+  },
+  "migrationScenarios": {
+    "description": "Composable migration scenario axes, deterministic feasibility/requirement rules, and curated starter archetype slices for avd-assess.",
+    "axes": {
+      "sourcePlatform": [
+        "avd-native",
+        "avd-classic",
+        "avd-managed",
+        "avd-brokered",
+        "rds",
+        "third-party-vdi",
+        "windows-365",
+        "aws-workspaces",
+        "aws-appstream",
+        "gcp-vdi",
+        "vsphere-rvtools",
+        "hyper-v",
+        "physical-pc",
+        "multi-tenant-avd"
+      ],
+      "targetPlatform": [
+        "avd-native",
+        "avd-managed",
+        "avd-brokered",
+        "avd-hybrid-arc",
+        "avd-azure-local",
+        "windows-365-enterprise",
+        "windows-365-frontline"
+      ],
+      "cloudBoundary": [
+        "same-commercial",
+        "same-usgov",
+        "commercial-to-usgov",
+        "commercial-to-dod-enclave",
+        "onprem-to-commercial",
+        "onprem-to-usgov",
+        "other-cloud-to-commercial",
+        "other-cloud-to-usgov"
+      ],
+      "tenantBoundary": [
+        "same-tenant",
+        "cross-tenant-mto",
+        "cross-tenant-independent"
+      ],
+      "identityTransition": [
+        "stay-entra-only",
+        "stay-hybrid-entra",
+        "stay-ad-ds",
+        "stay-entra-ds",
+        "ad-ds-to-entra-only",
+        "ad-ds-to-hybrid-entra",
+        "hybrid-to-entra-only",
+        "external-cloud-dir-to-entra",
+        "cross-tenant-sid-change"
+      ],
+      "profileTransition": [
+        "unchanged-in-place",
+        "path-1-fresh-kfm",
+        "path-2-azcopy-sid-guard",
+        "path-3-profile-transform",
+        "path-4-cross-cloud-smb-sync",
+        "path-5-cloudpc-intune-reset",
+        "win365-vhd-snapshot-api"
+      ],
+      "controlPlaneTransition": [
+        "unchanged",
+        "in-place-rotation",
+        "overlay-attach",
+        "overlay-decouple",
+        "broker-to-native",
+        "native-to-broker",
+        "platform-rebuild"
+      ],
+      "appDeliveryTransition": [
+        "unchanged",
+        "baked-image-repack",
+        "msix-app-attach",
+        "partner-app-attach",
+        "intune-win32-winget",
+        "remoteapp-to-full-desktop"
+      ],
+      "disposition": [
+        "in-place-upgrade",
+        "control-plane-overlay-decouple",
+        "control-plane-overlay-attach",
+        "side-by-side-migrate",
+        "hybrid-bridge-phased",
+        "clean-greenfield-rebuild"
+      ]
+    },
+    "rules": [
+      {
+        "id": "no-cross-cloud-intune-enrollment",
+        "when": [
+          {
+            "field": "cloudBoundary",
+            "op": "in",
+            "value": [
+              "commercial-to-usgov",
+              "commercial-to-dod-enclave"
+            ]
+          }
+        ],
+        "kind": "infeasible",
+        "waivable": false,
+        "effect": {
+          "blockedAction": "Enroll US Government or DoD AVD hosts into a Commercial Intune tenant.",
+          "requiredControls": [
+            "Stand up Intune and Entra ID inside the target sovereign cloud boundary."
+          ]
+        },
+        "claims": [
+          "ref:intune-avd-personal#personal-prerequisites",
+          "ref:azure-government-avd#usgov-portal-and-arm"
+        ],
+        "summary": "Cross-cloud Intune enrollment between Commercial and sovereign clouds is unsupported.",
+        "positiveFixture": {
+          "cloudBoundary": "commercial-to-usgov"
+        },
+        "negativeFixture": {
+          "cloudBoundary": "same-commercial"
+        }
+      },
+      {
+        "id": "no-cross-cloud-b2b-external-id",
+        "when": [
+          {
+            "field": "cloudBoundary",
+            "op": "in",
+            "value": [
+              "commercial-to-usgov",
+              "commercial-to-dod-enclave"
+            ]
+          }
+        ],
+        "kind": "infeasible",
+        "waivable": false,
+        "effect": {
+          "blockedAction": "Invite Commercial Entra identities via B2B into a sovereign AVD tenant.",
+          "requiredControls": [
+            "Provision target identities directly in the sovereign Entra tenant."
+          ]
+        },
+        "claims": [
+          "ref:avd-authentication#no-cross-cloud-b2b"
+        ],
+        "summary": "AVD external identity access requires invited Entra users to reside in the same Azure cloud.",
+        "positiveFixture": {
+          "cloudBoundary": "commercial-to-dod-enclave"
+        },
+        "negativeFixture": {
+          "cloudBoundary": "same-usgov"
+        }
+      },
+      {
+        "id": "usgov-entra-kerberos-no-cloud-only",
+        "when": [
+          {
+            "field": "cloudBoundary",
+            "op": "in",
+            "value": [
+              "same-usgov",
+              "commercial-to-usgov",
+              "onprem-to-usgov",
+              "other-cloud-to-usgov"
+            ]
+          },
+          {
+            "field": "identityTransition",
+            "op": "in",
+            "value": [
+              "stay-entra-only",
+              "ad-ds-to-entra-only",
+              "hybrid-to-entra-only"
+            ]
+          }
+        ],
+        "kind": "infeasible",
+        "waivable": false,
+        "effect": {
+          "blockedAction": "Use cloud-only or external identities with Azure Files Entra Kerberos in US Government.",
+          "requiredControls": [
+            "Use hybrid Entra identities with AD DS SID sync for Azure Files Entra Kerberos in US Government."
+          ]
+        },
+        "claims": [
+          "ref:files-entra-kerberos#cloud-only-and-hybrid",
+          "ref:fslogix-entra-profile#cloud-only-commercial-only"
+        ],
+        "summary": "Azure Files Entra Kerberos for cloud-only and external identities is supported in Commercial cloud only.",
+        "positiveFixture": {
+          "cloudBoundary": "commercial-to-usgov",
+          "identityTransition": "hybrid-to-entra-only"
+        },
+        "negativeFixture": {
+          "cloudBoundary": "commercial-to-usgov",
+          "identityTransition": "stay-hybrid-entra"
+        }
+      },
+      {
+        "id": "t2t-no-in-place-sub-transfer",
+        "when": [
+          {
+            "field": "tenantBoundary",
+            "op": "in",
+            "value": [
+              "cross-tenant-mto",
+              "cross-tenant-independent"
+            ]
+          }
+        ],
+        "kind": "disposition-force",
+        "waivable": false,
+        "effect": {
+          "forcedDisposition": "clean-greenfield-rebuild",
+          "requiredControls": [
+            "Rebuild AVD control plane, RBAC, managed identities, Key Vault bindings, and session hosts in the target tenant.",
+            "Assign eligible AVD user licenses directly in the target tenant."
+          ]
+        },
+        "claims": [
+          "ref:azure-sub-tenant-transfer#rbac-and-mi-break",
+          "ref:azure-sub-tenant-transfer#keyvault-and-files-impact",
+          "ref:azure-sub-tenant-transfer#csp-unsupported",
+          "ref:avd-licensing#mto-license-per-tenant"
+        ],
+        "summary": "Subscription directory transfers wipe RBAC, break managed identities and Key Vault bindings, and fail on CSP and Entra DS; rebuild side-by-side in the target tenant.",
+        "positiveFixture": {
+          "tenantBoundary": "cross-tenant-mto"
+        },
+        "negativeFixture": {
+          "tenantBoundary": "same-tenant"
+        }
+      },
+      {
+        "id": "avd-control-plane-no-arm-move",
+        "when": [
+          {
+            "field": "controlPlaneTransition",
+            "op": "in",
+            "value": [
+              "broker-to-native",
+              "platform-rebuild"
+            ]
+          }
+        ],
+        "kind": "mandatory-requirement",
+        "waivable": false,
+        "effect": {
+          "requiredControls": [
+            "Deploy host pools, application groups, workspaces, and scaling plans together in the target region and recreate session hosts."
+          ]
+        },
+        "claims": [
+          "ref:avd-move-resources#no-arm-resource-move",
+          "ref:avd-move-resources#session-hosts-must-recreate",
+          "ref:avd-move-resources#move-as-a-set"
+        ],
+        "summary": "Microsoft.DesktopVirtualization resources do not support in-place ARM moves; export/redeploy as a set and recreate session hosts.",
+        "positiveFixture": {
+          "controlPlaneTransition": "broker-to-native"
+        },
+        "negativeFixture": {
+          "controlPlaneTransition": "overlay-decouple"
+        }
+      },
+      {
+        "id": "physical-pc-no-intune-clone-or-hybrid",
+        "when": [
+          {
+            "field": "sourcePlatform",
+            "op": "eq",
+            "value": "physical-pc"
+          }
+        ],
+        "kind": "infeasible",
+        "waivable": false,
+        "effect": {
+          "blockedAction": "Clone Intune-enrolled physical PCs or onboard laptops as AVD Hybrid session hosts.",
+          "requiredControls": [
+            "Build clean generalized golden images in Azure Compute Gallery."
+          ]
+        },
+        "claims": [
+          "ref:intune-avd-personal#no-cloning-enrolled-devices",
+          "ref:avd-hybrid-overview#supported-os",
+          "ref:windows-multisession-faq#no-inplace-sku-upgrade"
+        ],
+        "summary": "Cloning Intune-enrolled physical PCs breaks enrollment sync, Pro/Enterprise cannot upgrade in place to multi-session, and AVD Hybrid excludes laptops and personal PCs.",
+        "positiveFixture": {
+          "sourcePlatform": "physical-pc"
+        },
+        "negativeFixture": {
+          "sourcePlatform": "avd-native"
+        }
+      },
+      {
+        "id": "avd-hybrid-no-multisession-or-autoscale",
+        "when": [
+          {
+            "field": "targetPlatform",
+            "op": "eq",
+            "value": "avd-hybrid-arc"
+          }
+        ],
+        "kind": "infeasible",
+        "waivable": false,
+        "effect": {
+          "blockedAction": "Deploy Windows 10/11 Enterprise multi-session or rely on AVD Autoscale / Start VM on Connect on AVD Hybrid.",
+          "requiredControls": [
+            "Use Windows Server or single-session Windows Enterprise and external hypervisor power tooling."
+          ]
+        },
+        "claims": [
+          "ref:avd-hybrid-overview#no-client-multisession",
+          "ref:avd-hybrid-overview#no-platform-lifecycle",
+          "gap:hybrid-scope"
+        ],
+        "summary": "AVD Hybrid (Arc) excludes Windows 10/11 Enterprise multi-session and does not support platform power management, autoscale, or Start VM on Connect.",
+        "positiveFixture": {
+          "targetPlatform": "avd-hybrid-arc"
+        },
+        "negativeFixture": {
+          "targetPlatform": "avd-azure-local"
+        }
+      },
+      {
+        "id": "win365-migration-api-gates",
+        "when": [
+          {
+            "field": "profileTransition",
+            "op": "eq",
+            "value": "win365-vhd-snapshot-api"
+          }
+        ],
+        "kind": "mandatory-requirement",
+        "waivable": false,
+        "effect": {
+          "requiredControls": [
+            "Use fixed-format VHD snapshots from deallocated Gen2 Commercial Azure VMs with OS disk only and all third-party agents removed.",
+            "Drive provisioning through Microsoft Graph API (no Intune admin UI)."
+          ]
+        },
+        "claims": [
+          "ref:win365-migration-api#vhd-snapshot-only-constraints",
+          "ref:win365-migration-api#commercial-enterprise-no-cross-tenant",
+          "ref:win365-migration-api#graph-api-no-intune-ux"
+        ],
+        "summary": "Windows 365 Migration API accepts Commercial Enterprise fixed-format Gen2 VHD snapshots only, with no cross-tenant access, no data disks, and no Intune UI.",
+        "positiveFixture": {
+          "profileTransition": "win365-vhd-snapshot-api"
+        },
+        "negativeFixture": {
+          "profileTransition": "path-5-cloudpc-intune-reset"
+        }
+      },
+      {
+        "id": "brokered-multisession-approved-providers",
+        "when": [
+          {
+            "field": "targetPlatform",
+            "op": "eq",
+            "value": "avd-brokered"
+          }
+        ],
+        "kind": "ineligible",
+        "waivable": false,
+        "effect": {
+          "blockedAction": "Run Windows Enterprise multi-session through a non-approved broker in production.",
+          "requiredControls": [
+            "Verify Approved Provider entitlement (Citrix or Omnissa) or target Windows Server OS with RDS CALs."
+          ]
+        },
+        "claims": [
+          "ref:windows-multisession-faq#approved-providers-only"
+        ],
+        "summary": "Production Windows Enterprise multi-session is licensed only through Microsoft AVD or Approved Providers Citrix and Omnissa.",
+        "positiveFixture": {
+          "targetPlatform": "avd-brokered"
+        },
+        "negativeFixture": {
+          "targetPlatform": "avd-native"
+        }
+      },
+      {
+        "id": "overlay-attach-disable-native-autoscale",
+        "when": [
+          {
+            "field": "controlPlaneTransition",
+            "op": "eq",
+            "value": "overlay-attach"
+          }
+        ],
+        "kind": "mandatory-requirement",
+        "waivable": true,
+        "effect": {
+          "requiredControls": [
+            "Disable native AVD Scaling Plans where the management overlay owns power scheduling.",
+            "Define explicit IaC ownership boundaries (foundation-only vs. host-pool lifecycle)."
+          ]
+        },
+        "claims": [
+          "gap:migration-scenarios",
+          "gap:migration-delivery"
+        ],
+        "summary": "Attaching a management overlay to native AVD requires single-writer autoscale and IaC ownership boundaries to avoid conflicting controllers.",
+        "positiveFixture": {
+          "controlPlaneTransition": "overlay-attach"
+        },
+        "negativeFixture": {
+          "controlPlaneTransition": "unchanged"
+        }
+      },
+      {
+        "id": "overlay-decouple-replace-day2-first",
+        "when": [
+          {
+            "field": "controlPlaneTransition",
+            "op": "eq",
+            "value": "overlay-decouple"
+          }
+        ],
+        "kind": "mandatory-requirement",
+        "waivable": true,
+        "effect": {
+          "requiredControls": [
+            "Cut over autoscale, image pipelines, monitoring, and RBAC delegations to native Azure before deleting only the overlay resource group."
+          ]
+        },
+        "claims": [
+          "gap:migration-scenarios",
+          "gap:migration-delivery"
+        ],
+        "summary": "Decoupling a management overlay leaves ARM host pools and FSLogix untouched but requires native Day-2 replacements prior to removing the overlay RG.",
+        "positiveFixture": {
+          "controlPlaneTransition": "overlay-decouple"
+        },
+        "negativeFixture": {
+          "controlPlaneTransition": "overlay-attach"
+        }
+      },
+      {
+        "id": "smb-kerberos-aes-sha1-hardening",
+        "when": [
+          {
+            "field": "profileTransition",
+            "op": "in",
+            "value": [
+              "path-2-azcopy-sid-guard",
+              "path-3-profile-transform",
+              "path-4-cross-cloud-smb-sync"
+            ]
+          }
+        ],
+        "kind": "mandatory-requirement",
+        "waivable": false,
+        "effect": {
+          "requiredControls": [
+            "Upgrade SMB file shares hosting FSLogix profile containers from RC4 to AES-SHA1 Kerberos encryption before cutover."
+          ]
+        },
+        "claims": [
+          "ref:fslogix-entra-profile#kerberos-rc4-to-aes-sha1",
+          "gap:migration-readiness"
+        ],
+        "summary": "April 2026 Windows Server Kerberos hardening moves defaults from RC4 to AES-SHA1; legacy SMB profile shares must upgrade before cutover.",
+        "positiveFixture": {
+          "profileTransition": "path-2-azcopy-sid-guard"
+        },
+        "negativeFixture": {
+          "profileTransition": "path-1-fresh-kfm"
+        }
+      }
+    ],
+    "archetypes": [
+      {
+        "id": "physical-pc-to-avd-native",
+        "title": "Physical endpoints to native AVD",
+        "maturity": "seed",
+        "coordinates": {
+          "sourcePlatform": [
+            "physical-pc"
+          ],
+          "targetPlatform": [
+            "avd-native",
+            "avd-hybrid-arc"
+          ],
+          "cloudBoundary": [
+            "onprem-to-commercial",
+            "onprem-to-usgov"
+          ],
+          "tenantBoundary": [
+            "same-tenant"
+          ],
+          "identityTransition": [
+            "stay-entra-only",
+            "stay-hybrid-entra",
+            "ad-ds-to-hybrid-entra",
+            "ad-ds-to-entra-only"
+          ],
+          "profileTransition": [
+            "path-1-fresh-kfm"
+          ],
+          "controlPlaneTransition": [
+            "platform-rebuild"
+          ],
+          "appDeliveryTransition": [
+            "baked-image-repack",
+            "msix-app-attach",
+            "intune-win32-winget"
+          ],
+          "disposition": [
+            "side-by-side-migrate",
+            "hybrid-bridge-phased"
+          ]
+        },
+        "defaultDisposition": "side-by-side-migrate",
+        "allowedProfilePaths": [
+          "path-1-fresh-kfm"
+        ],
+        "requiredDiscoveryInputs": [
+          "Endpoint telemetry (CPU, memory, GPU, IOPS, RTT p95 to target Azure region)",
+          "Local app compatibility inventory for multi-session ProductType 3",
+          "Peripheral, USB, smart card, and printer redirection requirements"
+        ],
+        "cutoverAndPonrGates": [
+          "OneDrive KFM sync verified healthy before issuing Windows App access",
+          "Wave-00 pilot parity check (RTT and logon) before bulk endpoint repurposing"
+        ],
+        "matchingRuleIds": [
+          "physical-pc-no-intune-clone-or-hybrid",
+          "avd-control-plane-no-arm-move",
+          "avd-hybrid-no-multisession-or-autoscale"
+        ],
+        "claims": [
+          "ref:intune-avd-personal#no-cloning-enrolled-devices",
+          "ref:onedrive-vdi#silent-config-and-kfm",
+          "ref:avd-hybrid-overview#supported-os",
+          "gap:migration-scenarios"
+        ],
+        "summary": "Transitions laptops and desktops to native AVD via clean gallery images and OneDrive KFM (no P2V cloning of Intune-enrolled endpoints)."
+      },
+      {
+        "id": "brokered-avd-to-native-avd",
+        "title": "Third-party brokered AVD to native AVD",
+        "maturity": "seed",
+        "coordinates": {
+          "sourcePlatform": [
+            "avd-brokered"
+          ],
+          "targetPlatform": [
+            "avd-native"
+          ],
+          "cloudBoundary": [
+            "same-commercial",
+            "same-usgov"
+          ],
+          "tenantBoundary": [
+            "same-tenant"
+          ],
+          "identityTransition": [
+            "stay-entra-only",
+            "stay-hybrid-entra",
+            "stay-ad-ds",
+            "hybrid-to-entra-only"
+          ],
+          "profileTransition": [
+            "path-1-fresh-kfm",
+            "path-2-azcopy-sid-guard",
+            "path-3-profile-transform"
+          ],
+          "controlPlaneTransition": [
+            "broker-to-native"
+          ],
+          "appDeliveryTransition": [
+            "baked-image-repack",
+            "msix-app-attach",
+            "partner-app-attach"
+          ],
+          "disposition": [
+            "side-by-side-migrate"
+          ]
+        },
+        "defaultDisposition": "side-by-side-migrate",
+        "allowedProfilePaths": [
+          "path-1-fresh-kfm",
+          "path-2-azcopy-sid-guard",
+          "path-3-profile-transform"
+        ],
+        "requiredDiscoveryInputs": [
+          "Existing broker agent stack, protocol policies (HDX/Blast), and redirection matrix",
+          "Profile format (FSLogix vs UPM/DEM) and onPremisesSecurityIdentifier sync state",
+          "App layering or streaming dependencies vs App Attach partner integrations"
+        ],
+        "cutoverAndPonrGates": [
+          "Clean RDAgent and side-by-side stack image validated in wave-00 pilot",
+          "Write fencing before FSLogix delta cutover or UPM/DEM transformation"
+        ],
+        "matchingRuleIds": [
+          "avd-control-plane-no-arm-move",
+          "smb-kerberos-aes-sha1-hardening"
+        ],
+        "claims": [
+          "ref:avd-move-resources#no-arm-resource-move",
+          "ref:avd-app-attach-partners#approved-app-attach-partners",
+          "gap:migration-scenarios"
+        ],
+        "summary": "Rebuilds brokered pools (e.g., Citrix DaaS, Omnissa Horizon Cloud, Parallels RAS) onto native AVD host pools with RDAgent and Direct Stream."
+      },
+      {
+        "id": "managed-overlay-to-native-avd",
+        "title": "Managed AVD overlay to native AVD",
+        "maturity": "seed",
+        "coordinates": {
+          "sourcePlatform": [
+            "avd-managed"
+          ],
+          "targetPlatform": [
+            "avd-native"
+          ],
+          "cloudBoundary": [
+            "same-commercial",
+            "same-usgov"
+          ],
+          "tenantBoundary": [
+            "same-tenant"
+          ],
+          "identityTransition": [
+            "stay-entra-only",
+            "stay-hybrid-entra",
+            "stay-ad-ds",
+            "stay-entra-ds"
+          ],
+          "profileTransition": [
+            "unchanged-in-place"
+          ],
+          "controlPlaneTransition": [
+            "overlay-decouple"
+          ],
+          "appDeliveryTransition": [
+            "unchanged"
+          ],
+          "disposition": [
+            "control-plane-overlay-decouple"
+          ]
+        },
+        "defaultDisposition": "control-plane-overlay-decouple",
+        "allowedProfilePaths": [
+          "unchanged-in-place"
+        ],
+        "requiredDiscoveryInputs": [
+          "Active overlay autoscale schedules, scripted actions, and image build templates",
+          "Azure Lighthouse, App Registration, and RBAC role assignments owned by the overlay",
+          "Inventory of overlay-only resource groups vs AVD workload resource groups"
+        ],
+        "cutoverAndPonrGates": [
+          "Native AVD Scaling Plans, image pipelines, and Insights alerts verified active",
+          "Confirm no active overlay jobs before deleting only the overlay resource group"
+        ],
+        "matchingRuleIds": [
+          "overlay-decouple-replace-day2-first"
+        ],
+        "claims": [
+          "gap:migration-scenarios",
+          "gap:migration-delivery"
+        ],
+        "summary": "Decouples management overlays (e.g., Nerdio Manager, MSP tooling) in place while keeping underlying ARM host pools and FSLogix shares intact."
+      },
+      {
+        "id": "avd-to-windows-365",
+        "title": "AVD to Windows 365 Cloud PCs",
+        "maturity": "seed",
+        "coordinates": {
+          "sourcePlatform": [
+            "avd-native",
+            "avd-managed",
+            "avd-brokered"
+          ],
+          "targetPlatform": [
+            "windows-365-enterprise",
+            "windows-365-frontline"
+          ],
+          "cloudBoundary": [
+            "same-commercial",
+            "same-usgov"
+          ],
+          "tenantBoundary": [
+            "same-tenant"
+          ],
+          "identityTransition": [
+            "stay-entra-only",
+            "stay-hybrid-entra",
+            "hybrid-to-entra-only"
+          ],
+          "profileTransition": [
+            "path-5-cloudpc-intune-reset",
+            "win365-vhd-snapshot-api"
+          ],
+          "controlPlaneTransition": [
+            "platform-rebuild"
+          ],
+          "appDeliveryTransition": [
+            "intune-win32-winget",
+            "remoteapp-to-full-desktop"
+          ],
+          "disposition": [
+            "side-by-side-migrate"
+          ]
+        },
+        "defaultDisposition": "side-by-side-migrate",
+        "allowedProfilePaths": [
+          "path-5-cloudpc-intune-reset",
+          "win365-vhd-snapshot-api"
+        ],
+        "requiredDiscoveryInputs": [
+          "Pooled multi-session and RemoteApp workloads requiring refactor to 1:1 Cloud PCs",
+          "Windows 365 SKU sizing (Enterprise or Flex Dedicated; Shared not listed for GCC/GCCH) and ANC vs MHN (Gov needs ANC only for hybrid, custom images, or customer VNet)",
+          "Personal VM eligibility for fixed Gen2 VHD snapshot API (if stateful migration needed)"
+        ],
+        "cutoverAndPonrGates": [
+          "Intune provisioning policy, OneDrive KFM, and restore-point baseline verified",
+          "Decommission AVD pools only after user fallback TTL expires"
+        ],
+        "matchingRuleIds": [
+          "win365-migration-api-gates",
+          "avd-control-plane-no-arm-move"
+        ],
+        "claims": [
+          "ref:win365-migration-api#vhd-snapshot-only-constraints",
+          "ref:win365-gov-requirements#mhn-no-azure-sub-required",
+          "ref:win365-gov-requirements#gcc-gcch-regions-enterprise-flex-dedicated",
+          "ref:win365-whats-new-gov-mhn#gcch-mhn-multi-region",
+          "gap:desktop-devops-scope",
+          "gap:migration-scenarios"
+        ],
+        "summary": "Moves AVD users to Intune-managed Windows 365 Cloud PCs via KFM reset or, for eligible Commercial Enterprise personal VMs, the Migration API."
+      },
+      {
+        "id": "windows-365-to-avd-native",
+        "title": "Windows 365 Cloud PCs to native AVD",
+        "maturity": "seed",
+        "coordinates": {
+          "sourcePlatform": [
+            "windows-365"
+          ],
+          "targetPlatform": [
+            "avd-native"
+          ],
+          "cloudBoundary": [
+            "same-commercial",
+            "same-usgov"
+          ],
+          "tenantBoundary": [
+            "same-tenant"
+          ],
+          "identityTransition": [
+            "stay-entra-only",
+            "stay-hybrid-entra",
+            "stay-ad-ds"
+          ],
+          "profileTransition": [
+            "path-1-fresh-kfm"
+          ],
+          "controlPlaneTransition": [
+            "platform-rebuild"
+          ],
+          "appDeliveryTransition": [
+            "baked-image-repack",
+            "msix-app-attach",
+            "intune-win32-winget"
+          ],
+          "disposition": [
+            "side-by-side-migrate"
+          ]
+        },
+        "defaultDisposition": "side-by-side-migrate",
+        "allowedProfilePaths": [
+          "path-1-fresh-kfm"
+        ],
+        "requiredDiscoveryInputs": [
+          "Cloud PC SKU inventory, user concurrency patterns, and app multi-session compatibility",
+          "Target FSLogix storage tier and Entra Kerberos vs AD DS identity design",
+          "Intune policies requiring scoping updates for multi-session hosts"
+        ],
+        "cutoverAndPonrGates": [
+          "OneDrive KFM and FSLogix profile mount verified before Cloud PC license reclamation",
+          "Post-wave C30 RTT/logon verification before expiring Cloud PC grace period"
+        ],
+        "matchingRuleIds": [
+          "avd-control-plane-no-arm-move"
+        ],
+        "claims": [
+          "ref:onedrive-vdi#silent-config-and-kfm",
+          "gap:desktop-devops-scope",
+          "gap:migration-scenarios"
+        ],
+        "summary": "Rebuilds Windows 365 Cloud PC workloads side-by-side on native AVD (no reverse VHD export API exists from Microsoft-managed Cloud PCs)."
+      },
+      {
+        "id": "tenant-to-tenant-avd",
+        "title": "Tenant-to-tenant (T2T) AVD migration",
+        "maturity": "seed",
+        "coordinates": {
+          "sourcePlatform": [
+            "avd-native",
+            "avd-managed",
+            "avd-brokered",
+            "multi-tenant-avd"
+          ],
+          "targetPlatform": [
+            "avd-native",
+            "avd-managed",
+            "avd-brokered"
+          ],
+          "cloudBoundary": [
+            "same-commercial",
+            "same-usgov"
+          ],
+          "tenantBoundary": [
+            "cross-tenant-mto",
+            "cross-tenant-independent"
+          ],
+          "identityTransition": [
+            "cross-tenant-sid-change",
+            "stay-hybrid-entra"
+          ],
+          "profileTransition": [
+            "path-1-fresh-kfm",
+            "path-3-profile-transform"
+          ],
+          "controlPlaneTransition": [
+            "platform-rebuild"
+          ],
+          "appDeliveryTransition": [
+            "baked-image-repack",
+            "msix-app-attach",
+            "intune-win32-winget"
+          ],
+          "disposition": [
+            "clean-greenfield-rebuild"
+          ]
+        },
+        "defaultDisposition": "clean-greenfield-rebuild",
+        "allowedProfilePaths": [
+          "path-1-fresh-kfm",
+          "path-3-profile-transform"
+        ],
+        "requiredDiscoveryInputs": [
+          "Target-tenant AVD license assignment inventory (MTO licenses do not cross tenants)",
+          "Cross-tenant SID mapping / SIDHistory availability for existing FSLogix containers",
+          "CSP, Entra DS, Key Vault CMK, and Managed Identity dependencies in source subscriptions"
+        ],
+        "cutoverAndPonrGates": [
+          "Target-tenant control plane, RBAC, Intune policies, and Compute Gallery copies validated",
+          "Strict profile write fencing if performing SID/ACL translation during cutover"
+        ],
+        "matchingRuleIds": [
+          "t2t-no-in-place-sub-transfer",
+          "avd-control-plane-no-arm-move",
+          "smb-kerberos-aes-sha1-hardening"
+        ],
+        "claims": [
+          "ref:azure-sub-tenant-transfer#rbac-and-mi-break",
+          "ref:azure-sub-tenant-transfer#entra-ds-not-transferable",
+          "ref:avd-licensing#mto-license-per-tenant",
+          "gap:migration-scenarios"
+        ],
+        "summary": "Rebuilds AVD cleanly in the target Entra tenant with target-tenant licensing, fresh host joins, and KFM reset or SID-translated profiles."
+      },
+      {
+        "id": "commercial-to-usgov-avd",
+        "title": "Commercial Azure to Azure US Government AVD",
+        "maturity": "seed",
+        "coordinates": {
+          "sourcePlatform": [
+            "avd-native",
+            "avd-managed",
+            "avd-brokered",
+            "windows-365"
+          ],
+          "targetPlatform": [
+            "avd-native",
+            "avd-managed",
+            "avd-brokered",
+            "windows-365-enterprise"
+          ],
+          "cloudBoundary": [
+            "commercial-to-usgov",
+            "commercial-to-dod-enclave"
+          ],
+          "tenantBoundary": [
+            "cross-tenant-independent"
+          ],
+          "identityTransition": [
+            "stay-hybrid-entra",
+            "stay-ad-ds",
+            "cross-tenant-sid-change"
+          ],
+          "profileTransition": [
+            "path-1-fresh-kfm",
+            "path-4-cross-cloud-smb-sync"
+          ],
+          "controlPlaneTransition": [
+            "platform-rebuild"
+          ],
+          "appDeliveryTransition": [
+            "baked-image-repack",
+            "msix-app-attach",
+            "intune-win32-winget"
+          ],
+          "disposition": [
+            "clean-greenfield-rebuild"
+          ]
+        },
+        "defaultDisposition": "clean-greenfield-rebuild",
+        "allowedProfilePaths": [
+          "path-1-fresh-kfm",
+          "path-4-cross-cloud-smb-sync"
+        ],
+        "requiredDiscoveryInputs": [
+          "Sovereign cloud endpoint allowlists (portal.azure.us, rdweb.wvd.azure.us, usgov FQDNs)",
+          "Hybrid identity readiness for Azure Files Entra Kerberos (no cloud-only Kerberos in Gov)",
+          "FIPS 140-2/3, TLS 1.2+, and GCC High/DoD licensing parity gaps"
+        ],
+        "cutoverAndPonrGates": [
+          "Approved data-transfer review and sanitized image re-import into sovereign gallery",
+          "Sovereign Intune enrollment and Conditional Access verified independently of Commercial"
+        ],
+        "matchingRuleIds": [
+          "no-cross-cloud-intune-enrollment",
+          "no-cross-cloud-b2b-external-id",
+          "t2t-no-in-place-sub-transfer",
+          "avd-control-plane-no-arm-move"
+        ],
+        "claims": [
+          "ref:azure-government-avd#usgov-portal-and-arm",
+          "ref:intune-avd-personal#personal-prerequisites",
+          "ref:avd-authentication#no-cross-cloud-b2b",
+          "ref:fslogix-entra-profile#cloud-only-commercial-only",
+          "gap:migration-scenarios"
+        ],
+        "summary": "Performs an isolated greenfield rebuild in Azure Government / GCC High / DoD with separate identity, Intune, licensing, and sovereign endpoints."
+      },
+      {
+        "id": "other-cloud-vdi-to-avd-native",
+        "title": "Other cloud VDI to native AVD",
+        "maturity": "seed",
+        "coordinates": {
+          "sourcePlatform": [
+            "aws-workspaces",
+            "aws-appstream",
+            "gcp-vdi"
+          ],
+          "targetPlatform": [
+            "avd-native"
+          ],
+          "cloudBoundary": [
+            "other-cloud-to-commercial",
+            "other-cloud-to-usgov"
+          ],
+          "tenantBoundary": [
+            "same-tenant",
+            "cross-tenant-independent"
+          ],
+          "identityTransition": [
+            "external-cloud-dir-to-entra",
+            "stay-hybrid-entra",
+            "ad-ds-to-hybrid-entra"
+          ],
+          "profileTransition": [
+            "path-1-fresh-kfm",
+            "path-4-cross-cloud-smb-sync"
+          ],
+          "controlPlaneTransition": [
+            "platform-rebuild"
+          ],
+          "appDeliveryTransition": [
+            "baked-image-repack",
+            "msix-app-attach",
+            "intune-win32-winget"
+          ],
+          "disposition": [
+            "side-by-side-migrate"
+          ]
+        },
+        "defaultDisposition": "side-by-side-migrate",
+        "allowedProfilePaths": [
+          "path-1-fresh-kfm",
+          "path-4-cross-cloud-smb-sync"
+        ],
+        "requiredDiscoveryInputs": [
+          "Source directory topology (e.g., AWS Managed AD / Simple AD / AD Connector) and Entra sync path",
+          "Source user volume/share sizes (D: volumes, FSx, S3, GCP Filestore) and egress bandwidth",
+          "Target region RTT and multi-session OS eligibility replacing cloud BYOL/SAL"
+        ],
+        "cutoverAndPonrGates": [
+          "Cross-cloud delta sync fits <=70% maintenance window ceiling",
+          "Write fencing on source cloud shares prior to final cutover sync"
+        ],
+        "matchingRuleIds": [
+          "avd-control-plane-no-arm-move",
+          "smb-kerberos-aes-sha1-hardening"
+        ],
+        "claims": [
+          "ref:files-entra-kerberos#cloud-only-and-hybrid",
+          "ref:fslogix-entra-profile#kerberos-rc4-to-aes-sha1",
+          "gap:migration-scenarios",
+          "gap:scale-and-sharding"
+        ],
+        "summary": "Migrates AWS WorkSpaces, AppStream 2.0, or GCP VDI to native AVD using rebuilt Azure images, Entra identity, and cross-cloud SMB sync or KFM."
+      },
+      {
+        "id": "onprem-vdi-rds-to-avd-native",
+        "title": "On-premises RDS or VDI to native AVD (or Hybrid bridge)",
+        "maturity": "seed",
+        "coordinates": {
+          "sourcePlatform": [
+            "rds",
+            "third-party-vdi",
+            "vsphere-rvtools",
+            "hyper-v"
+          ],
+          "targetPlatform": [
+            "avd-native",
+            "avd-hybrid-arc",
+            "avd-azure-local"
+          ],
+          "cloudBoundary": [
+            "onprem-to-commercial",
+            "onprem-to-usgov"
+          ],
+          "tenantBoundary": [
+            "same-tenant"
+          ],
+          "identityTransition": [
+            "stay-hybrid-entra",
+            "stay-ad-ds",
+            "ad-ds-to-hybrid-entra",
+            "ad-ds-to-entra-only"
+          ],
+          "profileTransition": [
+            "path-1-fresh-kfm",
+            "path-3-profile-transform",
+            "path-4-cross-cloud-smb-sync"
+          ],
+          "controlPlaneTransition": [
+            "platform-rebuild"
+          ],
+          "appDeliveryTransition": [
+            "baked-image-repack",
+            "msix-app-attach",
+            "partner-app-attach"
+          ],
+          "disposition": [
+            "side-by-side-migrate",
+            "hybrid-bridge-phased"
+          ]
+        },
+        "defaultDisposition": "side-by-side-migrate",
+        "allowedProfilePaths": [
+          "path-1-fresh-kfm",
+          "path-3-profile-transform",
+          "path-4-cross-cloud-smb-sync"
+        ],
+        "requiredDiscoveryInputs": [
+          "Collection/Delivery Group mapping, published apps, and RDS CAL vs Windows Enterprise entitlement",
+          "Source profile format (UPD, roaming, UPM/DEM) and SMB AES-SHA1 readiness",
+          "Local hardware latency / data sovereignty triggers for Azure Local or Arc Hybrid bridge"
+        ],
+        "cutoverAndPonrGates": [
+          "Wave-00 pilot validates transformed profiles and logon duration <= 1.15x baseline",
+          "Dual-run exit criteria and legacy broker retirement schedule approved"
+        ],
+        "matchingRuleIds": [
+          "avd-control-plane-no-arm-move",
+          "avd-hybrid-no-multisession-or-autoscale",
+          "smb-kerberos-aes-sha1-hardening"
+        ],
+        "claims": [
+          "ref:avd-hybrid-overview#arc-enabled-hosts",
+          "ref:avd-azure-local#no-mixed-pools",
+          "ref:fslogix-entra-profile#kerberos-rc4-to-aes-sha1",
+          "gap:migration-readiness",
+          "gap:migration-scenarios"
+        ],
+        "summary": "Migrates on-premises RDS, Citrix CVAD, or Horizon estates to native AVD in waves, with optional AVD Hybrid or Azure Local bridging."
+      },
+      {
+        "id": "native-avd-to-vendor-managed-or-brokered",
+        "title": "Native AVD to vendor-managed overlay or third-party broker",
+        "maturity": "seed",
+        "coordinates": {
+          "sourcePlatform": [
+            "avd-native"
+          ],
+          "targetPlatform": [
+            "avd-managed",
+            "avd-brokered"
+          ],
+          "cloudBoundary": [
+            "same-commercial",
+            "same-usgov"
+          ],
+          "tenantBoundary": [
+            "same-tenant"
+          ],
+          "identityTransition": [
+            "stay-entra-only",
+            "stay-hybrid-entra",
+            "stay-ad-ds"
+          ],
+          "profileTransition": [
+            "unchanged-in-place",
+            "path-2-azcopy-sid-guard"
+          ],
+          "controlPlaneTransition": [
+            "overlay-attach",
+            "native-to-broker"
+          ],
+          "appDeliveryTransition": [
+            "unchanged",
+            "partner-app-attach",
+            "baked-image-repack"
+          ],
+          "disposition": [
+            "control-plane-overlay-attach",
+            "side-by-side-migrate"
+          ]
+        },
+        "defaultDisposition": "control-plane-overlay-attach",
+        "allowedProfilePaths": [
+          "unchanged-in-place",
+          "path-2-azcopy-sid-guard"
+        ],
+        "requiredDiscoveryInputs": [
+          "Target pattern (in-place management overlay vs full broker replacement vs App Attach partner)",
+          "Existing IaC ownership boundary and native AVD Scaling Plan assignments",
+          "Approved Provider licensing verification for Windows Enterprise multi-session (if brokered)"
+        ],
+        "cutoverAndPonrGates": [
+          "Native autoscale disabled before enabling overlay scheduling",
+          "Brokered cutover validates Cloud Connectors/gateways and FSLogix reuse without SID drift"
+        ],
+        "matchingRuleIds": [
+          "overlay-attach-disable-native-autoscale",
+          "brokered-multisession-approved-providers"
+        ],
+        "claims": [
+          "ref:windows-multisession-faq#approved-providers-only",
+          "ref:avd-app-attach-partners#control-plane-and-named-pipe-integration",
+          "gap:migration-scenarios"
+        ],
+        "summary": "Transitions native AVD either by attaching a management/App Attach overlay in place or replacing pools with an Approved Provider broker on shared Azure foundations."
       }
     ]
   }

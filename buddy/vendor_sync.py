@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
-"""Deterministic vendoring and verification for Zone A Assess & Status surfaces (avd-current-state).
+"""Deterministic vendoring and verification for Zone A Assess, Status & Deploy surfaces.
 
 Pure Python standard library only.
 
 Usage:
   python3 buddy/vendor_sync.py --source ../avd-current-state --commit <40-char-sha>
+  python3 buddy/vendor_sync.py --deploy-source ../avd-ops --deploy-commit <40-char-sha>
   python3 buddy/vendor_sync.py --commit <40-char-sha>
   python3 buddy/vendor_sync.py --verify
 """
@@ -19,6 +20,7 @@ import json
 import re
 import subprocess
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +32,10 @@ ASSESS_MANIFEST_SCHEMA = "assess-vendor-manifest/v1"
 STATUS_MANIFEST_SCHEMA = "status-vendor-manifest/v1"
 ASSESS_TRANSFORM_ID = "assess-html-sri-v1"
 STATUS_TRANSFORM_ID = "status-html-workbench-links-v1"
+
+DEPLOY_UPSTREAM_REPO = "avd-ops/avd-ops"
+DEPLOY_MANIFEST_SCHEMA = "deploy-vendor-manifest/v1"
+DEPLOY_TRANSFORM_ID = "deploy-html-workbench-links-sri-v1"
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
@@ -50,7 +56,70 @@ STATUS_FILES = (
     "status-bundle.schema.json",
 )
 
+DEPLOY_FILES = (
+    "byo-deployer-handoff.schema.json",
+    "caf-binding.lock.json",
+    "caf-binding.schema.json",
+    "deploy-checkpoint.schema.json",
+    "deploy-config.schema.json",
+    "deploy-contract.json",
+    "deploy-core.js",
+    "deploy-data.js",
+    "deploy-page.js",
+    "deploy-theme.js",
+    "deploy.css",
+    "federalavd-handoff.lock.json",
+    "federalavd-handoff.schema.json",
+    "federalavd-naming-snapshot.json",
+    "federalavd-schema-snapshot.json",
+    "index.html",
+    "package.json",
+    "retail-prices.snapshot.json",
+)
+
+ENGINE_FILES = (
+    "core.js",
+    "blocks.js",
+    "runin.js",
+    "statelines.js",
+    "redact.js",
+)
+
 SHARED_THEME_KEY = "assets/portal-theme.js"
+
+_DEPLOY_SWITCHER_RE = re.compile(
+    r'<nav\s+class="switcher"\s+aria-label="avd-ops tools">.*?</nav>',
+    flags=re.DOTALL,
+)
+_DEPLOY_SWITCHER_REPLACEMENT = (
+    '<nav class="switcher" aria-label="avd-ops tools">'
+    '<a href="https://avd-ops.dev/">Docs</a>'
+    '<a href="../">Workbench</a>'
+    '<a href="./" aria-current="true">Deploy</a>'
+    '<a href="../assess/">Assess</a>'
+    '<a href="https://avd-ops.app/benchmark/">Benchmark</a>'
+    '<a href="https://avd-ops.dev/blog/index.html">Blog</a>'
+    '<a href="../status/">Status</a>'
+    "</nav>"
+)
+
+
+class _LocalSriAuditParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.tags: list[tuple[str, str, str | None, str | None]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        attr_map = {k.lower(): v for k, v in attrs}
+        if t == "link" and (attr_map.get("rel") or "").lower() == "stylesheet":
+            href = attr_map.get("href") or ""
+            if href and not re.match(r"^(?:https?:)?//", href, flags=re.IGNORECASE):
+                self.tags.append((t, href, attr_map.get("integrity"), attr_map.get("crossorigin")))
+        elif t == "script" and "src" in attr_map:
+            src = attr_map.get("src") or ""
+            if src and not re.match(r"^(?:https?:)?//", src, flags=re.IGNORECASE):
+                self.tags.append((t, src, attr_map.get("integrity"), attr_map.get("crossorigin")))
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -123,6 +192,25 @@ def _apply_local_sri(html: str, base_dir: Path, app_dir: Path) -> str:
     return out
 
 
+def _verify_html_sri(html_text: str, base_dir: Path, app_dir: Path, rel_html: str, errors: list[str]) -> None:
+    parser = _LocalSriAuditParser()
+    parser.feed(html_text)
+    if not parser.tags:
+        errors.append(f"{rel_html}: no local stylesheet or script tags found")
+        return
+    for tag, ref, sri, crossorigin in parser.tags:
+        try:
+            resolved = _resolve_local_asset(base_dir, app_dir, ref)
+        except (FileNotFoundError, ValueError) as exc:
+            errors.append(f"{rel_html}: {exc}")
+            continue
+        expected_sri = _sri_sha384(resolved.read_bytes())
+        if sri != expected_sri:
+            errors.append(f"{rel_html}: <{tag}> {ref!r} integrity mismatch (expected {expected_sri}, got {sri!r})")
+        if crossorigin != "anonymous":
+            errors.append(f"{rel_html}: <{tag}> {ref!r} must set crossorigin='anonymous'")
+
+
 def transform_assess_html(upstream_html: str, app_dir: Path) -> str:
     """Deterministic assess-html-sri-v1 transform for buddy/app/assess/index.html."""
     out = upstream_html.replace("\r\n", "\n").replace("\r", "\n")
@@ -171,6 +259,19 @@ def transform_status_html(upstream_html: str, app_dir: Path) -> str:
     return _apply_local_sri(out, app_dir / "status", app_dir)
 
 
+def transform_deploy_html(upstream_html: str, app_dir: Path) -> str:
+    """Deterministic deploy-html-workbench-links-sri-v1 transform for buddy/app/deploy/index.html."""
+    out = upstream_html.replace("\r\n", "\n").replace("\r", "\n")
+    out = out.replace(
+        '<link rel="canonical" href="https://avd-ops.app/workbench/deploy/">',
+        '<link rel="canonical" href="https://avd-ops.app/deploy/">',
+    )
+    if not _DEPLOY_SWITCHER_RE.search(out):
+        raise ValueError("Unable to locate nav.switcher anchor in deploy/index.html")
+    out = _DEPLOY_SWITCHER_RE.sub(_DEPLOY_SWITCHER_REPLACEMENT, out, count=1)
+    return _apply_local_sri(out, app_dir / "deploy", app_dir)
+
+
 def _git_head_sha(source_dir: Path) -> str:
     proc = subprocess.run(
         ["git", "-C", str(source_dir), "rev-parse", "HEAD"],
@@ -192,19 +293,26 @@ def _build_manifest(
     commit_sha: str,
     source_paths: list[str],
     entries: dict[str, dict[str, Any]],
+    upstream_repo: str = UPSTREAM_REPO,
 ) -> dict[str, Any]:
     return {
         "schemaVersion": schema_version,
-        "upstreamRepo": UPSTREAM_REPO,
+        "upstreamRepo": upstream_repo,
         "upstreamCommit": commit_sha,
-        "sourceRepo": UPSTREAM_REPO,
+        "sourceRepo": upstream_repo,
         "sourceCommit": commit_sha,
         "sourcePaths": source_paths,
         "files": entries,
     }
 
 
-def sync_from_source(source_dir: Path, app_dir: Path, commit_sha: str) -> dict[str, Any]:
+def sync_from_source(
+    source_dir: Path,
+    app_dir: Path,
+    commit_sha: str,
+    *,
+    verify: bool = True,
+) -> dict[str, Any]:
     if not SHA_RE.match(commit_sha):
         raise ValueError(f"Commit SHA must be 40 lowercase hex chars, got {commit_sha!r}")
     src_site = source_dir.resolve() / "site"
@@ -303,21 +411,103 @@ def sync_from_source(source_dir: Path, app_dir: Path, commit_sha: str) -> dict[s
         commit_sha=commit_sha,
         source_paths=["site/portal", "site/assets/portal-theme.js"],
         entries=dict(sorted(assess_entries.items())),
+        upstream_repo=UPSTREAM_REPO,
     )
     status_manifest = _build_manifest(
         schema_version=STATUS_MANIFEST_SCHEMA,
         commit_sha=commit_sha,
         source_paths=["site/status", "site/assets/portal-theme.js"],
         entries=dict(sorted(status_entries.items())),
+        upstream_repo=UPSTREAM_REPO,
     )
 
     _write_text_lf(assess_dir / "vendor-manifest.json", json.dumps(assess_manifest, indent=2) + "\n")
     _write_text_lf(status_dir / "vendor-manifest.json", json.dumps(status_manifest, indent=2) + "\n")
 
+    if not verify:
+        return {"assess": commit_sha, "status": commit_sha}
     return verify_vendored_manifests(app_dir, source_dir=source_dir)
 
 
-def repin_commit(app_dir: Path, commit_sha: str) -> dict[str, Any]:
+def sync_deploy_from_source(
+    deploy_source_dir: Path,
+    app_dir: Path,
+    commit_sha: str,
+    *,
+    verify: bool = True,
+) -> dict[str, Any]:
+    if not SHA_RE.match(commit_sha):
+        raise ValueError(f"Deploy commit SHA must be 40 lowercase hex chars, got {commit_sha!r}")
+    src_site = deploy_source_dir.resolve() / "site"
+    if not (src_site / "deploy").is_dir() or not (src_site / "assets" / "engine").is_dir():
+        raise FileNotFoundError(f"Missing site/deploy or site/assets/engine in {deploy_source_dir}")
+
+    deploy_entries: dict[str, dict[str, Any]] = {}
+
+    # 1. Copy the 5 classic-script engine dependencies first so SRI hashes match exact bytes on disk
+    engine_dir = app_dir / "assets" / "engine"
+    engine_dir.mkdir(parents=True, exist_ok=True)
+    for name in ENGINE_FILES:
+        up_bytes = _normalize_lf_bytes((src_site / "assets" / "engine" / name).read_bytes())
+        _write_bytes_lf(engine_dir / name, up_bytes)
+        sha = _sha256_bytes(up_bytes)
+        deploy_entries[f"assets/engine/{name}"] = {
+            "upstreamPath": f"site/assets/engine/{name}",
+            "upstreamSha256": sha,
+            "vendoredSha256": sha,
+            "modified": False,
+            "transform": "copy",
+        }
+
+    # 2. Copy non-HTML deploy files first so SRI hashes match exact bytes on disk
+    deploy_dir = app_dir / "deploy"
+    deploy_dir.mkdir(parents=True, exist_ok=True)
+    for name in DEPLOY_FILES:
+        if name == "index.html":
+            continue
+        up_bytes = _normalize_lf_bytes((src_site / "deploy" / name).read_bytes())
+        _write_bytes_lf(deploy_dir / name, up_bytes)
+        sha = _sha256_bytes(up_bytes)
+        deploy_entries[f"deploy/{name}"] = {
+            "upstreamPath": f"site/deploy/{name}",
+            "upstreamSha256": sha,
+            "vendoredSha256": sha,
+            "modified": False,
+            "transform": "copy",
+        }
+
+    # 3. Transform deploy/index.html deterministically with Zone A links + SHA-384 SRI
+    deploy_up_html = _normalize_lf_bytes((src_site / "deploy" / "index.html").read_bytes())
+    deploy_out_bytes = transform_deploy_html(deploy_up_html.decode("utf-8"), app_dir).encode("utf-8")
+    _write_bytes_lf(deploy_dir / "index.html", deploy_out_bytes)
+    deploy_entries["deploy/index.html"] = {
+        "upstreamPath": "site/deploy/index.html",
+        "upstreamSha256": _sha256_bytes(deploy_up_html),
+        "vendoredSha256": _sha256_bytes(deploy_out_bytes),
+        "modified": True,
+        "transform": DEPLOY_TRANSFORM_ID,
+        "localAdaptations": [
+            "Rewrote canonical href from /workbench/deploy/ -> /deploy/",
+            "Switcher Workbench/Deploy/Assess/Status links set to relative ../, ./, ../assess/, ../status/",
+            "Computed SHA-384 integrity and crossorigin='anonymous' on all local stylesheets and scripts",
+        ],
+    }
+
+    deploy_manifest = _build_manifest(
+        schema_version=DEPLOY_MANIFEST_SCHEMA,
+        commit_sha=commit_sha,
+        source_paths=["site/deploy", "site/assets/engine"],
+        entries=dict(sorted(deploy_entries.items())),
+        upstream_repo=DEPLOY_UPSTREAM_REPO,
+    )
+    _write_text_lf(deploy_dir / "vendor-manifest.json", json.dumps(deploy_manifest, indent=2) + "\n")
+
+    if not verify:
+        return {"deploy": commit_sha}
+    return verify_vendored_manifests(app_dir, deploy_source_dir=deploy_source_dir)
+
+
+def repin_commit(app_dir: Path, commit_sha: str, *, verify: bool = True) -> dict[str, Any]:
     if not SHA_RE.match(commit_sha):
         raise ValueError(f"Commit SHA must be 40 lowercase hex chars, got {commit_sha!r}")
     for sub in ("assess", "status"):
@@ -326,6 +516,23 @@ def repin_commit(app_dir: Path, commit_sha: str) -> dict[str, Any]:
         manifest["upstreamCommit"] = commit_sha
         manifest["sourceCommit"] = commit_sha
         _write_text_lf(mpath, json.dumps(manifest, indent=2) + "\n")
+    if not verify:
+        return {"upstreamCommit": commit_sha}
+    return verify_vendored_manifests(app_dir)
+
+
+def repin_deploy_commit(app_dir: Path, commit_sha: str, *, verify: bool = True) -> dict[str, Any]:
+    if not SHA_RE.match(commit_sha):
+        raise ValueError(f"Deploy commit SHA must be 40 lowercase hex chars, got {commit_sha!r}")
+    mpath = app_dir / "deploy" / "vendor-manifest.json"
+    manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    manifest["upstreamRepo"] = DEPLOY_UPSTREAM_REPO
+    manifest["upstreamCommit"] = commit_sha
+    manifest["sourceRepo"] = DEPLOY_UPSTREAM_REPO
+    manifest["sourceCommit"] = commit_sha
+    _write_text_lf(mpath, json.dumps(manifest, indent=2) + "\n")
+    if not verify:
+        return {"deployCommit": commit_sha}
     return verify_vendored_manifests(app_dir)
 
 
@@ -336,6 +543,9 @@ def _verify_single_manifest(
     expected_files: tuple[str, ...],
     html_transform_id: str,
     transform_fn: Any,
+    *,
+    expected_repo: str = UPSTREAM_REPO,
+    extra_keys: set[str] | None = None,
     source_dir: Path | None = None,
 ) -> dict[str, Any]:
     errors: list[str] = []
@@ -347,15 +557,22 @@ def _verify_single_manifest(
     manifest = json.loads(mpath.read_text(encoding="utf-8"))
     if manifest.get("schemaVersion") != expected_schema:
         errors.append(f"{mpath}: unexpected schemaVersion {manifest.get('schemaVersion')!r}")
-    if manifest.get("upstreamRepo") != UPSTREAM_REPO:
-        errors.append(f"{mpath}: upstreamRepo must be {UPSTREAM_REPO!r}")
-    commit_sha = str(manifest.get("upstreamCommit") or "")
+    if manifest.get("sourceRepo") != expected_repo:
+        errors.append(f"{mpath}: sourceRepo must be {expected_repo!r}")
+    if "upstreamRepo" in manifest and manifest.get("upstreamRepo") != expected_repo:
+        errors.append(f"{mpath}: upstreamRepo must be {expected_repo!r}")
+
+    commit_key = "sourceCommit" if subdir == "deploy" else "upstreamCommit"
+    commit_sha = str(manifest.get(commit_key) or "")
     if not SHA_RE.match(commit_sha):
-        errors.append(f"{mpath}: upstreamCommit must be 40 lowercase hex chars, got {commit_sha!r}")
-    if manifest.get("sourceCommit") != commit_sha:
+        errors.append(f"{mpath}: {commit_key} must be 40 lowercase hex chars, got {commit_sha!r}")
+    if subdir == "deploy":
+        if "upstreamCommit" in manifest and manifest.get("upstreamCommit") != commit_sha:
+            errors.append(f"{mpath}: upstreamCommit must match sourceCommit")
+    elif manifest.get("sourceCommit") != commit_sha:
         errors.append(f"{mpath}: sourceCommit must match upstreamCommit")
 
-    expected_keys = {f"{subdir}/{name}" for name in expected_files} | {SHARED_THEME_KEY}
+    expected_keys = {f"{subdir}/{name}" for name in expected_files} | (extra_keys or set())
     files = manifest.get("files") or {}
     if set(files.keys()) != expected_keys:
         errors.append(f"{mpath}: file keys mismatch; expected {sorted(expected_keys)}, got {sorted(files.keys())}")
@@ -364,12 +581,25 @@ def _verify_single_manifest(
     if actual_disk != set(expected_files):
         errors.append(f"{target_dir}: disk inventory mismatch; expected {sorted(expected_files)}, got {sorted(actual_disk)}")
 
+    if subdir == "deploy":
+        engine_dir = app_dir / "assets" / "engine"
+        if not engine_dir.is_dir():
+            errors.append(f"Missing engine directory: {engine_dir}")
+        else:
+            actual_engine = {p.name for p in engine_dir.iterdir() if p.is_file()}
+            if actual_engine != set(ENGINE_FILES):
+                errors.append(
+                    f"{engine_dir}: disk inventory mismatch; expected {sorted(ENGINE_FILES)}, got {sorted(actual_engine)}"
+                )
+
     for rel, meta in files.items():
         fpath = app_dir / rel
         if not fpath.is_file():
             errors.append(f"{mpath}: missing vendored file {rel}")
             continue
         raw = fpath.read_bytes()
+        if raw.startswith(b"\xef\xbb\xbf"):
+            errors.append(f"{rel}: UTF-8 BOM forbidden")
         if b"\r\n" in raw:
             errors.append(f"{rel}: CRLF line endings forbidden")
         actual_sha = _sha256_bytes(raw)
@@ -380,9 +610,11 @@ def _verify_single_manifest(
         if rel == f"{subdir}/index.html":
             if tmode != html_transform_id or meta.get("modified") is not True:
                 errors.append(f"{rel}: expected modified=True and transform={html_transform_id!r}")
-            re_transformed = transform_fn(raw.decode("utf-8"), app_dir).encode("utf-8")
+            html_text = raw.decode("utf-8")
+            re_transformed = transform_fn(html_text, app_dir).encode("utf-8")
             if re_transformed != raw:
                 errors.append(f"{rel}: deterministic transform {html_transform_id} is not idempotent on disk")
+            _verify_html_sri(html_text, target_dir, app_dir, rel, errors)
         else:
             if tmode != "copy" or meta.get("modified") is not False:
                 errors.append(f"{rel}: expected modified=False and transform='copy'")
@@ -413,7 +645,12 @@ def _verify_single_manifest(
     }
 
 
-def verify_vendored_manifests(app_dir: Path = DEFAULT_APP_DIR, *, source_dir: Path | None = None) -> dict[str, Any]:
+def verify_vendored_manifests(
+    app_dir: Path = DEFAULT_APP_DIR,
+    *,
+    source_dir: Path | None = None,
+    deploy_source_dir: Path | None = None,
+) -> dict[str, Any]:
     resolved_app = app_dir.resolve()
     assess_res = _verify_single_manifest(
         resolved_app,
@@ -422,6 +659,8 @@ def verify_vendored_manifests(app_dir: Path = DEFAULT_APP_DIR, *, source_dir: Pa
         ASSESS_FILES,
         ASSESS_TRANSFORM_ID,
         transform_assess_html,
+        expected_repo=UPSTREAM_REPO,
+        extra_keys={SHARED_THEME_KEY},
         source_dir=source_dir,
     )
     status_res = _verify_single_manifest(
@@ -431,6 +670,8 @@ def verify_vendored_manifests(app_dir: Path = DEFAULT_APP_DIR, *, source_dir: Pa
         STATUS_FILES,
         STATUS_TRANSFORM_ID,
         transform_status_html,
+        expected_repo=UPSTREAM_REPO,
+        extra_keys={SHARED_THEME_KEY},
         source_dir=source_dir,
     )
     if assess_res["upstreamCommit"] != status_res["upstreamCommit"]:
@@ -438,37 +679,77 @@ def verify_vendored_manifests(app_dir: Path = DEFAULT_APP_DIR, *, source_dir: Pa
             f"Assess ({assess_res['upstreamCommit']}) and Status ({status_res['upstreamCommit']}) "
             "upstreamCommit values do not match"
         )
+    deploy_res = _verify_single_manifest(
+        resolved_app,
+        "deploy",
+        DEPLOY_MANIFEST_SCHEMA,
+        DEPLOY_FILES,
+        DEPLOY_TRANSFORM_ID,
+        transform_deploy_html,
+        expected_repo=DEPLOY_UPSTREAM_REPO,
+        extra_keys={f"assets/engine/{name}" for name in ENGINE_FILES},
+        source_dir=deploy_source_dir,
+    )
     return {
         "upstreamRepo": UPSTREAM_REPO,
         "upstreamCommit": assess_res["upstreamCommit"],
+        "deployRepo": DEPLOY_UPSTREAM_REPO,
+        "deployCommit": deploy_res["upstreamCommit"],
         "assess": assess_res,
         "status": status_res,
+        "deploy": deploy_res,
     }
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
-        description="Deterministically vendor and verify Zone A Assess & Status files from avd-current-state.",
+        description="Deterministically vendor and verify Zone A Assess, Status & Deploy files.",
     )
     parser.add_argument("--source", help="Path to local avd-current-state checkout for syncing or upstream verification.")
-    parser.add_argument("--commit", help="40-char lowercase hex upstream commit SHA to record/re-pin.")
+    parser.add_argument("--commit", help="40-char lowercase hex avd-current-state commit SHA to record/re-pin.")
+    parser.add_argument("--deploy-source", help="Path to local avd-ops checkout for syncing or verifying deploy/ and assets/engine/.")
+    parser.add_argument("--deploy-commit", help="40-char lowercase hex avd-ops commit SHA to record/re-pin.")
     parser.add_argument("--app-dir", default=str(DEFAULT_APP_DIR), help="Target buddy/app directory.")
     parser.add_argument("--verify", action="store_true", help="Verify vendored manifests, hashes, and transforms.")
     args = parser.parse_args(argv)
 
     app_dir = Path(args.app_dir).resolve()
     source_dir = Path(args.source).resolve() if args.source else None
+    deploy_source_dir = Path(args.deploy_source).resolve() if args.deploy_source else None
 
     try:
         if args.verify:
-            report = verify_vendored_manifests(app_dir, source_dir=source_dir)
-        elif source_dir is not None:
-            commit_sha = (args.commit or _git_head_sha(source_dir)).strip().lower()
-            report = sync_from_source(source_dir, app_dir, commit_sha)
-        elif args.commit:
-            report = repin_commit(app_dir, args.commit.strip().lower())
+            report = verify_vendored_manifests(
+                app_dir,
+                source_dir=source_dir,
+                deploy_source_dir=deploy_source_dir,
+            )
+        elif source_dir is not None or deploy_source_dir is not None:
+            if source_dir is not None:
+                commit_sha = (args.commit or _git_head_sha(source_dir)).strip().lower()
+                sync_from_source(source_dir, app_dir, commit_sha, verify=False)
+            elif args.commit:
+                repin_commit(app_dir, args.commit.strip().lower(), verify=False)
+
+            if deploy_source_dir is not None:
+                deploy_commit_sha = (args.deploy_commit or _git_head_sha(deploy_source_dir)).strip().lower()
+                sync_deploy_from_source(deploy_source_dir, app_dir, deploy_commit_sha, verify=False)
+            elif args.deploy_commit:
+                repin_deploy_commit(app_dir, args.deploy_commit.strip().lower(), verify=False)
+
+            report = verify_vendored_manifests(
+                app_dir,
+                source_dir=source_dir,
+                deploy_source_dir=deploy_source_dir,
+            )
+        elif args.commit or args.deploy_commit:
+            if args.commit:
+                repin_commit(app_dir, args.commit.strip().lower(), verify=False)
+            if args.deploy_commit:
+                repin_deploy_commit(app_dir, args.deploy_commit.strip().lower(), verify=False)
+            report = verify_vendored_manifests(app_dir)
         else:
-            parser.error("Provide --verify, --source <path>, or --commit <40-char-sha>.")
+            parser.error("Provide --verify, --source <path>, --deploy-source <path>, --commit <sha>, or --deploy-commit <sha>.")
             return 2
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"vendor_sync: {exc}", file=sys.stderr)

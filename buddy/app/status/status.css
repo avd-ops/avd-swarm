@@ -24,12 +24,25 @@ html{scroll-padding-top:calc(var(--bar) + env(safe-area-inset-top,0px) + 16px);s
 .plane-row span:first-child{color:var(--muted)}
 .plane-row strong{font-family:var(--mono)}
 .grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(20rem,1fr));gap:var(--space-4);margin-bottom:var(--space-5)}
+.grid-3{display:grid;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr));gap:var(--space-4);margin-bottom:var(--space-5)}
+.design-section,.gov-section{margin-bottom:var(--space-5)}
+.design-section .chips{align-items:center;margin-bottom:var(--space-3)}
+.scope-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:var(--space-3);margin-bottom:var(--space-4)}
+.scope-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:var(--space-3);box-shadow:var(--shadow);display:flex;flex-direction:column;gap:var(--space-1)}
+.scope-card .badge{align-self:flex-start}
+.scope-top{display:flex;justify-content:space-between;align-items:center;gap:var(--space-2)}
+.scope-meta{font:500 .78rem var(--mono);color:var(--muted)}
+.prior-metrics{margin-top:var(--space-2);padding-top:var(--space-2);border-top:1px solid var(--hairline);font-size:.82rem}
+.prior-metrics summary{cursor:pointer;font:600 .76rem var(--mono);color:var(--muted)}
+.prior-row{margin-top:var(--space-1);font:600 .8rem var(--mono);color:var(--fg)}
+.prior-note{font:500 .74rem var(--mono);color:var(--caution)}
+.gov-note{margin:var(--space-2) 0 0;font-size:.8rem;color:var(--muted)}
 .sec-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:var(--space-2) var(--space-3);margin:0 0 var(--space-3)}
 .sec-head h3{margin:0;font-size:1.1rem}
 .sec-head span{font:500 .8rem var(--mono);color:var(--muted)}
-.badge{display:inline-block;font:600 .75rem/1.6 var(--mono);letter-spacing:.04em;border-radius:var(--pill);padding:1px 9px;white-space:nowrap}
+.badge{display:inline-block;margin:0;border:0;font:600 .75rem/1.6 var(--mono);letter-spacing:.04em;border-radius:var(--pill);padding:1px 9px;white-space:nowrap}
 .badge.pass{color:var(--good);background:var(--good-soft)}
-.badge.warn{color:var(--caution);background:var(--caution-soft)}
+.badge.warn{color:var(--caution);background:var(--caution-soft);margin:0;border:0;padding:1px 9px;font-size:.75rem;border-radius:var(--pill)}
 .badge.fail{color:var(--bad);background:var(--bad-soft)}
 .badge.neutral{color:var(--muted);background:var(--sunken);border:1px solid var(--line)}
 .pillar-list{display:flex;flex-direction:column;gap:var(--space-3)}

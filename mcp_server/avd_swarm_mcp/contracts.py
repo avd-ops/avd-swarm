@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import json
+import math
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,29 @@ FORBIDDEN_INPUT_KEYS = frozenset(
         "password",
         "keyVaultSecretValue",
     }
+)
+
+# Case-insensitive substrings rejected at every nesting depth in deploy-blueprint parametersJson.
+CAF_SECRET_KEY_SUBSTRINGS: tuple[str, ...] = (
+    "virtualmachineadminusername",
+    "virtualmachineadminpassword",
+    "domainjoinuserprincipalname",
+    "domainjoinuserpassword",
+    "password",
+    "passwd",
+    "pwd",
+    "clientsecret",
+    "client_secret",
+    "sastoken",
+    "sas_token",
+    "apikey",
+    "api_key",
+    "sharedaccesskey",
+    "accountkey",
+    "instrumentationkey",
+    "connectionstring",
+    "connection_string",
+    "runaspassword",
 )
 
 
@@ -65,17 +90,190 @@ def _matches_type(value: Any, expected: str) -> bool:
     return False
 
 
-def validate_against_schema(value: Any, schema: dict[str, Any], *, path: str = "$") -> list[str]:
+def _canonical_json_value(value: Any, *, _depth: int = 0) -> Any:
+    """Normalize JSON values into hashable type-safe tuples (True != 1, 1 == 1.0)."""
+    if _depth > 64:
+        return ("max-depth", id(value))
+    if value is None:
+        return ("null", None)
+    if isinstance(value, bool):
+        return ("bool", value)
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and math.isnan(value):
+            return ("nan", "nan")
+        return ("num", value)
+    if isinstance(value, str):
+        return ("str", value)
+    if isinstance(value, list):
+        return ("array", tuple(_canonical_json_value(item, _depth=_depth + 1) for item in value))
+    if isinstance(value, dict):
+        return ("object", tuple(sorted((str(k), _canonical_json_value(v, _depth=_depth + 1)) for k, v in value.items())))
+    return ("other", repr(value))
+
+
+def _resolve_json_pointer(ref: str, root_schema: dict[str, Any]) -> dict[str, Any] | None:
+    if not ref.startswith("#"):
+        return None
+    if ref == "#":
+        return root_schema
+    if not ref.startswith("#/"):
+        return None
+    node: Any = root_schema
+    for raw_part in ref[2:].split("/"):
+        part = raw_part.replace("~1", "/").replace("~0", "~")
+        if isinstance(node, dict) and part in node:
+            node = node[part]
+        else:
+            return None
+    return node if isinstance(node, dict) else None
+
+
+def _ecma_pattern_to_re(pattern: str) -> str:
+    """Convert unescaped `$` outside `[...]` character classes to `\\Z` to match ECMA-262 end-of-string."""
+    out: list[str] = []
+    escaped = False
+    in_char_class = False
+    char_class_start = False
+    for ch in pattern:
+        if escaped:
+            out.append(ch)
+            escaped = False
+            char_class_start = False
+            continue
+        if ch == "\\":
+            out.append(ch)
+            escaped = True
+            char_class_start = False
+            continue
+        if in_char_class:
+            out.append(ch)
+            if ch == "^" and char_class_start:
+                continue
+            if ch == "]" and not char_class_start:
+                in_char_class = False
+            char_class_start = False
+            continue
+        if ch == "[":
+            in_char_class = True
+            char_class_start = True
+            out.append(ch)
+            continue
+        if ch == "$":
+            out.append(r"\Z")
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+@lru_cache(maxsize=256)
+def _compile_ecma_pattern(pattern: str) -> re.Pattern[str]:
+    return re.compile(_ecma_pattern_to_re(pattern))
+
+
+def _check_container_depth(
+    value: Any,
+    *,
+    path: str,
+    max_depth: int,
+    _abs_depth: int,
+    _rel_depth: int | None,
+    _rel_max_depth: int | None,
+) -> list[str]:
+    if _abs_depth > max_depth:
+        return [f"{path}: nesting depth {_abs_depth} exceeds max_depth {max_depth}"]
+    if _rel_max_depth is not None and _rel_depth is not None and _rel_depth > _rel_max_depth:
+        return [f"{path}: nesting depth {_rel_depth} exceeds x-maxDepth {_rel_max_depth}"]
+    next_abs = _abs_depth + 1
+    next_rel = (_rel_depth + 1) if _rel_depth is not None else None
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if isinstance(v, (dict, list)) or next_abs > max_depth or (_rel_max_depth is not None and next_rel is not None and next_rel > _rel_max_depth):
+                errs = _check_container_depth(
+                    v,
+                    path=f"{path}.{k}",
+                    max_depth=max_depth,
+                    _abs_depth=next_abs,
+                    _rel_depth=next_rel,
+                    _rel_max_depth=_rel_max_depth,
+                )
+                if errs:
+                    return errs
+    elif isinstance(value, list):
+        for idx, item in enumerate(value):
+            if isinstance(item, (dict, list)) or next_abs > max_depth or (_rel_max_depth is not None and next_rel is not None and next_rel > _rel_max_depth):
+                errs = _check_container_depth(
+                    item,
+                    path=f"{path}[{idx}]",
+                    max_depth=max_depth,
+                    _abs_depth=next_abs,
+                    _rel_depth=next_rel,
+                    _rel_max_depth=_rel_max_depth,
+                )
+                if errs:
+                    return errs
+    return []
+
+
+def validate_against_schema(
+    value: Any,
+    schema: dict[str, Any],
+    *,
+    path: str = "$",
+    root_schema: dict[str, Any] | None = None,
+    max_depth: int = 32,
+    _abs_depth: int = 0,
+    _rel_depth: int | None = None,
+    _rel_max_depth: int | None = None,
+    _ref_stack: frozenset[str] = frozenset(),
+) -> list[str]:
     """Validate `value` against the JSON Schema Draft 2020-12 subset used in `contracts/artifacts/`."""
+    if root_schema is None:
+        root_schema = schema
+
+    if _abs_depth > max_depth:
+        return [f"{path}: nesting depth {_abs_depth} exceeds max_depth {max_depth}"]
+    if _rel_max_depth is not None and _rel_depth is not None and _rel_depth > _rel_max_depth:
+        return [f"{path}: nesting depth {_rel_depth} exceeds x-maxDepth {_rel_max_depth}"]
+
+    if "x-maxDepth" in schema:
+        local_cap = int(schema["x-maxDepth"])
+        _rel_depth = 0
+        _rel_max_depth = local_cap if _rel_max_depth is None else min(_rel_max_depth, local_cap)
+        if _rel_depth > _rel_max_depth:
+            return [f"{path}: nesting depth {_rel_depth} exceeds x-maxDepth {_rel_max_depth}"]
+
     errors: list[str] = []
 
-    if "const" in schema and (type(value) is not type(schema["const"]) or value != schema["const"]):
+    if "$ref" in schema:
+        ref = str(schema["$ref"])
+        if ref in _ref_stack:
+            return [f"{path}: cyclic $ref {ref!r}"]
+        target = _resolve_json_pointer(ref, root_schema)
+        if target is None:
+            return [f"{path}: unresolved $ref {ref!r}"]
+        errors.extend(
+            validate_against_schema(
+                value,
+                target,
+                path=path,
+                root_schema=root_schema,
+                max_depth=max_depth,
+                _abs_depth=_abs_depth,
+                _rel_depth=_rel_depth,
+                _rel_max_depth=_rel_max_depth,
+                _ref_stack=_ref_stack | {ref},
+            )
+        )
+
+    if "const" in schema and _canonical_json_value(value) != _canonical_json_value(schema["const"]):
         errors.append(f"{path}: expected const {schema['const']!r}, got {value!r}")
         return errors
 
-    if "enum" in schema and not any(type(value) is type(opt) and value == opt for opt in schema["enum"]):
-        errors.append(f"{path}: value {value!r} not in enum {schema['enum']!r}")
-        return errors
+    if "enum" in schema:
+        canon_val = _canonical_json_value(value)
+        if not any(canon_val == _canonical_json_value(opt) for opt in schema["enum"]):
+            errors.append(f"{path}: value {value!r} not in enum {schema['enum']!r}")
+            return errors
 
     if "type" in schema:
         types = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
@@ -83,12 +281,125 @@ def validate_against_schema(value: Any, schema: dict[str, Any], *, path: str = "
             errors.append(f"{path}: expected type {types!r}, got {type(value).__name__}")
             return errors
 
+    if isinstance(schema.get("allOf"), list):
+        for sub in schema["allOf"]:
+            if isinstance(sub, dict):
+                errors.extend(
+                    validate_against_schema(
+                        value,
+                        sub,
+                        path=path,
+                        root_schema=root_schema,
+                        max_depth=max_depth,
+                        _abs_depth=_abs_depth,
+                        _rel_depth=_rel_depth,
+                        _rel_max_depth=_rel_max_depth,
+                        _ref_stack=_ref_stack,
+                    )
+                )
+
+    if isinstance(schema.get("anyOf"), list):
+        any_ok = any(
+            not validate_against_schema(
+                value,
+                sub,
+                path=path,
+                root_schema=root_schema,
+                max_depth=max_depth,
+                _abs_depth=_abs_depth,
+                _rel_depth=_rel_depth,
+                _rel_max_depth=_rel_max_depth,
+                _ref_stack=_ref_stack,
+            )
+            for sub in schema["anyOf"]
+            if isinstance(sub, dict)
+        )
+        if not any_ok:
+            errors.append(f"{path}: value did not match anyOf schemas")
+
+    if isinstance(schema.get("oneOf"), list):
+        match_count = sum(
+            1
+            for sub in schema["oneOf"]
+            if isinstance(sub, dict)
+            and not validate_against_schema(
+                value,
+                sub,
+                path=path,
+                root_schema=root_schema,
+                max_depth=max_depth,
+                _abs_depth=_abs_depth,
+                _rel_depth=_rel_depth,
+                _rel_max_depth=_rel_max_depth,
+                _ref_stack=_ref_stack,
+            )
+        )
+        if match_count != 1:
+            errors.append(f"{path}: value matched {match_count} oneOf schemas (expected 1)")
+
+    if isinstance(schema.get("not"), dict):
+        not_errs = validate_against_schema(
+            value,
+            schema["not"],
+            path=path,
+            root_schema=root_schema,
+            max_depth=max_depth,
+            _abs_depth=_abs_depth,
+            _rel_depth=_rel_depth,
+            _rel_max_depth=_rel_max_depth,
+            _ref_stack=_ref_stack,
+        )
+        if not not_errs:
+            errors.append(f"{path}: value matched disallowed 'not' schema")
+
+    if isinstance(schema.get("if"), dict):
+        if_errs = validate_against_schema(
+            value,
+            schema["if"],
+            path=path,
+            root_schema=root_schema,
+            max_depth=max_depth,
+            _abs_depth=_abs_depth,
+            _rel_depth=_rel_depth,
+            _rel_max_depth=_rel_max_depth,
+            _ref_stack=_ref_stack,
+        )
+        if not if_errs:
+            if isinstance(schema.get("then"), dict):
+                errors.extend(
+                    validate_against_schema(
+                        value,
+                        schema["then"],
+                        path=path,
+                        root_schema=root_schema,
+                        max_depth=max_depth,
+                        _abs_depth=_abs_depth,
+                        _rel_depth=_rel_depth,
+                        _rel_max_depth=_rel_max_depth,
+                        _ref_stack=_ref_stack,
+                    )
+                )
+        elif isinstance(schema.get("else"), dict):
+            errors.extend(
+                validate_against_schema(
+                    value,
+                    schema["else"],
+                    path=path,
+                    root_schema=root_schema,
+                    max_depth=max_depth,
+                    _abs_depth=_abs_depth,
+                    _rel_depth=_rel_depth,
+                    _rel_max_depth=_rel_max_depth,
+                    _ref_stack=_ref_stack,
+                )
+            )
+
     if isinstance(value, str):
         if "minLength" in schema and len(value) < schema["minLength"]:
             errors.append(f"{path}: length {len(value)} < minLength {schema['minLength']}")
         if "maxLength" in schema and len(value) > schema["maxLength"]:
             errors.append(f"{path}: length {len(value)} > maxLength {schema['maxLength']}")
-        if "pattern" in schema and not re.search(schema["pattern"], value):
+        if "pattern" in schema and not _compile_ecma_pattern(str(schema["pattern"])).search(value):
             errors.append(f"{path}: {value!r} does not match pattern {schema['pattern']!r}")
 
     if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -96,23 +407,126 @@ def validate_against_schema(value: Any, schema: dict[str, Any], *, path: str = "
             errors.append(f"{path}: {value} < minimum {schema['minimum']}")
         if "maximum" in schema and value > schema["maximum"]:
             errors.append(f"{path}: {value} > maximum {schema['maximum']}")
+        if "exclusiveMinimum" in schema and value <= schema["exclusiveMinimum"]:
+            errors.append(f"{path}: {value} <= exclusiveMinimum {schema['exclusiveMinimum']}")
+        if "exclusiveMaximum" in schema and value >= schema["exclusiveMaximum"]:
+            errors.append(f"{path}: {value} >= exclusiveMaximum {schema['exclusiveMaximum']}")
 
     if isinstance(value, dict):
+        if "minProperties" in schema and len(value) < schema["minProperties"]:
+            errors.append(f"{path}: property count {len(value)} < minProperties {schema['minProperties']}")
+        if "maxProperties" in schema and len(value) > schema["maxProperties"]:
+            errors.append(f"{path}: property count {len(value)} > maxProperties {schema['maxProperties']}")
+        if isinstance(schema.get("propertyNames"), dict):
+            pn_schema = schema["propertyNames"]
+            for key in value:
+                errors.extend(
+                    validate_against_schema(
+                        key,
+                        pn_schema,
+                        path=f"{path}[propertyName:{key!r}]",
+                        root_schema=root_schema,
+                        max_depth=max_depth,
+                        _abs_depth=_abs_depth,
+                        _rel_depth=_rel_depth,
+                        _rel_max_depth=_rel_max_depth,
+                    )
+                )
         props = schema.get("properties") or {}
         for req in schema.get("required") or []:
             if req not in value:
                 errors.append(f"{path}: missing required property {req!r}")
-        if schema.get("additionalProperties") is False:
+        addl = schema.get("additionalProperties")
+        if addl is False:
             for key in value:
                 if key not in props:
                     errors.append(f"{path}: unexpected additional property {key!r}")
+        next_abs = _abs_depth + 1
+        next_rel = (_rel_depth + 1) if _rel_depth is not None else None
         for key, prop_schema in props.items():
             if key in value and isinstance(prop_schema, dict):
-                errors.extend(validate_against_schema(value[key], prop_schema, path=f"{path}.{key}"))
+                errors.extend(
+                    validate_against_schema(
+                        value[key],
+                        prop_schema,
+                        path=f"{path}.{key}",
+                        root_schema=root_schema,
+                        max_depth=max_depth,
+                        _abs_depth=next_abs,
+                        _rel_depth=next_rel,
+                        _rel_max_depth=_rel_max_depth,
+                    )
+                )
+        if isinstance(addl, dict):
+            for key in value:
+                if key not in props:
+                    errors.extend(
+                        validate_against_schema(
+                            value[key],
+                            addl,
+                            path=f"{path}.{key}",
+                            root_schema=root_schema,
+                            max_depth=max_depth,
+                            _abs_depth=next_abs,
+                            _rel_depth=next_rel,
+                            _rel_max_depth=_rel_max_depth,
+                        )
+                    )
+        elif addl is None:
+            for key in value:
+                if key not in props:
+                    errors.extend(
+                        _check_container_depth(
+                            value[key],
+                            path=f"{path}.{key}",
+                            max_depth=max_depth,
+                            _abs_depth=next_abs,
+                            _rel_depth=next_rel,
+                            _rel_max_depth=_rel_max_depth,
+                        )
+                    )
 
-    if isinstance(value, list) and isinstance(schema.get("items"), dict):
-        for idx, item in enumerate(value):
-            errors.extend(validate_against_schema(item, schema["items"], path=f"{path}[{idx}]"))
+    if isinstance(value, list):
+        if "minItems" in schema and len(value) < schema["minItems"]:
+            errors.append(f"{path}: item count {len(value)} < minItems {schema['minItems']}")
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            errors.append(f"{path}: item count {len(value)} > maxItems {schema['maxItems']}")
+        if schema.get("uniqueItems") is True:
+            seen: set[Any] = set()
+            for idx, item in enumerate(value):
+                canon = _canonical_json_value(item)
+                if canon in seen:
+                    errors.append(f"{path}[{idx}]: duplicate item violates uniqueItems")
+                else:
+                    seen.add(canon)
+        next_abs = _abs_depth + 1
+        next_rel = (_rel_depth + 1) if _rel_depth is not None else None
+        if isinstance(schema.get("items"), dict):
+            for idx, item in enumerate(value):
+                errors.extend(
+                    validate_against_schema(
+                        item,
+                        schema["items"],
+                        path=f"{path}[{idx}]",
+                        root_schema=root_schema,
+                        max_depth=max_depth,
+                        _abs_depth=next_abs,
+                        _rel_depth=next_rel,
+                        _rel_max_depth=_rel_max_depth,
+                    )
+                )
+        else:
+            for idx, item in enumerate(value):
+                errors.extend(
+                    _check_container_depth(
+                        item,
+                        path=f"{path}[{idx}]",
+                        max_depth=max_depth,
+                        _abs_depth=next_abs,
+                        _rel_depth=next_rel,
+                        _rel_max_depth=_rel_max_depth,
+                    )
+                )
 
     return errors
 
@@ -136,11 +550,17 @@ class ArtifactSchemaRegistry:
 
     def validate_envelope(self, envelope: dict[str, Any]) -> None:
         errors = validate_against_schema(envelope, self.envelope_schema)
-        schema_version = str(envelope.get("schemaVersion") or "")
+        schema_version = str(envelope.get("schemaVersion") or "") if isinstance(envelope, dict) else ""
         payload_schema = self.payload_schemas.get(schema_version)
         if payload_schema is None:
             errors.append(f"$.schemaVersion: no payload schema registered for {schema_version!r}")
         else:
-            errors.extend(validate_against_schema(envelope.get("payload"), payload_schema, path="$.payload"))
+            errors.extend(
+                validate_against_schema(
+                    envelope.get("payload") if isinstance(envelope, dict) else None,
+                    payload_schema,
+                    path="$.payload",
+                )
+            )
         if errors:
             raise SchemaValidationError("; ".join(errors))

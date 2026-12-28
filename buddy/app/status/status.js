@@ -12,6 +12,7 @@
   var MAX_JSON_DEPTH = 32;
   var PROTO_KEYS = ['__proto__', 'constructor', 'prototype'];
   var PLANES = ['azure', 'entra', 'intune', 'm365', 'power-platform'];
+  var PLACEMENTS = ['azure', 'azure-local', 'avd-hybrid', 'mixed'];
   var BUNDLE_KEYS = ['$schema', 'schema', 'schemaVersion', 'estate', 'generatedUtc', 'facts', 'assessment', 'benchmark'];
 
   var SANDBOX_C11_FIXTURE = {
@@ -111,6 +112,183 @@
       { pillar: 'cost', checks: 3, assessed: 3, score: 0.92, coverage: 1 },
       { pillar: 'operations', checks: 3, assessed: 3, score: 0.88, coverage: 1 },
       { pillar: 'performance', checks: 2, assessed: 2, score: 0.84, coverage: 1 }
+    ]
+  };
+
+  var MIXED_C11_FIXTURE = {
+    schema: 'avd-current-state-facts/v1',
+    estate: 'est-a1b2c3d4',
+    generatedUtc: '2026-12-27T12:00:00Z',
+    producer: { name: 'avd_current_state_facts.ps1', version: '1.6.0' },
+    sources: [{ kind: 'collector', generatedUtc: '2026-12-27T11:55:00Z', manifestSha256: '1111111111111111111111111111111111111111111111111111111111111111' }],
+    subscriptions: [
+      {
+        id: 'sub-11aa22bb',
+        collectedUtc: '2026-12-27T11:55:00Z',
+        regions: ['eastus2'],
+        counts: { hostPools: 2, sessionHosts: 6 },
+        hostPools: [
+          {
+            id: 'hp-11aa22bb',
+            region: 'eastus2',
+            type: 'Pooled',
+            loadBalancer: 'BreadthFirst',
+            maxSessionLimit: 10,
+            startVmOnConnect: true,
+            scalingPlan: { method: 'power-management' },
+            sessionHosts: { total: 4, status: { Available: 4 }, sessions: 12, zones: 2, edrMissing: 0, vmSkuMixed: false }
+          },
+          {
+            id: 'hp-22bb33cc',
+            region: 'eastus2',
+            type: 'Pooled',
+            loadBalancer: 'DepthFirst',
+            maxSessionLimit: 8,
+            startVmOnConnect: true,
+            scalingPlan: { method: 'power-management' },
+            sessionHosts: { total: 2, status: { Available: 2 }, sessions: 4, zones: 1, edrMissing: 0, vmSkuMixed: true }
+          }
+        ],
+        virtualMachines: { total: 6 },
+        storageAccounts: [],
+        network: {},
+        keyVaults: {},
+        logAnalytics: {},
+        policy: {},
+        roleAssignments: {}
+      },
+      {
+        id: 'sub-33cc44dd',
+        collectedUtc: '2026-12-27T11:55:00Z',
+        regions: ['centralus'],
+        counts: { hostPools: 1, sessionHosts: 2 },
+        hostPools: [
+          {
+            id: 'hp-33cc44dd',
+            region: 'centralus',
+            type: 'Personal',
+            loadBalancer: 'Persistent',
+            maxSessionLimit: 1,
+            startVmOnConnect: true,
+            scalingPlan: { method: 'power-management' },
+            sessionHosts: { total: 2, status: { Available: 2 }, sessions: 1, zones: 2, edrMissing: 0, vmSkuMixed: false }
+          }
+        ],
+        virtualMachines: { total: 2 },
+        storageAccounts: [],
+        network: {},
+        keyVaults: {},
+        logAnalytics: {},
+        policy: {},
+        roleAssignments: {}
+      }
+    ],
+    entra: {
+      userGroupsAssigned: 3,
+      dynamicHostGroups: 3,
+      caPoliciesTargetingAvd: { avd: 4 },
+      caAvdRequiresMfa: 'enforced',
+      caAvdRequiresCompliantDevice: 'enforced',
+      caAvdSignInFrequencyConfigured: true,
+      caAvdBreakGlassExcluded: true,
+      subscribedSkus: { SPE_E5: 120, WIN_ENT_E5: 40 }
+    },
+    intune: {
+      noPolicyMeansNoncompliant: true,
+      mdmAutoEnrollmentScope: 'all',
+      multiSessionCatalogProfiles: 6,
+      fslogixProfileConfigured: true,
+      rdpShortpathConfigured: true
+    },
+    m365: {
+      oneDriveSilentConfigEnabled: true,
+      oneDriveKfmState: 'enforced',
+      m365AppsSharedComputerActivation: true,
+      teamsMediaOptimizationState: 'enabled'
+    },
+    powerPlatform: {
+      dedicatedEnvironments: 1,
+      dlpPoliciesCoveringAvdEnv: 2,
+      dlpDefaultGroupClassification: 'Blocked',
+      avdDay2SolutionsDeployed: 1
+    },
+    governance: {
+      requiredTagKeysChecked: 4,
+      resourcesMissingRequiredTags: 2,
+      resourcesTotalForTagging: 18,
+      tagCompliancePercent: 88.9
+    },
+    isolationEdges: [
+      { scopeId: 'sub-33cc44dd', sharedWithScopeId: 'sub-11aa22bb', surface: 'peering' },
+      { scopeId: 'hp-33cc44dd', sharedWithScopeId: 'sub-11aa22bb', surface: 'private-dns' }
+    ],
+    validations: [],
+    redactedValues: 0
+  };
+
+  var MIXED_C21_FIXTURE = {
+    schema: 'avd-assessment/v2',
+    estate: 'est-a1b2c3d4',
+    generatedUtc: '2026-12-27T12:00:05Z',
+    method: { version: 8, commit: '6dfdd6e100000000000000000000000000000000', factRegister: 8 },
+    provisional: true,
+    assessmentScopeDigest: 'sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+    designTrack: { preset: 'mixed', presetLabel: 'mixed' },
+    interrogation: {
+      ruleSetSha256: 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      designFingerprint: 'sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+      status: 'supported',
+      costGuardOutcome: 'within-ceiling'
+    },
+    designScopes: [
+      {
+        scopeId: 'est-a1b2c3d4',
+        scopeKind: 'est',
+        presetLabel: 'mixed',
+        isolationClass: 'standard',
+        earE5: { score: 0.571, coverage: 0.667, active: 4, applicable: 6, notApplicable: 1, insufficient: false, provisional: true, standing: 'prior' }
+      },
+      {
+        scopeId: 'sub-11aa22bb',
+        scopeKind: 'sub',
+        presetLabel: 'e5-standard',
+        isolationClass: 'standard',
+        availabilityClass: 'ha-zonal',
+        fixedOverheadRatio: { ratio: 0.24, idleMonthlyUsd: 185, standing: 'prior' }
+      },
+      {
+        scopeId: 'sub-33cc44dd',
+        scopeKind: 'sub',
+        presetLabel: 'e5-cleanroom',
+        isolationClass: 'cleanroom',
+        availabilityClass: 'single-region',
+        fixedOverheadRatio: { ratio: 0.41, idleMonthlyUsd: 310, standing: 'prior' }
+      },
+      { scopeId: 'hp-11aa22bb', scopeKind: 'hp', isolationClass: 'standard', availabilityClass: 'ha-zonal' },
+      { scopeId: 'hp-22bb33cc', scopeKind: 'hp', isolationClass: 'standard', availabilityClass: 'single-region' },
+      { scopeId: 'hp-33cc44dd', scopeKind: 'hp', isolationClass: 'cleanroom', availabilityClass: 'single-region' }
+    ],
+    constraintResults: [
+      { ruleId: 'cst-cleanroom-no-shared-boundary', scopeId: 'sub-33cc44dd', class: 'hard', outcome: 'blocked', waivable: false, resolutions: ['remove-peering', 'split-private-dns'] },
+      { ruleId: 'cst-pooled-uniform-sku', scopeId: 'hp-22bb33cc', class: 'advisory', outcome: 'warn', waivable: true, resolutions: ['align-vm-sku'] },
+      { ruleId: 'cst-personal-start-vm', scopeId: 'hp-33cc44dd', class: 'hard', outcome: 'allowed', waivable: false, resolutions: [] }
+    ],
+    results: [
+      { check: 'asm-personal-start-vm-on-connect', plane: 'azure', outcome: 'pass', facts: ['c11.hostPool.type', 'c11.hostPool.startVmOnConnect'], inputProvenance: 'observed' },
+      { check: 'asm-required-tags-present', plane: 'azure', outcome: 'warn', facts: ['c11.governance.resourcesMissingRequiredTags'], inputProvenance: 'observed' },
+      { check: 'asm-hosts-zone-spread', plane: 'azure', outcome: 'warn', facts: ['c11.hostPool.sessionHosts.zones'], inputProvenance: 'observed' },
+      { check: 'asm-entra-ca-mfa', plane: 'entra', outcome: 'pass', facts: ['c11.entra.caAvdRequiresMfa'], inputProvenance: 'observed' },
+      { check: 'asm-hosts-edr-present', plane: 'intune', outcome: 'not-applicable', reason: 'substituted-third-party', facts: ['c11.hostPool.sessionHosts.edrMissing'], inputProvenance: 'declared-confirmed' },
+      { check: 'asm-profile-backup-ran', plane: 'm365', outcome: 'not-applicable', reason: 'waived', facts: ['c11.m365.oneDriveKfmState'], inputProvenance: 'declared-confirmed' },
+      { check: 'asm-power-platform-dlp', plane: 'power-platform', outcome: 'not-applicable', reason: 'not-applicable-declared', facts: ['c11.powerPlatform.dlpPoliciesCoveringAvdEnv'], inputProvenance: 'declared-confirmed' },
+      { check: 'asm-azure-local-cluster-health', plane: 'azure', outcome: 'not-applicable', reason: 'not-applicable-structural', facts: ['c11.hostPool.hostPlacement'], inputProvenance: 'observed' }
+    ],
+    pillars: [
+      { pillar: 'reliability', checks: 4, assessed: 4, score: 0.80, coverage: 1 },
+      { pillar: 'security', checks: 5, assessed: 5, score: 0.84, coverage: 1 },
+      { pillar: 'cost', checks: 3, assessed: 3, score: 0.72, coverage: 1 },
+      { pillar: 'operations', checks: 3, assessed: 3, score: 0.78, coverage: 1 },
+      { pillar: 'performance', checks: 2, assessed: 2, score: 0.86, coverage: 1 }
     ]
   };
 
@@ -420,13 +598,19 @@
         }
         var edrVal = numOrNull(sh.edrMissing);
         var edrText = edrVal === null ? 'EDR unknown' : (edrVal === 0 ? 'EDR active' : (edrVal + ' missing EDR'));
+        var skuText = sh.vmSkuMixed === true ? ', Mixed VM SKUs' : (sh.vmSkuMixed === false ? ', Uniform VM SKUs' : '');
         var lb = String(hp.loadBalancer || hp.loadBalancerType || 'Unknown');
+        var rawPlacement = typeof hp.hostPlacement === 'string' ? hp.hostPlacement : '';
+        var hostPlacement = PLACEMENTS.indexOf(rawPlacement) >= 0 ? rawPlacement : null;
+        var placementBadgeClass = hostPlacement === 'mixed' ? 'fail' : 'neutral';
         return {
           id: String(hp.id || ('pool-0' + (idx + 1))),
+          hostPlacement: hostPlacement,
+          placementBadgeClass: placementBadgeClass,
           type: String(hp.type || 'Pooled') + ' / ' + lb,
           hosts: a + ' / ' + t + ' available',
           sessions: String(s) + ' active',
-          posture: zonesText + ', ' + edrText
+          posture: zonesText + ', ' + edrText + skuText
         };
       });
     }
@@ -530,8 +714,25 @@
     var ppDlp = hasC11 && c11.powerPlatform && numOrNull(c11.powerPlatform.dlpPoliciesCoveringAvdEnv) !== null ? String(c11.powerPlatform.dlpPoliciesCoveringAvdEnv) : (hasC11 ? 'Not assessed' : 'Not loaded');
     var ppSol = hasC11 && c11.powerPlatform && numOrNull(c11.powerPlatform.avdDay2SolutionsDeployed) !== null ? String(c11.powerPlatform.avdDay2SolutionsDeployed) : (hasC11 ? 'Not assessed' : 'Not loaded');
 
+    var azureLocal = null;
+    if (hasC11 && c11.azureLocal && typeof c11.azureLocal === 'object' && !Array.isArray(c11.azureLocal)) {
+      azureLocal = {
+        clusters: numOrNull(c11.azureLocal.clusters),
+        clustersRegistered23h2Plus: numOrNull(c11.azureLocal.clustersRegistered23h2Plus),
+        customLocations: numOrNull(c11.azureLocal.customLocations),
+        vmInstances: numOrNull(c11.azureLocal.vmInstances),
+        connectedMachineAgentConnected: numOrNull(c11.azureLocal.connectedMachineAgentConnected)
+      };
+    }
+
+    var azureRows = hasC11 ? [['Host pools', pools.length + ' pool(s)'], ['Available hosts', availHosts + ' / ' + totalHosts], ['Start VM on connect', startVmStr]] : [['Host pools', 'Not loaded'], ['Available hosts', 'Not loaded'], ['Start VM on connect', 'Not loaded']];
+    if (azureLocal) {
+      var clStr = (azureLocal.clusters !== null ? azureLocal.clusters : 0) + ' cluster(s), ' + (azureLocal.vmInstances !== null ? azureLocal.vmInstances : 0) + ' VMI(s)';
+      azureRows.push(['Azure Local', clStr]);
+    }
+
     var planeMeta = [
-      { key: 'azure', name: 'Azure Infrastructure', repo: 'avd-azure', rows: hasC11 ? [['Host pools', pools.length + ' pool(s)'], ['Available hosts', availHosts + ' / ' + totalHosts], ['Start VM on connect', startVmStr]] : [['Host pools', 'Not loaded'], ['Available hosts', 'Not loaded'], ['Start VM on connect', 'Not loaded']] },
+      { key: 'azure', name: 'Azure Infrastructure', repo: 'avd-azure', rows: azureRows },
       { key: 'entra', name: 'Entra ID & Access', repo: 'avd-entra', rows: [['CA AVD policies', entraCaCount !== null ? String(entraCaCount) : (hasC11 ? 'Not assessed' : 'Not loaded')], ['MFA enforced', entraMfa], ['Dynamic host groups', entraDyn]] },
       { key: 'intune', name: 'Intune & Cloud PC', repo: 'avd-intune', rows: [['Catalog profiles', intuneProf], ['MDM auto-enroll', intuneEnroll], ['Assignment filters', intuneFilters]] },
       { key: 'm365', name: 'M365 & FSLogix', repo: 'avd-m365', rows: [['OneDrive KFM', m365Kfm], ['Shared comp. act.', m365Sca], ['Teams optimization', m365Teams]] },
@@ -607,14 +808,29 @@
           var out = String(r.outcome || 'unknown').toUpperCase();
           var bc = (out === 'GAP' || out === 'FAIL') ? 'fail' : (out === 'WARN' ? 'warn' : (out === 'PASS' ? 'pass' : 'neutral'));
           var plane = classifyPlaneFromCheck(r);
+          var details = ['Facts evaluated: ' + ((Array.isArray(r.facts) && r.facts.length) ? r.facts.join(', ') : 'method check')];
+          if (r.inputProvenance) details.push('provenance: ' + r.inputProvenance);
           return {
             sev: out,
             badgeClass: bc,
             check: 'avd-' + plane + ' / ' + String(r.check || 'check'),
-            text: 'Facts evaluated: ' + ((Array.isArray(r.facts) && r.facts.length) ? r.facts.join(', ') : 'method check')
+            text: details.join(' | ')
           };
         });
       }
+      var surfacedNa = results.filter(function (r) {
+        return r && r.outcome === 'not-applicable' && (r.reason === 'waived' || r.reason === 'not-applicable-declared');
+      });
+      surfacedNa.forEach(function (r) {
+        var plane = classifyPlaneFromCheck(r);
+        var isWaived = r.reason === 'waived';
+        findingsOut.push({
+          sev: isWaived ? 'WAIVED' : 'ATTESTED',
+          badgeClass: isWaived ? 'warn' : 'neutral',
+          check: 'avd-' + plane + ' / ' + String(r.check || 'check'),
+          text: (isWaived ? 'Waived N/A' : 'Attested N/A') + (r.inputProvenance ? (' | provenance: ' + r.inputProvenance) : '')
+        });
+      });
     }
 
     var benchSku = 'Not loaded';
@@ -667,6 +883,9 @@
       }
     }
 
+    var designAnalysis = extractDesignAnalysis(hasC21 ? c21 : null, results);
+    var governanceAndIsolation = extractGovernanceAndIsolation(hasC11 ? c11 : null, pools, azureLocal);
+
     return {
       env: envText,
       collected: collectedText,
@@ -678,11 +897,114 @@
       pillars: pillarsOut,
       bench: benchOut,
       pools: poolRows,
-      findings: findingsOut
+      azureLocal: azureLocal,
+      findings: findingsOut,
+      designAnalysis: designAnalysis,
+      governanceAndIsolation: governanceAndIsolation
     };
   }
 
+  function extractDesignAnalysis(c21, results) {
+    var emptyNa = { total: 0, waived: 0, attested: 0, substituted: 0, structural: 0, other: 0 };
+    if (!c21) {
+      return { hasData: false, isMixed: false, presetLabel: '', presetDistribution: {}, provisional: false, scopeDigest: '', interrogation: null, scopes: [], constraintResults: [], naBreakdown: emptyNa };
+    }
+    var rawScopes = Array.isArray(c21.designScopes) ? c21.designScopes : [];
+    var kindOrder = { est: 0, sub: 1, hp: 2 };
+    var scopes = rawScopes.slice().sort(function (x, y) {
+      var kx = kindOrder[x.scopeKind] !== undefined ? kindOrder[x.scopeKind] : 9;
+      var ky = kindOrder[y.scopeKind] !== undefined ? kindOrder[y.scopeKind] : 9;
+      if (kx !== ky) return kx - ky;
+      return String(x.scopeId || '').localeCompare(String(y.scopeId || ''));
+    }).map(function (s) {
+      var item = {
+        scopeId: String(s.scopeId || ''),
+        scopeKind: String(s.scopeKind || ''),
+        presetLabel: typeof s.presetLabel === 'string' ? s.presetLabel : (typeof s.preset === 'string' ? s.preset : ''),
+        isolationClass: typeof s.isolationClass === 'string' ? s.isolationClass : '',
+        availabilityClass: typeof s.availabilityClass === 'string' ? s.availabilityClass : '',
+        provisional: Boolean(s.provisional || (s.earE5 && s.earE5.provisional))
+      };
+      if (s.fixedOverheadRatio && typeof s.fixedOverheadRatio === 'object' && !Array.isArray(s.fixedOverheadRatio)) {
+        item.fixedOverheadRatio = {
+          ratio: numOrNull(s.fixedOverheadRatio.ratio),
+          idleMonthlyUsd: numOrNull(s.fixedOverheadRatio.idleMonthlyUsd),
+          standing: typeof s.fixedOverheadRatio.standing === 'string' ? s.fixedOverheadRatio.standing : 'prior'
+        };
+      }
+      if (s.earE5 && typeof s.earE5 === 'object' && !Array.isArray(s.earE5)) {
+        item.earE5 = {
+          score: numOrNull(s.earE5.score),
+          coverage: numOrNull(s.earE5.coverage),
+          active: numOrNull(s.earE5.active),
+          applicable: numOrNull(s.earE5.applicable),
+          notApplicable: numOrNull(s.earE5.notApplicable),
+          insufficient: Boolean(s.earE5.insufficient),
+          provisional: Boolean(s.earE5.provisional),
+          standing: typeof s.earE5.standing === 'string' ? s.earE5.standing : 'prior'
+        };
+      }
+      return item;
+    });
+    var dist = {};
+    scopes.forEach(function (sc) {
+      if (sc.scopeKind === 'sub' && sc.presetLabel) dist[sc.presetLabel] = (dist[sc.presetLabel] || 0) + 1;
+    });
+    var subPresets = Object.keys(dist);
+    var track = c21.designTrack && typeof c21.designTrack === 'object' ? c21.designTrack : null;
+    var estScope = scopes.filter(function (s) { return s.scopeKind === 'est'; })[0] || null;
+    var trackPreset = track && typeof track.preset === 'string' ? track.preset : (track && typeof track.presetLabel === 'string' ? track.presetLabel : '');
+    var isMixed = trackPreset === 'mixed' || (estScope && estScope.presetLabel === 'mixed') || subPresets.length > 1;
+    var presetLabel = isMixed ? 'mixed' : (trackPreset || (estScope ? estScope.presetLabel : '') || (subPresets[0] || ''));
+    var constraintResults = Array.isArray(c21.constraintResults) ? c21.constraintResults : [];
+    var naBreakdown = { total: 0, waived: 0, attested: 0, substituted: 0, structural: 0, other: 0 };
+    (Array.isArray(results) ? results : []).forEach(function (r) {
+      if (!r || r.outcome !== 'not-applicable') return;
+      naBreakdown.total += 1;
+      if (r.reason === 'waived') naBreakdown.waived += 1;
+      else if (r.reason === 'not-applicable-declared') naBreakdown.attested += 1;
+      else if (r.reason === 'substituted-third-party' || r.reason === 'satisfied-by-alternate') naBreakdown.substituted += 1;
+      else if (r.reason === 'not-applicable-structural') naBreakdown.structural += 1;
+      else naBreakdown.other += 1;
+    });
+    var scopeDigest = typeof c21.assessmentScopeDigest === 'string' ? c21.assessmentScopeDigest : (typeof c21.trackFingerprint === 'string' ? c21.trackFingerprint : '');
+    var interrogation = c21.interrogation && typeof c21.interrogation === 'object' && !Array.isArray(c21.interrogation) ? c21.interrogation : null;
+    var provisional = Boolean(c21.provisional || scopes.some(function (s) { return s.provisional; }));
+    var hasData = Boolean(scopes.length > 0 || constraintResults.length > 0 || track || scopeDigest || interrogation || naBreakdown.total > 0);
+    return { hasData: hasData, isMixed: isMixed, presetLabel: presetLabel, presetDistribution: dist, provisional: provisional, scopeDigest: scopeDigest, interrogation: interrogation, scopes: scopes, constraintResults: constraintResults, naBreakdown: naBreakdown };
+  }
+
+  function extractGovernanceAndIsolation(c11, pools, azureLocal) {
+    if (!c11) {
+      return { hasData: false, governance: null, isolationEdges: [], vmSkuMixedPools: [], subscribedSkus: [], azureLocal: null };
+    }
+    var gov = c11.governance && typeof c11.governance === 'object' && !Array.isArray(c11.governance) ? {
+      requiredTagKeysChecked: numOrNull(c11.governance.requiredTagKeysChecked),
+      resourcesMissingRequiredTags: numOrNull(c11.governance.resourcesMissingRequiredTags),
+      resourcesTotalForTagging: numOrNull(c11.governance.resourcesTotalForTagging),
+      tagCompliancePercent: numOrNull(c11.governance.tagCompliancePercent)
+    } : null;
+    var edges = Array.isArray(c11.isolationEdges) ? c11.isolationEdges.filter(function (e) { return e && typeof e === 'object'; }).map(function (e) {
+      return { scopeId: String(e.scopeId || ''), sharedWithScopeId: String(e.sharedWithScopeId || ''), surface: String(e.surface || '') };
+    }) : [];
+    var vmSkuMixedPools = (Array.isArray(pools) ? pools : []).filter(function (hp) {
+      return hp && hp.sessionHosts && typeof hp.sessionHosts.vmSkuMixed === 'boolean';
+    }).map(function (hp) {
+      return { id: String(hp.id || 'pool'), mixed: hp.sessionHosts.vmSkuMixed };
+    });
+    var subscribedSkus = [];
+    if (c11.entra && c11.entra.subscribedSkus && typeof c11.entra.subscribedSkus === 'object' && !Array.isArray(c11.entra.subscribedSkus)) {
+      Object.keys(c11.entra.subscribedSkus).sort().forEach(function (k) {
+        var cnt = numOrNull(c11.entra.subscribedSkus[k]);
+        if (cnt !== null) subscribedSkus.push({ sku: k, count: cnt });
+      });
+    }
+    var hasData = Boolean(gov || edges.length > 0 || vmSkuMixedPools.length > 0 || subscribedSkus.length > 0 || azureLocal);
+    return { hasData: hasData, governance: gov, isolationEdges: edges, vmSkuMixedPools: vmSkuMixedPools, subscribedSkus: subscribedSkus, azureLocal: azureLocal || null };
+  }
+
   PRESETS.sandbox = buildDashboardFromContracts(SANDBOX_C11_FIXTURE, SANDBOX_C21_FIXTURE, null, 'lab');
+  PRESETS.mixed = buildDashboardFromContracts(MIXED_C11_FIXTURE, MIXED_C21_FIXTURE, null, 'mixed-estate');
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -770,7 +1092,12 @@
     clear(poolsTbody);
     data.pools.forEach(function (pool) {
       var tr = el('tr', '');
-      tr.appendChild(el('td', 'mono', pool.id));
+      var tdId = el('td', 'mono', pool.id);
+      if (pool.hostPlacement) {
+        tdId.appendChild(document.createTextNode(' '));
+        tdId.appendChild(el('span', 'badge ' + (pool.placementBadgeClass || 'neutral'), pool.hostPlacement));
+      }
+      tr.appendChild(tdId);
       tr.appendChild(el('td', '', pool.type));
       tr.appendChild(el('td', 'mono', pool.hosts));
       tr.appendChild(el('td', 'mono', pool.sessions));
@@ -789,6 +1116,200 @@
       tr.appendChild(el('td', '', f.text));
       findingsTbody.appendChild(tr);
     });
+
+    renderDesignSection(data.designAnalysis);
+    renderGovernanceSection(data.governanceAndIsolation);
+  }
+
+  function renderDesignSection(da) {
+    var sec = document.getElementById('design-section');
+    if (!sec) return;
+    if (!da || !da.hasData) {
+      sec.classList.add('hidden');
+      return;
+    }
+    sec.classList.remove('hidden');
+    var chips = document.getElementById('design-chips');
+    clear(chips);
+    if (da.isMixed) {
+      var distParts = Object.keys(da.presetDistribution).map(function (k) { return da.presetDistribution[k] + ' ' + k; });
+      chips.appendChild(el('span', 'badge warn', distParts.length ? ('Mixed (' + distParts.join(', ') + ')') : 'Mixed estate'));
+    } else if (da.presetLabel) {
+      chips.appendChild(el('span', 'chip', 'track: ' + da.presetLabel));
+    }
+    if (da.provisional) chips.appendChild(el('span', 'badge warn', 'Provisional'));
+    if (da.interrogation) {
+      if (da.interrogation.status === 'unsupported-environment') chips.appendChild(el('span', 'badge fail', 'Unsupported environment'));
+      else if (da.interrogation.status) chips.appendChild(el('span', 'chip', 'interrogation: ' + da.interrogation.status));
+      if (da.interrogation.costGuardOutcome) chips.appendChild(el('span', 'chip', 'cost guard: ' + da.interrogation.costGuardOutcome));
+    }
+    if (da.scopeDigest) {
+      var shortDigest = da.scopeDigest.length > 19 ? (da.scopeDigest.slice(0, 19) + '...') : da.scopeDigest;
+      var dChip = el('span', 'chip mono', 'digest: ' + shortDigest);
+      dChip.title = da.scopeDigest;
+      chips.appendChild(dChip);
+    }
+    if (da.naBreakdown && da.naBreakdown.total > 0) {
+      var naParts = [];
+      if (da.naBreakdown.waived) naParts.push(da.naBreakdown.waived + ' waived');
+      if (da.naBreakdown.attested) naParts.push(da.naBreakdown.attested + ' attested');
+      if (da.naBreakdown.substituted) naParts.push(da.naBreakdown.substituted + ' substituted');
+      if (da.naBreakdown.structural) naParts.push(da.naBreakdown.structural + ' structural');
+      if (da.naBreakdown.other) naParts.push(da.naBreakdown.other + ' other');
+      chips.appendChild(el('span', 'badge neutral', da.naBreakdown.total + ' N/A (' + naParts.join(', ') + ')'));
+    }
+
+    var scopeGrid = document.getElementById('scope-grid');
+    clear(scopeGrid);
+    da.scopes.forEach(function (sc) {
+      var card = el('div', 'scope-card');
+      var top = el('div', 'scope-top');
+      top.appendChild(el('code', '', sc.scopeId));
+      top.appendChild(el('span', 'badge neutral', sc.scopeKind));
+      card.appendChild(top);
+      var meta = [];
+      if (sc.presetLabel) meta.push('preset: ' + sc.presetLabel);
+      if (sc.isolationClass) meta.push('isolation: ' + sc.isolationClass);
+      if (sc.availabilityClass) meta.push('availability: ' + sc.availabilityClass);
+      if (meta.length) card.appendChild(el('div', 'scope-meta', meta.join(' | ')));
+      if (sc.provisional) card.appendChild(el('span', 'badge warn', 'provisional'));
+      if (sc.earE5) {
+        var ed = el('details', 'prior-metrics');
+        ed.appendChild(el('summary', '', 'Uncalibrated prior metrics (prior)'));
+        var ePct = sc.earE5.insufficient ? 'Insufficient (<4 applicable)' : (sc.earE5.score !== null ? (Math.round(sc.earE5.score * 100) + '%') : 'N/A');
+        var eCov = sc.earE5.coverage !== null ? (Math.round(sc.earE5.coverage * 100) + '%') : 'N/A';
+        var eCnt = sc.earE5.active !== null && sc.earE5.applicable !== null ? (sc.earE5.active + '/' + sc.earE5.applicable) : 'n/a';
+        ed.appendChild(el('div', 'prior-row', 'EAR_E5: ' + ePct + ' (' + eCnt + ', coverage ' + eCov + ')'));
+        var eFlags = ['standing: ' + sc.earE5.standing + ' (uncalibrated)'];
+        if (sc.earE5.provisional) eFlags.push('provisional');
+        if (sc.earE5.insufficient) eFlags.push('insufficient');
+        ed.appendChild(el('div', 'prior-note', eFlags.join(' | ')));
+        card.appendChild(ed);
+      }
+      if (sc.fixedOverheadRatio) {
+        var fd = el('details', 'prior-metrics');
+        fd.appendChild(el('summary', '', 'Uncalibrated prior metrics (prior)'));
+        var fPct = sc.fixedOverheadRatio.ratio !== null ? (Math.round(sc.fixedOverheadRatio.ratio * 100) + '%') : 'N/A';
+        var fIdle = sc.fixedOverheadRatio.idleMonthlyUsd !== null ? ('$' + sc.fixedOverheadRatio.idleMonthlyUsd.toFixed(0) + '/mo') : 'N/A';
+        fd.appendChild(el('div', 'prior-row', 'FOR: ' + fPct + ' (idle fixed: ' + fIdle + ')'));
+        fd.appendChild(el('div', 'prior-note', 'standing: ' + sc.fixedOverheadRatio.standing + ' (uncalibrated)'));
+        card.appendChild(fd);
+      }
+      scopeGrid.appendChild(card);
+    });
+
+    var cWrap = document.getElementById('constraints-wrap');
+    var cTbody = document.getElementById('constraints-tbody');
+    clear(cTbody);
+    if (!da.constraintResults.length) {
+      cWrap.classList.add('hidden');
+      return;
+    }
+    cWrap.classList.remove('hidden');
+    da.constraintResults.forEach(function (cr) {
+      var tr = el('tr', '');
+      tr.appendChild(el('td', 'mono', cr.ruleId || ''));
+      tr.appendChild(el('td', 'mono', cr.scopeId || ''));
+      var out = String(cr.outcome || 'unresolved');
+      var bc = out === 'allowed' ? 'pass' : ((out === 'blocked' || out === 'violation') ? 'fail' : 'warn');
+      var tdOut = el('td', '');
+      tdOut.appendChild(el('span', 'badge ' + bc, out));
+      tr.appendChild(tdOut);
+      var detail = [cr.class || '', Array.isArray(cr.resolutions) && cr.resolutions.length ? cr.resolutions.join(', ') : ''].filter(Boolean).join(' - ');
+      tr.appendChild(el('td', '', detail || (cr.waivable ? 'waivable' : '-')));
+      cTbody.appendChild(tr);
+    });
+  }
+
+  function renderGovernanceSection(gi) {
+    var sec = document.getElementById('governance-section');
+    if (!sec) return;
+    if (!gi || !gi.hasData) {
+      sec.classList.add('hidden');
+      return;
+    }
+    sec.classList.remove('hidden');
+    var govCard = document.getElementById('governance-card');
+    clear(govCard);
+    govCard.appendChild(el('h3', '', 'Presence-only Tag Governance'));
+    if (gi.governance) {
+      var g = gi.governance;
+      var rows = [
+        ['Required tag keys checked', g.requiredTagKeysChecked !== null ? String(g.requiredTagKeysChecked) : 'Not assessed'],
+        ['Resources missing tags', g.resourcesMissingRequiredTags !== null ? String(g.resourcesMissingRequiredTags) : 'Not assessed'],
+        ['Resources evaluated', g.resourcesTotalForTagging !== null ? String(g.resourcesTotalForTagging) : 'Not assessed'],
+        ['Compliance', g.tagCompliancePercent !== null ? (g.tagCompliancePercent + '%') : 'Not assessed']
+      ];
+      var list = el('div', 'plane-rows');
+      rows.forEach(function (r) {
+        var row = el('div', 'plane-row');
+        row.appendChild(el('span', '', r[0]));
+        row.appendChild(el('strong', '', r[1]));
+        list.appendChild(row);
+      });
+      govCard.appendChild(list);
+      govCard.appendChild(el('p', 'gov-note', 'Presence-only counts; zero raw tag keys or values retained.'));
+    } else {
+      govCard.appendChild(el('p', 'gov-note', 'No C37 governance tag summary in this C11 snapshot.'));
+    }
+
+    var isoTbody = document.getElementById('isolation-tbody');
+    clear(isoTbody);
+    if (gi.isolationEdges.length) {
+      gi.isolationEdges.forEach(function (edge) {
+        var tr = el('tr', '');
+        tr.appendChild(el('td', 'mono', edge.scopeId));
+        tr.appendChild(el('td', 'mono', edge.sharedWithScopeId));
+        tr.appendChild(el('td', 'mono', edge.surface));
+        isoTbody.appendChild(tr);
+      });
+    } else {
+      var trEmpty = el('tr', '');
+      var tdEmpty = el('td', '', 'No cross-scope isolation edges reported.');
+      tdEmpty.colSpan = 3;
+      trEmpty.appendChild(tdEmpty);
+      isoTbody.appendChild(trEmpty);
+    }
+
+    var sigCard = document.getElementById('signals-card');
+    clear(sigCard);
+    sigCard.appendChild(el('h3', '', 'Collector Signals'));
+    var sigRows = el('div', 'plane-rows');
+    if (gi.subscribedSkus.length) {
+      gi.subscribedSkus.forEach(function (item) {
+        var row = el('div', 'plane-row');
+        row.appendChild(el('span', 'mono', item.sku));
+        row.appendChild(el('strong', '', String(item.count)));
+        sigRows.appendChild(row);
+      });
+    } else {
+      var noSku = el('div', 'plane-row');
+      noSku.appendChild(el('span', '', 'Subscribed SKUs'));
+      noSku.appendChild(el('strong', '', 'Not reported'));
+      sigRows.appendChild(noSku);
+    }
+    gi.vmSkuMixedPools.forEach(function (hp) {
+      var row = el('div', 'plane-row');
+      row.appendChild(el('span', 'mono', hp.id + ' VM SKUs'));
+      row.appendChild(el('strong', '', hp.mixed ? 'Mixed' : 'Uniform'));
+      sigRows.appendChild(row);
+    });
+    if (gi.azureLocal) {
+      var azlItems = [
+        ['Azure Local clusters', String(gi.azureLocal.clusters !== null ? gi.azureLocal.clusters : 0)],
+        ['Clusters 23H2+', String(gi.azureLocal.clustersRegistered23h2Plus !== null ? gi.azureLocal.clustersRegistered23h2Plus : 0)],
+        ['Custom locations', String(gi.azureLocal.customLocations !== null ? gi.azureLocal.customLocations : 0)],
+        ['Azure Local VMIs', String(gi.azureLocal.vmInstances !== null ? gi.azureLocal.vmInstances : 0)],
+        ['Arc agents connected', String(gi.azureLocal.connectedMachineAgentConnected !== null ? gi.azureLocal.connectedMachineAgentConnected : 0)]
+      ];
+      azlItems.forEach(function (item) {
+        var row = el('div', 'plane-row');
+        row.appendChild(el('span', '', item[0]));
+        row.appendChild(el('strong', '', item[1]));
+        sigRows.appendChild(row);
+      });
+    }
+    sigCard.appendChild(sigRows);
   }
 
   var loadedContracts = { c11: null, c21: null, c25: null };
@@ -977,6 +1498,8 @@
     MAX_JSON_DEPTH: MAX_JSON_DEPTH,
     SANDBOX_C11_FIXTURE: SANDBOX_C11_FIXTURE,
     SANDBOX_C21_FIXTURE: SANDBOX_C21_FIXTURE,
+    MIXED_C11_FIXTURE: MIXED_C11_FIXTURE,
+    MIXED_C21_FIXTURE: MIXED_C21_FIXTURE,
     PRESETS: PRESETS,
     parseSafeJson: parseSafeJson,
     assertSafeJsonStructure: assertSafeJsonStructure,

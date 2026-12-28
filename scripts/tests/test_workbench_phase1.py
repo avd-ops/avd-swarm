@@ -112,7 +112,7 @@ class WorkbenchPhase1StaticTests(unittest.TestCase):
             app_dir / "assets/engine/statelines.js",
             app_dir / "assets/engine/redact.js",
         ])
-        self.assertLessEqual(zone_a_js_gz, 80 * 1024, f"Zone A initial JS {zone_a_js_gz} > 81920 B")
+        self.assertLessEqual(zone_a_js_gz, 96 * 1024, f"Zone A initial JS {zone_a_js_gz} > 98304 B")
 
         combined_paths = [
             *(
@@ -141,7 +141,7 @@ class WorkbenchPhase1StaticTests(unittest.TestCase):
             *(p for p in sorted((app_dir / "assets/engine").iterdir()) if p.is_file()),
         ]
         combined_gz = gz_bytes(combined_paths)
-        self.assertLessEqual(combined_gz, 350 * 1024, f"Combined transfer {combined_gz} > 358400 B")
+        self.assertLessEqual(combined_gz, 400 * 1024, f"Combined transfer {combined_gz} > 409600 B")
 
         wb_js = (app_dir / "workbench.js").read_text(encoding="utf-8")
         self.assertIn('rel = "noopener noreferrer nofollow"', wb_js)

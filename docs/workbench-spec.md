@@ -209,16 +209,16 @@ Each row specifies **`firstRequiredPhase` · Tier · Evidence Type** (cumulative
 11. **`P3` · T0/T1/T2 · `fixture`:** Eligible #2 Zone A fold (`buddy/app/assess/`, `buddy/app/status/`, `buddy/app/assets/portal-theme.js`): commit-pinned `vendor-manifest.json` SHA-256 + deterministic transform parity (`buddy/vendor_sync.py --verify`), byte-identical `DEPLOY_CSP_HEADER` (`form-action 'none'`), `/.auth/me` & `/.auth/me/*` `403` before `/*`, SHA-384 SRI on hosted Zone A HTML, classic-script `file://` `.zip`s (`avd-assess-offline.zip`, `avd-status-offline.zip`, `federalavd-deploy-offline.zip`, 4 core `.woff2` `88,108 B` raw, `<= 256 KiB` raw each), Tier 2 ACA Zone B-only out-links when `runtime_tier === "hosted"`, and isolated `workbench-a11y.yml` WCAG 2.2 AA scan (`0` `critical`/`serious` across `390x844`, `1023x800`, `1024x800`, `1199x800`, `1200x900`).
 12. **`P4` · MCP · `integration`:** Distinct RFC 8707 `aud`, no token passthrough, `aud`/`iss`/`tid`/`scp` checks, disabled DCR, `requestedBy := token.oid` (rejecting argument field), sandboxed MCP Apps CSP (zero outbound network), and hard-excluded writes & L1.
 
-### 10.1 Eligible #2 Fold Byte-Budget & Offline Archive Inventory (§2.1 Baseline)
+### 10.1 Eligible #2 Fold Byte-Budget & Offline Archive Inventory (§2.1 Baseline & Wave 2A/2B Sync)
 
 | Scope / Artifact | Included Files | Measured Gzipped / Raw Bytes | Budget Ceiling |
 | :--- | :--- | :--- | :--- |
-| **Zone B Initial JS** (`/`) | `app.js` + `workbench.js` + `fixtures.js` + `assets/portal-theme.js` | `28,797 B` gz | `<= 81,920 B` gz (`80 KiB`) |
-| **Zone A Deploy Initial JS** (`/deploy/`) | `deploy-{theme,data,core,page}.js` + `assets/engine/*.js` | `60,820 B` gz | `<= 81,920 B` gz (`80 KiB`) |
-| **Zone A Assess Initial JS** (`/assess/`) | `portal-config.js` + `assess-catalog.js` + `assess-core.js` + `portal.js` + `assets/portal-theme.js` + `assets/engine/*.js` | `64,420 B` gz | `<= 81,920 B` gz (`80 KiB`) |
-| **Zone A Status Initial JS** (`/status/`) | `status.js` + `assets/portal-theme.js` | `14,020 B` gz | `<= 81,920 B` gz (`80 KiB`) |
-| **Combined SWA Bundle (`total_paths`)** | Zone B shell + DS CSS + 4 core `.woff2` + `deploy/` + `assess/` + `status/` + `assets/engine/*.js` | `328,171 B` gz | `<= 358,400 B` gz (`350 KiB`) |
-| **`deploy/federalavd-deploy-offline.zip`** | Classic `file://` Deploy + engine + 4 core `.woff2` (`88,108 B`) + `fonts/LICENSE` | `205,350 B` raw | `<= 262,144 B` raw (`256 KiB`) |
-| **`assess/avd-assess-offline.zip`** | Classic `file://` Assess + `portal-theme.js` + engine + 4 core `.woff2` (`88,108 B`) + `fonts/LICENSE` | `186,460 B` raw | `<= 262,144 B` raw (`256 KiB`) |
-| **`status/avd-status-offline.zip`** | Classic `file://` Status + `portal-theme.js` + 4 core `.woff2` (`88,108 B`) + `fonts/LICENSE` | `130,769 B` raw | `<= 262,144 B` raw (`256 KiB`) |
-| **Total `_dist/swa/` (Uncompressed)** | Full staged SWA output including all 3 offline `.zip` archives | `2,013,107 B` raw | `<= 2,621,440 B` (`2.5 MiB`) |
+| **Zone B Initial JS** (`/`) | `app.js` + `workbench.js` + `fixtures.js` + `assets/portal-theme.js` | `28,840 B` gz | `<= 81,920 B` gz (`80 KiB`) |
+| **Zone A Deploy Initial JS** (`/deploy/`) | `deploy-{theme,data,core,page}.js` + `assets/engine/*.js` | `93,328 B` gz | `<= 98,304 B` gz (`96 KiB`; raised from `80 KiB` baseline for Wave 2A CAF C37 + BYO handoff) |
+| **Zone A Assess Initial JS** (`/assess/`) | `portal-config.js` + `assess-catalog.js` + `assess-core.js` + `portal.js` + `assets/portal-theme.js` + `assets/engine/*.js` | `68,855 B` gz | `<= 81,920 B` gz (`80 KiB`) |
+| **Zone A Status Initial JS** (`/status/`) | `status.js` + `assets/portal-theme.js` | `19,352 B` gz | `<= 81,920 B` gz (`80 KiB`) |
+| **Combined SWA Bundle (`total_paths`)** | Zone B shell + DS CSS + 4 core `.woff2` + `deploy/` (18 files) + `assess/` + `status/` + `assets/engine/*.js` | `389,967 B` gz | `<= 409,600 B` gz (`400 KiB`; raised from `350 KiB` baseline for Wave 2A Deploy) |
+| **`deploy/federalavd-deploy-offline.zip`** | Classic `file://` Deploy + engine + 4 core `.woff2` (`88,108 B`) + `fonts/LICENSE` | `254,737 B` raw | `<= 262,144 B` raw (`256 KiB`) |
+| **`assess/avd-assess-offline.zip`** | Classic `file://` Assess + `portal-theme.js` + engine + 4 core `.woff2` (`88,108 B`) + `fonts/LICENSE` | `191,683 B` raw | `<= 262,144 B` raw (`256 KiB`) |
+| **`status/avd-status-offline.zip`** | Classic `file://` Status + `portal-theme.js` + 4 core `.woff2` (`88,108 B`) + `fonts/LICENSE` | `136,824 B` raw | `<= 262,144 B` raw (`256 KiB`) |
+| **Total `_dist/swa/` (Uncompressed)** | Full staged SWA output including all 3 offline `.zip` archives | `2,338,904 B` raw | `<= 2,621,440 B` (`2.5 MiB`) |

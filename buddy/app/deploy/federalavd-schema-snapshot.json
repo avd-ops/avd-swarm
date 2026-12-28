@@ -27,7 +27,16 @@
         "privateDnsZoneResourceIds",
         "subnetResourceIds",
         "vnetResourceId"
-      ]
+      ],
+      "networkingShape": {
+        "vnetAddressPrefixesType": "array",
+        "subnetsType": "array",
+        "subnetPurposes": [
+          "hosts",
+          "privateEndpoints",
+          "functionApp"
+        ]
+      }
     },
     "sharedServices": {
       "path": "deployments/sharedServices/sharedServices.json",

@@ -66,7 +66,12 @@
       runIn: defaultRunIn(),
       headlessDeviceCode: false,
       intake: null,
+      cafOrgBinding: null,
+      cafStampBinding: null,
       config: {
+        hostPlacement: 'azure',
+        connectivity: 'connected',
+        profileStorageType: '',
         path: 'standard',
         cloud: 'commercial',
         identitySolution: 'EntraKerberos-CloudOnly',
@@ -112,6 +117,17 @@
         whatIf4: true,
         whatIf5: true,
         informedConsentChecked: false,
+        cafWorkload: '',
+        cafEnv: '',
+        cafDelimiter: '__unset__',
+        cafRequiredTagKeysText: '',
+        cafTagsText: '',
+        cafRgOverridesText: '',
+        monitoringSubscriptionId: '',
+        privateDnsZonesSubscriptionId: '',
+        readOnlyPlatformSubscriptionsText: '',
+        auditRetentionDays: '',
+        estimatedMonthlyIngestionGb: '',
       },
       unknownCeilings: {},
       stageStates: {
@@ -160,11 +176,44 @@
     return [];
   }
 
+  function parseKeyValueMap(rawText, label) {
+    const t = String(rawText || '').trim();
+    if (!t) return null;
+    if (t.startsWith('{')) {
+      const parsed = D.parseJsonSafe(t);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(`${label} JSON must be an object.`);
+      }
+      return parsed;
+    }
+    const out = {};
+    for (const rawLine of t.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const eq = line.indexOf('=');
+      if (eq <= 0) {
+        throw new Error(`Invalid ${label} line "${line}"; expected key=value per line or JSON object.`);
+      }
+      out[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  }
+
+  function parseReqTagList(rawText) {
+    return String(rawText || '')
+      .split(/[,\r\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
   function buildCoreConfig() {
     const c = state.config;
     const approved = getApprovedSubscriptions();
     const storageBackend = c.storageBackend === 'azurefiles' ? 'azureFiles' : c.storageBackend;
-    return {
+    const base = {
+      hostPlacement: c.hostPlacement || 'azure',
+      connectivity: c.connectivity || 'connected',
+      ...(c.profileStorageType ? { profileStorageType: c.profileStorageType } : {}),
       path: c.path,
       cloud: c.cloud,
       identitySolution: c.identitySolution,
@@ -204,6 +253,55 @@
       kvAdminUserSecret: c.kvAdminUserSecret.trim(),
       kvAdminPassSecret: c.kvAdminPassSecret.trim(),
     };
+
+    const merged = (state.cafOrgBinding || state.cafStampBinding)
+      ? D.mergeCafBindings(state.cafOrgBinding, state.cafStampBinding, base)
+      : base;
+
+    const hasWorkload = Boolean(c.cafWorkload && c.cafWorkload.trim());
+    const hasEnv = Boolean(c.cafEnv && c.cafEnv.trim());
+    const hasDelim = c.cafDelimiter !== undefined && c.cafDelimiter !== '__unset__';
+    if (hasWorkload || hasEnv || hasDelim) {
+      const nc = { ...(merged.namingConvention || {}) };
+      if (hasWorkload) nc.workload = c.cafWorkload.trim();
+      if (hasEnv) nc.environment = c.cafEnv.trim();
+      if (hasDelim) nc.delimiter = c.cafDelimiter;
+      if (!nc.components) nc.components = ['resourceType', 'workload', 'purpose', 'location'];
+      merged.namingConvention = nc;
+    }
+
+    const reqTags = parseReqTagList(c.cafRequiredTagKeysText);
+    if (reqTags.length > 0) merged.requiredTagKeys = reqTags;
+
+    const parsedTags = parseKeyValueMap(c.cafTagsText, 'tags');
+    if (parsedTags) merged.tags = parsedTags;
+
+    const parsedRg = parseKeyValueMap(c.cafRgOverridesText, 'resourceGroupOverrides');
+    if (parsedRg) merged.resourceGroupOverrides = parsedRg;
+
+    if (merged.isLab && merged.resourceGroupOverrides && merged.resourceGroupOverrides.consolidatedResourceGroupName) {
+      throw new Error('caf-rg-lab-ban: resourceGroupOverrides.consolidatedResourceGroupName is forbidden when isLab is true.');
+    }
+
+    if (c.monitoringSubscriptionId && c.monitoringSubscriptionId.trim()) {
+      merged.monitoringSubscriptionId = c.monitoringSubscriptionId.trim();
+    }
+    if (c.privateDnsZonesSubscriptionId && c.privateDnsZonesSubscriptionId.trim()) {
+      merged.privateDnsZonesSubscriptionId = c.privateDnsZonesSubscriptionId.trim();
+    }
+    const roSubs = (c.readOnlyPlatformSubscriptionsText || '')
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (roSubs.length > 0) merged.readOnlyPlatformSubscriptions = roSubs;
+
+    if (c.auditRetentionDays !== '' && c.auditRetentionDays !== null && c.auditRetentionDays !== undefined) {
+      merged.auditRetentionDays = Number(c.auditRetentionDays);
+    }
+    if (c.estimatedMonthlyIngestionGb !== '' && c.estimatedMonthlyIngestionGb !== null && c.estimatedMonthlyIngestionGb !== undefined) {
+      merged.estimatedMonthlyIngestionGb = Number(c.estimatedMonthlyIngestionGb);
+    }
+    return merged;
   }
 
   function hasValidSubAndTenant() {
@@ -231,8 +329,17 @@
     return true;
   }
 
+  function isByoPlacement() {
+    return ['azure-local', 'avd-hybrid', 'mixed'].includes(state.config.hostPlacement);
+  }
+
   function canUnlockDeploy() {
-    return getEstimate().canProceed && isPreflightReady();
+    if (isByoPlacement()) return false;
+    try {
+      return getEstimate().canProceed && isPreflightReady();
+    } catch (err) {
+      return false;
+    }
   }
 
   // Show public-host warning on all non-loopback and non-file: origins.
@@ -245,7 +352,87 @@
     banner.classList.toggle('hidden', isLocal);
   }
 
+  function renderByoHandoff() {
+    const panel = $('byo-handoff-panel');
+    if (!panel) return;
+    const byo = isByoPlacement();
+    panel.classList.toggle('hidden', !byo);
+    if (!byo) return;
+
+    const l3Err = $('byo-l3-error');
+    const preview = $('byo-handoff-preview');
+    const dlBtn = $('dl-byo-handoff');
+    const pill = $('byo-placement-pill');
+    const reasonEl = $('byo-reason-text');
+    const billingUl = $('byo-billing-list');
+    const teardownUl = $('byo-teardown-list');
+    const arcUl = $('byo-arc-checklist');
+    const linksUl = $('byo-learn-links');
+
+    try {
+      const handoff = D.buildByoDeployerHandoff({
+        hostPlacement: state.config.hostPlacement,
+        cloud: state.config.cloud,
+        connectivity: state.config.connectivity,
+        profileStorageType: state.config.profileStorageType || (state.config.storageBackend === 'azurefiles' ? 'azure-files' : (state.config.storageBackend === 'azureFiles' ? 'azure-files' : state.config.storageBackend)),
+      }, state.intake);
+      if (l3Err) {
+        l3Err.textContent = '';
+        l3Err.classList.add('hidden');
+      }
+      if (dlBtn) dlBtn.disabled = false;
+      if (pill) pill.textContent = `${handoff.hostPlacement} (${handoff.deployerContract})`;
+      if (reasonEl) reasonEl.textContent = handoff.reason;
+      if (preview) preview.textContent = JSON.stringify(handoff, null, 2);
+
+      if (billingUl) {
+        clearEl(billingUl);
+        for (const b of handoff.billingDisclosures) {
+          billingUl.appendChild(makeEl('li', null, `[${b.area} | pricingStatus=${b.pricingStatus}] ${b.note}`));
+        }
+      }
+      if (teardownUl) {
+        clearEl(teardownUl);
+        for (const t of handoff.teardownDisclosures) {
+          teardownUl.appendChild(makeEl('li', null, `${t.item}: ${t.detail}`));
+        }
+      }
+      if (arcUl) {
+        clearEl(arcUl);
+        for (const s of handoff.arcOnboardingChecklist) {
+          arcUl.appendChild(makeEl('li', null, `[${s.plane}] ${s.step}`));
+        }
+      }
+      if (linksUl) {
+        clearEl(linksUl);
+        const allowed = new Set(Array.isArray(D.LEARN_LINKS) ? D.LEARN_LINKS : []);
+        for (const url of handoff.learnLinks) {
+          if (!allowed.has(url) || !String(url).startsWith('https://learn.microsoft.com/')) continue;
+          const li = makeEl('li');
+          const a = document.createElement('a');
+          a.setAttribute('href', url);
+          a.setAttribute('target', '_blank');
+          a.setAttribute('rel', 'noopener noreferrer');
+          a.textContent = url;
+          li.appendChild(a);
+          linksUl.appendChild(li);
+        }
+      }
+    } catch (err) {
+      if (l3Err) {
+        clearEl(l3Err);
+        l3Err.appendChild(makeEl('p', null, err.message));
+        l3Err.classList.remove('hidden');
+      }
+      if (dlBtn) dlBtn.disabled = true;
+      if (preview) preview.textContent = `Blocked: ${err.message}`;
+    }
+  }
+
   function syncMatrixControls() {
+    if ($('cfg-host-placement')) $('cfg-host-placement').value = state.config.hostPlacement || 'azure';
+    if ($('dl-cli-config')) $('dl-cli-config').disabled = isByoPlacement();
+    renderByoHandoff();
     const path = state.config.path;
     const mat = D.PATH_MATRIX[path];
     const cloudSel = $('cfg-cloud');
@@ -385,7 +572,25 @@
   }
 
   function renderCost() {
-    const est = getEstimate();
+    const cafErrEl = $('caf-config-error');
+    const gate = $('spend-gate-status');
+    const tbody = $('cost-rows');
+    const warnBox = $('cost-warnings');
+    let est;
+    try {
+      est = getEstimate();
+      if (cafErrEl) cafErrEl.textContent = '';
+    } catch (err) {
+      if (cafErrEl) cafErrEl.textContent = err.message;
+      clearEl(tbody);
+      clearEl(warnBox);
+      const box = makeEl('div', { class: 'callout danger' });
+      box.appendChild(makeEl('p', null, err.message));
+      warnBox.appendChild(box);
+      gate.textContent = `Blocked: ${err.message}`;
+      return;
+    }
+
     const pill = $('cost-snapshot-pill');
     pill.textContent = est.staleWarning ? `Snapshot stale (${est.ageDays}d old)` : `Snapshot ${est.pricedAtUtc.slice(0, 10)} (${est.ageDays}d old)`;
     pill.className = est.staleWarning ? 'pill warn-pill' : 'pill good';
@@ -399,7 +604,6 @@
     $('cost-total').textContent = `$${est.totalCeilingUsd.toFixed(2)}`;
     $('cost-disclaimer').textContent = est.disclaimer;
 
-    const tbody = $('cost-rows');
     clearEl(tbody);
     for (const line of est.lines) {
       const tr = makeEl('tr');
@@ -440,7 +644,6 @@
       tbody.appendChild(tr);
     }
 
-    const warnBox = $('cost-warnings');
     clearEl(warnBox);
     for (const w of est.warnings) {
       const box = makeEl('div', { class: 'callout caution' });
@@ -448,7 +651,6 @@
       warnBox.appendChild(box);
     }
 
-    const gate = $('spend-gate-status');
     if (est.unresolvedUnknowns.length > 0) {
       gate.textContent = `Blocked: enter a defensible USD/mo ceiling for ${est.unresolvedUnknowns.join(', ')} to unlock Steps 3–5.`;
     } else if (!state.config.informedConsentChecked) {
@@ -461,7 +663,16 @@
   }
 
   function renderCommands() {
-    const cfg = buildCoreConfig();
+    let cfg;
+    try {
+      cfg = buildCoreConfig();
+    } catch (err) {
+      const msg = `Fix configuration to generate command: ${err.message}`;
+      ['cmd-preflight', 'cmd-resume-3', 'cmd-resume-4', 'cmd-resume-5', 'cmd-networking', 'cmd-shared', 'cmd-hostpool', 'cmd-teardown'].forEach((id) => {
+        if ($(id)) $(id).textContent = msg;
+      });
+      return;
+    }
     const readyIds = hasValidSubAndTenant();
     const cmdOpts = (whatIf, localParamFile) => ({
       sha40: cfg.federalAvdRef,
@@ -570,9 +781,9 @@
   }
 
   function renderHandoff() {
-    const cfg = buildCoreConfig();
-    const ctx = buildRedactionContext();
     try {
+      const cfg = buildCoreConfig();
+      const ctx = buildRedactionContext();
       const handoff = D.buildHandoffExport(cfg, state.outputs, state.config.exportMode, ctx);
       $('handoff-preview').textContent = JSON.stringify(handoff, null, 2);
       $('handoff-status').textContent = handoff.exportMode === 'local-attach'
@@ -595,7 +806,23 @@
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    return { known, prefixes, extraTerms };
+    let namingConvention;
+    let resourceGroupOverrides;
+    let tags;
+    try {
+      const cfg = buildCoreConfig();
+      namingConvention = cfg.namingConvention;
+      resourceGroupOverrides = cfg.resourceGroupOverrides;
+      tags = cfg.tags;
+    } catch (e) {
+      const nc = {};
+      if (c.cafWorkload && c.cafWorkload.trim()) nc.workload = c.cafWorkload.trim();
+      if (c.cafEnv && c.cafEnv.trim()) nc.environment = c.cafEnv.trim();
+      if (Object.keys(nc).length > 0) namingConvention = nc;
+      try { tags = parseKeyValueMap(c.cafTagsText, 'tags') || undefined; } catch (ignore) { /* ignore */ }
+      try { resourceGroupOverrides = parseKeyValueMap(c.cafRgOverridesText, 'resourceGroupOverrides') || undefined; } catch (ignore) { /* ignore */ }
+    }
+    return { known, prefixes, extraTerms, namingConvention, resourceGroupOverrides, tags };
   }
 
   function renderReply(elId, res) {
@@ -660,7 +887,13 @@
     if (res.ok) {
       state.stageStates[stageKey] = res.state;
       mergeOutputs(res.state.outputs);
-      if (stageKey === 'predeploy' && res.state.status === 'ready' && getEstimate().canProceed) {
+      let estimateCanProceed = false;
+      try {
+        estimateCanProceed = getEstimate().canProceed;
+      } catch (err) {
+        estimateCanProceed = false;
+      }
+      if (stageKey === 'predeploy' && res.state.status === 'ready' && estimateCanProceed) {
         state.maxReached = Math.max(state.maxReached, 5);
       }
       if (res.state.status === 'succeeded') {
@@ -672,6 +905,16 @@
 
   function downloadJson(filename, obj) {
     const blob = new Blob([JSON.stringify(obj, null, 2) + '\n'], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = makeEl('a', { href: url, download: filename });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function downloadText(filename, text, mime) {
+    const blob = new Blob([text], { type: mime || 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = makeEl('a', { href: url, download: filename });
     document.body.appendChild(a);
@@ -706,6 +949,7 @@
 
   function syncFormFromState() {
     const c = state.config;
+    if ($('cfg-host-placement')) $('cfg-host-placement').value = c.hostPlacement || 'azure';
     const radio = document.querySelector(`input[name="deploy-path"][value="${c.path}"]`);
     if (radio) radio.checked = true;
     $('cfg-cloud').value = c.cloud;
@@ -753,6 +997,17 @@
     $('s5-whatif').checked = c.whatIf5;
     $('cfg-consent').checked = c.informedConsentChecked;
     $('cfg-headless-device').checked = state.headlessDeviceCode;
+    if ($('cfg-caf-workload')) $('cfg-caf-workload').value = c.cafWorkload;
+    if ($('cfg-caf-env')) $('cfg-caf-env').value = c.cafEnv;
+    if ($('cfg-caf-delimiter')) $('cfg-caf-delimiter').value = c.cafDelimiter;
+    if ($('cfg-caf-req-tags')) $('cfg-caf-req-tags').value = c.cafRequiredTagKeysText;
+    if ($('cfg-caf-tags')) $('cfg-caf-tags').value = c.cafTagsText;
+    if ($('cfg-rg-overrides')) $('cfg-rg-overrides').value = c.cafRgOverridesText;
+    if ($('cfg-mon-sub')) $('cfg-mon-sub').value = c.monitoringSubscriptionId;
+    if ($('cfg-dns-sub')) $('cfg-dns-sub').value = c.privateDnsZonesSubscriptionId;
+    if ($('cfg-ro-subs')) $('cfg-ro-subs').value = c.readOnlyPlatformSubscriptionsText;
+    if ($('cfg-audit-retention')) $('cfg-audit-retention').value = c.auditRetentionDays === '' ? '' : String(c.auditRetentionDays);
+    if ($('cfg-ingestion-gb')) $('cfg-ingestion-gb').value = c.estimatedMonthlyIngestionGb === '' ? '' : String(c.estimatedMonthlyIngestionGb);
 
     const rKey = ENGINE.runin.platformKey(state.runIn);
     const runInRadio = document.querySelector(`input[name="runin"][value="${rKey}"]`);
@@ -1045,6 +1300,11 @@
         const text = await file.text();
         const hints = D.parseIntake(text);
         state.intake = hints;
+        if (hints.hostPlacement) state.config.hostPlacement = hints.hostPlacement;
+        else state.config.hostPlacement = 'azure';
+        if (hints.connectivity) state.config.connectivity = hints.connectivity;
+        else state.config.connectivity = 'connected';
+        if (hints.profileStorageType) state.config.profileStorageType = hints.profileStorageType;
         if (hints.cloud) state.config.cloud = hints.cloud;
         if (hints.path) state.config.path = hints.path;
         if (hints.identitySolution) state.config.identitySolution = hints.identitySolution;
@@ -1079,13 +1339,135 @@
     $('intake-file').addEventListener('change', (e) => {
       const f = e.target.files && e.target.files[0];
       e.target.value = '';
-      handleIntakeFile(f);
+      return handleIntakeFile(f);
     });
     $('intake-clear').addEventListener('click', () => {
       state.intake = null;
       $('intake-file-name').textContent = '';
       $('intake-preview').classList.add('hidden');
     });
+
+    // Step 0 C37 CAF bindings (in-memory only)
+    const renderCafPreview = (merged) => {
+      const kv = $('caf-kv');
+      if (!kv) return;
+      clearEl(kv);
+      const ctx = {
+        namingConvention: merged.namingConvention,
+        resourceGroupOverrides: merged.resourceGroupOverrides,
+        tags: merged.tags,
+      };
+      const maskVal = (v) => D.redactForPublicReport(String(v), ctx).text;
+      const rows = [
+        ['Org binding', state.cafOrgBinding ? maskVal(state.cafOrgBinding.profileName || 'loaded') : '(none)'],
+        ['Stamp binding', state.cafStampBinding ? maskVal(state.cafStampBinding.profileName || 'loaded') : '(none)'],
+        ['Naming components', merged.namingConvention && merged.namingConvention.components ? merged.namingConvention.components.join(', ') : '(default)'],
+        ['Required tag keys', String((merged.requiredTagKeys || []).length)],
+        ['Tag entries', String(merged.tags ? Object.keys(merged.tags).length : 0)],
+        ['RG overrides', String(merged.resourceGroupOverrides ? Object.keys(merged.resourceGroupOverrides).length : 0)],
+        ['Read-only platform subs', String((merged.readOnlyPlatformSubscriptions || []).length)],
+      ];
+      for (const [k, v] of rows) {
+        const box = makeEl('div', { class: 'kv-item' });
+        box.appendChild(makeEl('span', { class: 'k' }, k));
+        box.appendChild(makeEl('span', { class: 'v' }, v));
+        kv.appendChild(box);
+      }
+      if ($('caf-preview')) $('caf-preview').classList.toggle('hidden', !state.cafOrgBinding && !state.cafStampBinding);
+    };
+
+    const handleCafFile = async (file, expectedLayer, nameElId) => {
+      if ($('caf-error')) $('caf-error').textContent = '';
+      if (!file) return;
+      try {
+        const parsed = D.parseCafBinding(await file.text());
+        if (parsed.layer !== expectedLayer) {
+          throw new Error(`Expected layer="${expectedLayer}" in this slot, got "${parsed.layer}".`);
+        }
+        const nextOrg = expectedLayer === 'org' ? parsed : state.cafOrgBinding;
+        const nextStamp = expectedLayer === 'stamp' ? parsed : state.cafStampBinding;
+        const merged = D.mergeCafBindings(nextOrg, nextStamp, {
+          isLab: state.config.isLab,
+          approvedSubscriptions: getApprovedSubscriptions(),
+          deployFSLogixStorage: state.config.deployFSLogixStorage,
+          storageBackend: state.config.storageBackend,
+          location: state.config.location,
+        });
+        state.cafOrgBinding = nextOrg;
+        state.cafStampBinding = nextStamp;
+
+        if (merged.tenantId) state.config.tenantId = merged.tenantId;
+        if (Array.isArray(merged.approvedSubscriptions) && merged.approvedSubscriptions.length > 0) {
+          state.config.approvedSubscriptionsText = merged.approvedSubscriptions.join(', ');
+        }
+        if (merged.targetSubscriptionId) state.config.subscriptionId = merged.targetSubscriptionId;
+        if (merged.identifier) state.config.identifier = merged.identifier;
+        if (merged.virtualMachineNamePrefix) state.config.virtualMachineNamePrefix = merged.virtualMachineNamePrefix;
+        if (merged.existingVnetResourceId) {
+          state.config.vnetMode = 'existing';
+          state.config.existingVnetResourceId = merged.existingVnetResourceId;
+        }
+        if (merged.existingSubnetResourceId) {
+          state.config.vnetMode = 'existing';
+          state.config.virtualMachineSubnetResourceId = merged.existingSubnetResourceId;
+        }
+        if (merged.namingConvention) {
+          state.config.cafWorkload = merged.namingConvention.workload || '';
+          state.config.cafEnv = merged.namingConvention.environment || '';
+          state.config.cafDelimiter = merged.namingConvention.delimiter !== undefined ? merged.namingConvention.delimiter : '__unset__';
+        }
+        state.config.cafRequiredTagKeysText = Array.isArray(merged.requiredTagKeys) ? merged.requiredTagKeys.join(', ') : '';
+        state.config.cafTagsText = merged.tags ? Object.entries(merged.tags).map(([k, v]) => `${k}=${v}`).join('\n') : '';
+        state.config.cafRgOverridesText = merged.resourceGroupOverrides ? Object.entries(merged.resourceGroupOverrides).map(([k, v]) => `${k}=${v}`).join('\n') : '';
+        state.config.monitoringSubscriptionId = merged.monitoringSubscriptionId || '';
+        state.config.privateDnsZonesSubscriptionId = merged.privateDnsZonesSubscriptionId || '';
+        state.config.readOnlyPlatformSubscriptionsText = Array.isArray(merged.readOnlyPlatformSubscriptions) ? merged.readOnlyPlatformSubscriptions.join(', ') : '';
+
+        if ($(nameElId)) $(nameElId).textContent = `${file.name} (${file.size} bytes)`;
+        renderCafPreview(merged);
+        syncFormFromState();
+        renderAll();
+      } catch (err) {
+        if ($('caf-error')) $('caf-error').textContent = `Rejected CAF binding: ${err.message}`;
+      }
+    };
+
+    if ($('caf-org-file')) {
+      $('caf-org-file').addEventListener('change', (e) => {
+        const f = e.target.files && e.target.files[0];
+        e.target.value = '';
+        return handleCafFile(f, 'org', 'caf-org-file-name');
+      });
+    }
+    if ($('caf-stamp-file')) {
+      $('caf-stamp-file').addEventListener('change', (e) => {
+        const f = e.target.files && e.target.files[0];
+        e.target.value = '';
+        return handleCafFile(f, 'stamp', 'caf-stamp-file-name');
+      });
+    }
+    if ($('caf-clear')) {
+      $('caf-clear').addEventListener('click', () => {
+        state.cafOrgBinding = null;
+        state.cafStampBinding = null;
+        if ($('caf-org-file-name')) $('caf-org-file-name').textContent = '';
+        if ($('caf-stamp-file-name')) $('caf-stamp-file-name').textContent = '';
+        if ($('caf-error')) $('caf-error').textContent = '';
+        if ($('caf-kv')) clearEl($('caf-kv'));
+        if ($('caf-preview')) $('caf-preview').classList.add('hidden');
+        state.config.cafWorkload = '';
+        state.config.cafEnv = '';
+        state.config.cafDelimiter = '__unset__';
+        state.config.cafRequiredTagKeysText = '';
+        state.config.cafTagsText = '';
+        state.config.cafRgOverridesText = '';
+        state.config.monitoringSubscriptionId = '';
+        state.config.privateDnsZonesSubscriptionId = '';
+        state.config.readOnlyPlatformSubscriptionsText = '';
+        syncFormFromState();
+        renderAll();
+      });
+    }
 
     // Step 1 bindings
     document.querySelectorAll('input[name="deploy-path"]').forEach((r) => {
@@ -1111,6 +1493,7 @@
         renderAll();
       });
     };
+    bindField('cfg-host-placement', 'hostPlacement');
     bindField('cfg-cloud', 'cloud');
     bindField('cfg-identity', 'identitySolution');
     bindField('cfg-vnet-mode', 'vnetMode');
@@ -1155,6 +1538,17 @@
     bindField('s4-whatif', 'whatIf4', true);
     bindField('s5-whatif', 'whatIf5', true);
     bindField('cfg-consent', 'informedConsentChecked', true);
+    bindField('cfg-caf-workload', 'cafWorkload');
+    bindField('cfg-caf-env', 'cafEnv');
+    bindField('cfg-caf-delimiter', 'cafDelimiter');
+    bindField('cfg-caf-req-tags', 'cafRequiredTagKeysText');
+    bindField('cfg-caf-tags', 'cafTagsText');
+    bindField('cfg-rg-overrides', 'cafRgOverridesText');
+    bindField('cfg-mon-sub', 'monitoringSubscriptionId');
+    bindField('cfg-dns-sub', 'privateDnsZonesSubscriptionId');
+    bindField('cfg-ro-subs', 'readOnlyPlatformSubscriptionsText');
+    bindField('cfg-audit-retention', 'auditRetentionDays');
+    bindField('cfg-ingestion-gb', 'estimatedMonthlyIngestionGb');
 
     // Paste parsing actions
     $('parse-preflight').addEventListener('click', () => handlePaste('paste-preflight', 'reply-preflight', 'predeploy'));
@@ -1164,18 +1558,79 @@
     $('parse-hostpool').addEventListener('click', () => handlePaste('paste-hostpool', 'reply-hostpool', 'deploy'));
     $('parse-cleanup').addEventListener('click', () => handlePaste('paste-cleanup', 'reply-cleanup', 'cleanup'));
 
-    // CLI config export (deploy-config/v1)
+    // CLI config export (deploy-config/v2)
     if ($('dl-cli-config')) {
       $('dl-cli-config').addEventListener('click', () => {
         try {
           const cliCfg = D.buildDeployConfig(buildCoreConfig());
           downloadJson('deploy-config.json', cliCfg);
-          $('cli-config-status').textContent = 'Exported deploy-config.json (deploy-config/v1).';
+          $('cli-config-status').textContent = 'Exported deploy-config.json (deploy-config/v2).';
         } catch (err) {
           $('cli-config-status').textContent = `Export blocked: ${err.message}`;
         }
       });
     }
+    if ($('dl-byo-handoff')) {
+      $('dl-byo-handoff').addEventListener('click', () => {
+        try {
+          const handoff = D.buildByoDeployerHandoff({
+            hostPlacement: state.config.hostPlacement,
+            cloud: state.config.cloud,
+            connectivity: state.config.connectivity,
+            profileStorageType: state.config.profileStorageType || (state.config.storageBackend === 'azurefiles' ? 'azure-files' : (state.config.storageBackend === 'azureFiles' ? 'azure-files' : state.config.storageBackend)),
+          }, state.intake);
+          downloadJson('byo-deployer-handoff.json', handoff);
+          if ($('byo-handoff-status')) $('byo-handoff-status').textContent = 'Exported byo-deployer-handoff.json (byo-deployer-handoff/v1).';
+        } catch (err) {
+          if ($('byo-handoff-status')) $('byo-handoff-status').textContent = `Export blocked: ${err.message}`;
+        }
+      });
+    }
+
+    // Wave 1 (ADR 0072) stakeholder & deployment artifact downloads
+    const syncWave1MethodButtons = () => {
+      const dm = $('cfg-deploy-method') ? $('cfg-deploy-method').value : 'interactive';
+      const showOidc = dm === 'github-actions-oidc';
+      if ($('dl-oidc-workflow')) $('dl-oidc-workflow').classList.toggle('hidden', !showOidc);
+      if ($('dl-oidc-checklist')) $('dl-oidc-checklist').classList.toggle('hidden', !showOidc);
+    };
+    if ($('cfg-deploy-method')) {
+      $('cfg-deploy-method').addEventListener('change', syncWave1MethodButtons);
+      syncWave1MethodButtons();
+    }
+    const buildWave1Cfg = () => {
+      const cfg = buildCoreConfig();
+      const vnetCidr = $('cfg-vnet-cidr') ? $('cfg-vnet-cidr').value.trim() : '';
+      const snetCidr = $('cfg-existing-subnet-cidr') ? $('cfg-existing-subnet-cidr').value.trim() : '';
+      const hubId = $('cfg-hub-vnet-id') ? $('cfg-hub-vnet-id').value.trim() : '';
+      const expHrs = $('cfg-expected-hrs') ? $('cfg-expected-hrs').value.trim() : '';
+      if (vnetCidr) cfg.vnetAddressPrefix = vnetCidr;
+      if (snetCidr) cfg.existingSubnetPrefix = snetCidr;
+      if (hubId) cfg.hubVnetResourceId = hubId;
+      if (expHrs) cfg.expectedMonthlyActiveHoursPerHost = Number(expHrs);
+      if ($('cfg-disk-sku') && $('cfg-disk-sku').value) cfg.diskSku = $('cfg-disk-sku').value;
+      if ($('cfg-sub-topology') && $('cfg-sub-topology').value) cfg.subscriptionTopology = $('cfg-sub-topology').value;
+      if ($('cfg-deploy-method') && $('cfg-deploy-method').value) cfg.deploymentMethod = $('cfg-deploy-method').value;
+      return cfg;
+    };
+    const wireWave1Dl = (id, fn) => {
+      const btn = $(id);
+      if (!btn) return;
+      btn.addEventListener('click', () => {
+        try {
+          fn(buildWave1Cfg());
+          if ($('wave1-export-status')) $('wave1-export-status').textContent = `Downloaded ${btn.textContent.trim()}.`;
+        } catch (err) {
+          if ($('wave1-export-status')) $('wave1-export-status').textContent = `Export blocked: ${err.message}`;
+        }
+      });
+    };
+    wireWave1Dl('dl-exec-summary', (cfg) => downloadText('EXECUTIVE-SUMMARY.md', D.buildExecutiveSummaryMarkdown(cfg, DATA.retailPrices, null), 'text/markdown;charset=utf-8'));
+    wireWave1Dl('dl-cost-comparison', (cfg) => downloadText('cost-comparison.json', D.buildCostComparisonJson(cfg, DATA.retailPrices), 'application/json;charset=utf-8'));
+    wireWave1Dl('dl-pricing-csv', (cfg) => downloadText('azure-pricing-calculator-inputs.csv', D.buildPricingCalculatorCsv(cfg, D.buildCostComparison(cfg, DATA.retailPrices)), 'text/csv;charset=utf-8'));
+    wireWave1Dl('dl-deployment-guide', (cfg) => downloadText('DEPLOYMENT-GUIDE.md', D.buildDeploymentGuideMarkdown(cfg, DATA.retailPrices), 'text/markdown;charset=utf-8'));
+    wireWave1Dl('dl-oidc-workflow', (cfg) => downloadText('deploy-federalavd.yml', D.buildDeployWorkflowYaml(cfg), 'text/yaml;charset=utf-8'));
+    wireWave1Dl('dl-oidc-checklist', () => downloadText('OIDC-BOOTSTRAP-CHECKLIST.md', D.buildOidcBootstrapChecklist(), 'text/markdown;charset=utf-8'));
 
     // Parameter & handoff downloads
     $('dl-params-networking').addEventListener('click', () => {
@@ -1241,16 +1696,91 @@
       }
     });
 
-    // Wipe sensitive form fields and in-memory outputs on pagehide so bfcache/restore never retains IDs.
-    window.addEventListener('pagehide', () => {
-      ['cfg-sub', 'cfg-tenant', 'cfg-approved-subs', 'cfg-existing-vnet', 'cfg-subnet-id', 'cfg-nva-ip', 'cfg-appgroups', 'paste-preflight', 'paste-networking', 'paste-shared', 'paste-hostpool', 'paste-cleanup'].forEach((id) => {
+    // Wipe ALL sensitive/CAF form fields, file inputs, status previews, and in-memory state on pagehide (best-effort for bfcache/restore).
+    const wipeTransientState = () => {
+      [
+        'cfg-sub', 'cfg-tenant', 'cfg-approved-subs', 'cfg-existing-vnet', 'cfg-subnet-id',
+        'cfg-nva-ip', 'cfg-appgroups', 'cfg-kv-name', 'cfg-kv-admin-user', 'cfg-kv-admin-pass',
+        'cfg-identifier', 'cfg-vmprefix', 'cfg-runid',
+        'cfg-caf-workload', 'cfg-caf-env', 'cfg-caf-req-tags', 'cfg-caf-tags', 'cfg-rg-overrides',
+        'cfg-mon-sub', 'cfg-dns-sub', 'cfg-ro-subs', 'cfg-audit-retention', 'cfg-ingestion-gb',
+        'paste-preflight', 'paste-networking', 'paste-shared', 'paste-hostpool', 'paste-cleanup',
+        'report-desc', 'report-terms', 'report-preview',
+      ].forEach((id) => {
+        const el = $(id);
+        if (!el) return;
+        if ('value' in el) el.value = '';
+        else el.textContent = '';
+      });
+      if ($('cfg-caf-delimiter')) $('cfg-caf-delimiter').value = '__unset__';
+      if ($('cfg-host-placement')) $('cfg-host-placement').value = 'azure';
+      ['intake-file', 'state-load-file', 'caf-org-file', 'caf-stamp-file'].forEach((id) => {
         const el = $(id);
         if (el) el.value = '';
       });
+      [
+        'intake-file-name', 'intake-error', 'caf-org-file-name', 'caf-stamp-file-name',
+        'caf-error', 'caf-config-error', 'state-status', 'handoff-status', 'handoff-preview',
+        'byo-handoff-status', 'byo-handoff-preview', 'byo-l3-error',
+        'cli-config-status', 'report-status', 'report-warnings',
+      ].forEach((id) => {
+        const el = $(id);
+        if (el) el.textContent = '';
+      });
+      ['intake-kv', 'caf-kv', 'teardown-inventory', 'byo-billing-list', 'byo-teardown-list', 'byo-arc-checklist', 'byo-learn-links', 'reply-preflight', 'reply-networking', 'reply-shared', 'reply-hostpool', 'reply-cleanup'].forEach((id) => {
+        const el = $(id);
+        if (el) clearEl(el);
+      });
+      ['intake-preview', 'caf-preview', 'byo-handoff-panel', 'byo-l3-error', 'reply-preflight', 'reply-networking', 'reply-shared', 'reply-hostpool', 'reply-cleanup'].forEach((id) => {
+        const el = $(id);
+        if (el) el.classList.add('hidden');
+      });
+      ['cmd-preflight', 'cmd-resume-3', 'cmd-resume-4', 'cmd-resume-5', 'cmd-networking', 'cmd-shared', 'cmd-hostpool', 'cmd-teardown'].forEach((id) => {
+        const el = $(id);
+        if (el) el.textContent = '';
+      });
+
+      state.intake = null;
+      state.cafOrgBinding = null;
+      state.cafStampBinding = null;
       state.outputs = D.normalizeOutputs({});
+      state.stageStates = { predeploy: null, networking: null, sharedServices: null, deploy: null, cleanup: null };
+      state.unknownCeilings = {};
+      state.config.hostPlacement = 'azure';
+      state.config.connectivity = 'connected';
+      state.config.profileStorageType = '';
       state.config.subscriptionId = '';
       state.config.tenantId = '';
       state.config.approvedSubscriptionsText = '';
+      state.config.existingVnetResourceId = '';
+      state.config.virtualMachineSubnetResourceId = '';
+      state.config.nvaIpAddress = '';
+      state.config.appGroupSecurityGroupsText = '';
+      state.config.keyVaultName = '';
+      state.config.kvAdminUserSecret = '';
+      state.config.kvAdminPassSecret = '';
+      state.config.identifier = 'avdlab';
+      state.config.virtualMachineNamePrefix = 'avdl';
+      state.config.labRunId = 'lab-001';
+      state.config.cafWorkload = '';
+      state.config.cafEnv = '';
+      state.config.cafDelimiter = '__unset__';
+      state.config.cafRequiredTagKeysText = '';
+      state.config.cafTagsText = '';
+      state.config.cafRgOverridesText = '';
+      state.config.monitoringSubscriptionId = '';
+      state.config.privateDnsZonesSubscriptionId = '';
+      state.config.readOnlyPlatformSubscriptionsText = '';
+      state.config.auditRetentionDays = '';
+      state.config.estimatedMonthlyIngestionGb = '';
+    };
+
+    window.addEventListener('pagehide', wipeTransientState);
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) {
+        syncFormFromState();
+        renderAll();
+      }
     });
 
     // Legacy portal reference sanity

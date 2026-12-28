@@ -942,6 +942,119 @@
     return sha256PureHex(bytes);
   }
 
+  const NA_REASONS = ['waived', 'substituted-third-party', 'satisfied-by-alternate', 'not-applicable-declared', 'not-applicable-structural'];
+  const NA_REASON_LABELS = {
+    'waived': 'Waived',
+    'not-applicable-declared': 'N/A (attested)',
+    'substituted-third-party': 'Substituted (3rd party)',
+    'satisfied-by-alternate': 'Satisfied (alternate)',
+    'not-applicable-structural': 'N/A (structural)'
+  };
+  const INPUT_PROVENANCES = ['observed', 'declared-confirmed', 'declared-prior', 'mixed'];
+  const PROVENANCE_LABELS = {
+    'observed': 'observed',
+    'declared-confirmed': 'confirmed',
+    'declared-prior': 'prior',
+    'mixed': 'mixed'
+  };
+
+  function sanitizeInterrogation(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const out = {};
+    for (const k of ['ruleSetSha256', 'designFingerprint', 'status', 'costGuardOutcome', 'interrogatedUtc']) {
+      if (typeof raw[k] === 'string' && raw[k].length) out[k] = maskSensitiveText(raw[k], { preserveHashes: true });
+    }
+    if (Array.isArray(raw.unsupportedReasons)) {
+      out.unsupportedReasons = raw.unsupportedReasons
+        .filter((x) => typeof x === 'string' && x.length)
+        .map((x) => maskSensitiveText(x, { preserveHashes: true }));
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  function summarizeDesignAnalysis(assessment) {
+    const a = assessment && typeof assessment === 'object' ? assessment : null;
+    const emptyNa = { total: 0, waived: 0, attested: 0, substituted: 0, structural: 0, other: 0 };
+    if (!a) {
+      return { hasData: false, isMixed: false, presetLabel: '', presetDistribution: {}, provisional: false, scopeDigest: '', interrogation: null, scopes: [], constraintResults: [], naBreakdown: emptyNa };
+    }
+    const rawScopes = Array.isArray(a.designScopes) ? a.designScopes : [];
+    const kindOrder = { est: 0, sub: 1, hp: 2 };
+    const scopes = rawScopes.slice().sort((x, y) => {
+      const kx = Object.hasOwn(kindOrder, x.scopeKind) ? kindOrder[x.scopeKind] : 9;
+      const ky = Object.hasOwn(kindOrder, y.scopeKind) ? kindOrder[y.scopeKind] : 9;
+      if (kx !== ky) return kx - ky;
+      return String(x.scopeId || '').localeCompare(String(y.scopeId || ''));
+    }).map((s) => {
+      const item = {
+        scopeId: String(s.scopeId || ''),
+        scopeKind: String(s.scopeKind || ''),
+        presetLabel: typeof s.presetLabel === 'string' ? s.presetLabel : (typeof s.preset === 'string' ? s.preset : ''),
+        isolationClass: typeof s.isolationClass === 'string' ? s.isolationClass : '',
+        availabilityClass: typeof s.availabilityClass === 'string' ? s.availabilityClass : '',
+        provisional: Boolean(s.provisional || (s.earE5 && s.earE5.provisional))
+      };
+      if (s.fixedOverheadRatio && typeof s.fixedOverheadRatio === 'object' && !Array.isArray(s.fixedOverheadRatio)) {
+        item.fixedOverheadRatio = {
+          ratio: typeof s.fixedOverheadRatio.ratio === 'number' && Number.isFinite(s.fixedOverheadRatio.ratio) ? s.fixedOverheadRatio.ratio : null,
+          idleMonthlyUsd: typeof s.fixedOverheadRatio.idleMonthlyUsd === 'number' && Number.isFinite(s.fixedOverheadRatio.idleMonthlyUsd) ? s.fixedOverheadRatio.idleMonthlyUsd : null,
+          standing: typeof s.fixedOverheadRatio.standing === 'string' ? s.fixedOverheadRatio.standing : 'prior'
+        };
+      }
+      if (s.earE5 && typeof s.earE5 === 'object' && !Array.isArray(s.earE5)) {
+        item.earE5 = {
+          score: typeof s.earE5.score === 'number' && Number.isFinite(s.earE5.score) ? s.earE5.score : null,
+          coverage: typeof s.earE5.coverage === 'number' && Number.isFinite(s.earE5.coverage) ? s.earE5.coverage : null,
+          active: Number.isInteger(s.earE5.active) ? s.earE5.active : null,
+          applicable: Number.isInteger(s.earE5.applicable) ? s.earE5.applicable : null,
+          notApplicable: Number.isInteger(s.earE5.notApplicable) ? s.earE5.notApplicable : null,
+          insufficient: Boolean(s.earE5.insufficient),
+          provisional: Boolean(s.earE5.provisional),
+          standing: typeof s.earE5.standing === 'string' ? s.earE5.standing : 'prior'
+        };
+      }
+      return item;
+    });
+    const presetDistribution = {};
+    for (const sc of scopes) {
+      if (sc.scopeKind === 'sub' && sc.presetLabel) {
+        presetDistribution[sc.presetLabel] = (presetDistribution[sc.presetLabel] || 0) + 1;
+      }
+    }
+    const distinctSubPresets = Object.keys(presetDistribution);
+    const track = a.designTrack && typeof a.designTrack === 'object' ? a.designTrack : null;
+    const estScope = scopes.find((s) => s.scopeKind === 'est') || null;
+    const trackPreset = track && typeof track.preset === 'string' ? track.preset : (track && typeof track.presetLabel === 'string' ? track.presetLabel : '');
+    const isMixed = trackPreset === 'mixed' || (estScope && estScope.presetLabel === 'mixed') || distinctSubPresets.length > 1;
+    const presetLabel = isMixed ? 'mixed' : (trackPreset || (estScope ? estScope.presetLabel : '') || (distinctSubPresets[0] || ''));
+    const constraintResults = Array.isArray(a.constraintResults) ? a.constraintResults : [];
+    const naBreakdown = { total: 0, waived: 0, attested: 0, substituted: 0, structural: 0, other: 0 };
+    for (const r of Array.isArray(a.results) ? a.results : []) {
+      if (!r || r.outcome !== 'not-applicable') continue;
+      naBreakdown.total++;
+      if (r.reason === 'waived') naBreakdown.waived++;
+      else if (r.reason === 'not-applicable-declared') naBreakdown.attested++;
+      else if (r.reason === 'substituted-third-party' || r.reason === 'satisfied-by-alternate') naBreakdown.substituted++;
+      else if (r.reason === 'not-applicable-structural') naBreakdown.structural++;
+      else naBreakdown.other++;
+    }
+    const scopeDigest = typeof a.assessmentScopeDigest === 'string' ? a.assessmentScopeDigest : (typeof a.trackFingerprint === 'string' ? a.trackFingerprint : '');
+    const interrogation = a.interrogation && typeof a.interrogation === 'object' && !Array.isArray(a.interrogation) ? a.interrogation : null;
+    const provisional = Boolean(a.provisional || scopes.some((s) => s.provisional));
+    const hasData = Boolean(scopes.length > 0 || constraintResults.length > 0 || track || scopeDigest || interrogation);
+    return { hasData, isMixed, presetLabel, presetDistribution, provisional, scopeDigest, interrogation, scopes, constraintResults, naBreakdown };
+  }
+
+  function shouldHideFindingRow(row, assessmentResult, hidePass) {
+    if (!hidePass || !row || row.disposition) return false;
+    if (row.outcome === 'pass') return true;
+    if (row.outcome === 'not-applicable') {
+      const reason = assessmentResult && typeof assessmentResult.reason === 'string' ? assessmentResult.reason : '';
+      return !(reason === 'waived' || reason === 'not-applicable-declared');
+    }
+    return false;
+  }
+
   // The parts of an avd-assessment/v1 or avd-assessment/v2 report the review needs, or why the text isn't one. C21 holds no names,
   // so the page may keep this summary.
   function parseAssessment(text) {
@@ -961,12 +1074,17 @@
       if (!r || typeof r !== 'object' || !CHECK_RE.test(r.check || '') || !OUTCOMES.includes(r.outcome)) return { assessment: null, error: 'A result has a check ID or an outcome this page doesn\'t know.' };
       const row = { check: r.check, outcome: r.outcome, subjects: Array.isArray(r.subjects) ? r.subjects.length : 0, facts: Array.isArray(r.facts) ? r.facts.filter((f) => typeof f === 'string').map((f) => maskSensitiveText(f, { preserveHashes: true })) : [] };
       if (typeof r.plane === 'string' && PLANES.includes(r.plane)) row.plane = r.plane;
+      if (typeof r.reason === 'string' && NA_REASONS.includes(r.reason)) row.reason = r.reason;
+      if (typeof r.inputProvenance === 'string' && INPUT_PROVENANCES.includes(r.inputProvenance)) row.inputProvenance = r.inputProvenance;
       results.push(row);
     }
     const counts = { gap: 0, warn: 0, unknown: 0, pass: 0 };
+    let naCount = 0;
     for (const r of results) {
-      if (counts[r.outcome] !== undefined) counts[r.outcome]++;
+      if (r.outcome === 'not-applicable') naCount++;
+      else if (counts[r.outcome] !== undefined) counts[r.outcome]++;
     }
+    if (naCount > 0) counts.notApplicable = naCount;
     const methodVersion = doc.method && Number.isInteger(doc.method.version) ? doc.method.version : 0;
     const out = { estate: estateVal, generatedUtc: utcVal, methodVersion, results, counts };
     if (doc.planes !== undefined) {
@@ -989,6 +1107,15 @@
     if (doc.constraintResults !== undefined) {
       if (!Array.isArray(doc.constraintResults) || doc.constraintResults.some((c) => !c || typeof c !== 'object' || Array.isArray(c) || !SCOPE_ID_RE.test(String(c.scopeId || '')) || typeof c.ruleId !== 'string')) return { assessment: null, error: 'The report constraintResults entries are malformed.' };
       out.constraintResults = doc.constraintResults;
+    }
+    if (doc.assessmentScopeDigest !== undefined) {
+      if (typeof doc.assessmentScopeDigest !== 'string' || !HASH_RE.test(doc.assessmentScopeDigest)) return { assessment: null, error: 'The report assessmentScopeDigest is malformed.' };
+      out.assessmentScopeDigest = doc.assessmentScopeDigest;
+    }
+    if (doc.interrogation !== undefined) {
+      if (!doc.interrogation || typeof doc.interrogation !== 'object' || Array.isArray(doc.interrogation)) return { assessment: null, error: 'The report interrogation summary is malformed.' };
+      const cleaned = sanitizeInterrogation(doc.interrogation);
+      if (cleaned) out.interrogation = cleaned;
     }
     if (typeof doc.trackFingerprint === 'string' && HASH_RE.test(doc.trackFingerprint)) out.trackFingerprint = doc.trackFingerprint;
     if (typeof doc.provisional === 'boolean') out.provisional = doc.provisional;
@@ -1525,8 +1652,8 @@
   const PORTAL_NOTES_KEYS = new Set(['residency', 'network', 'identity', 'hours', 'users', 'other']);
   const PORTAL_REVIEW_KEYS = new Set(['assessment', 'sha256', 'rows', 'notes', 'built', 'file', 'prior', 'reviewedOn', 'reviewSha']);
   const PORTAL_REVIEW_ROW_KEYS = new Set(['check', 'outcome', 'disposition', 'reason', 'plane', 'parentPlane', 'carriedForward', 'reviewBy']);
-  const PORTAL_ASSESSMENT_KEYS = new Set(['estate', 'generatedUtc', 'methodVersion', 'results', 'counts', 'planes', 'designTrack', 'designScopes', 'constraintResults', 'trackFingerprint', 'provisional']);
-  const PORTAL_ASSESSMENT_RES_KEYS = new Set(['check', 'outcome', 'subjects', 'facts', 'plane']);
+  const PORTAL_ASSESSMENT_KEYS = new Set(['estate', 'generatedUtc', 'methodVersion', 'results', 'counts', 'planes', 'designTrack', 'designScopes', 'constraintResults', 'assessmentScopeDigest', 'interrogation', 'trackFingerprint', 'provisional']);
+  const PORTAL_ASSESSMENT_RES_KEYS = new Set(['check', 'outcome', 'subjects', 'facts', 'plane', 'reason', 'inputProvenance']);
   const PORTAL_PLAN_KEYS = new Set(['built', 'plannedOn', 'key']);
   const PORTAL_ROOT_KEYS = new Set(['$schema', 'schemaVersion', 'exportedUtc', 'step', 'settings', 'collect', 'facts', 'analyze', 'answers', 'notes', 'intakeBuilt', 'review', 'plan']);
   const RAW_SECRET_KEY_RE = /^(?:raw)?paste|collectpaste|analyzepaste|secret|token|password|passwd|pwd|apikey|api_key|privatekey$/i;
@@ -1781,7 +1908,9 @@
     maskSensitiveText, parseSafeJson, assertSafeJsonStructure,
     setSource, repoWebUrl, psQuote, nameList, planeArg, collectCommand, analyzeCommand, readerCommand,
     regionList, buildIntake, intakeCommand, notesMarkdown,
-    REASONS, REASON_LABELS, sha256PureHex, sha256Hex, parseAssessment, checkTitle, startReview, buildReview, reviewCommand,
+    REASONS, REASON_LABELS, NA_REASONS, NA_REASON_LABELS, INPUT_PROVENANCES, PROVENANCE_LABELS,
+    summarizeDesignAnalysis, shouldHideFindingRow,
+    sha256PureHex, sha256Hex, parseAssessment, checkTitle, startReview, buildReview, reviewCommand,
     reviewText, titleOf, buildPlan, planMarkdown, planCommand, CODE_SHORT, skippedWhy,
     buildAsIsDiagramModel, buildAsIsMermaid, buildAsIsDrawio, buildAsIsSvg,
     reportOptions, buildReport, reportSummary,

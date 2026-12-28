@@ -54,10 +54,30 @@
           "hostCount": { "type": "integer", "minimum": 0 },
           "healthyCount": { "type": "integer", "minimum": 0 },
           "activeSessions": { "type": "integer", "minimum": 0 },
-          "status": { "type": "string", "enum": ["healthy", "degraded", "offline", "unknown"] }
+          "status": { "type": "string", "enum": ["healthy", "degraded", "offline", "unknown"] },
+          "hostPlacement": { "type": "string", "enum": ["azure", "azure-local", "avd-hybrid", "mixed"] }
         }
       }
     },
+    "azureLocal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "clusters",
+        "clustersRegistered23h2Plus",
+        "customLocations",
+        "vmInstances",
+        "connectedMachineAgentConnected"
+      ],
+      "properties": {
+        "clusters": { "type": "integer", "minimum": 0 },
+        "clustersRegistered23h2Plus": { "type": "integer", "minimum": 0 },
+        "customLocations": { "type": "integer", "minimum": 0 },
+        "vmInstances": { "type": "integer", "minimum": 0 },
+        "connectedMachineAgentConnected": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "hybridIdleSpendWarning": { "type": "boolean" },
     "poolCount": { "type": "integer", "minimum": 0 },
     "driftItems": {
       "type": "array",

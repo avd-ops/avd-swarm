@@ -385,17 +385,40 @@ class BuddyState:
                     }
                     for p in (self.estate_status.get("planes") or [])
                 ]
-                payload["poolSummaries"] = [
-                    {
+                pools_out = []
+                for hp in (self.estate_status.get("hostPools") or []):
+                    pool_entry: dict[str, Any] = {
                         "poolRef": str(hp.get("id", "hp-pooled-01")),
                         "hostCount": int(hp.get("hostsTotal", 0)),
                         "healthyCount": int(hp.get("hostsAvailable", 0)),
                         "activeSessions": int(hp.get("activeSessions", 0)),
                         "status": "healthy",
                     }
-                    for hp in (self.estate_status.get("hostPools") or [])
-                ]
+                    hp_placement = hp.get("hostPlacement")
+                    if hp_placement in ("azure", "azure-local", "avd-hybrid", "mixed"):
+                        pool_entry["hostPlacement"] = hp_placement
+                    pools_out.append(pool_entry)
+                payload["poolSummaries"] = pools_out
                 payload["poolCount"] = len(payload["poolSummaries"])
+                az_local = self.estate_status.get("azureLocal")
+                if isinstance(az_local, dict):
+                    payload["azureLocal"] = {
+                        k: max(0, int(az_local.get(k, 0) or 0))
+                        if not isinstance(az_local.get(k), bool)
+                        else 0
+                        for k in (
+                            "clusters",
+                            "clustersRegistered23h2Plus",
+                            "customLocations",
+                            "vmInstances",
+                            "connectedMachineAgentConnected",
+                        )
+                    }
+                has_hybrid_pool = any(p.get("hostPlacement") == "avd-hybrid" for p in pools_out)
+                if self.estate_status.get("hybridIdleSpendWarning") is True or has_hybrid_pool:
+                    payload["hybridIdleSpendWarning"] = True
+                elif self.estate_status.get("hybridIdleSpendWarning") is False:
+                    payload["hybridIdleSpendWarning"] = False
                 payload["activeL1Quarantines"] = [
                     {
                         "hostRef": "sh-pooled-05",
@@ -460,7 +483,10 @@ class BuddyState:
                     "vmCount": 2,
                 },
             )
-            return res["structuredContent"]
+            env = res["structuredContent"]
+            if isinstance(env, dict) and env.get("schemaVersion") == "byo-blueprint/v1":
+                self.mcp_core.schemas.validate_envelope(env)
+            return env
         if kind == "benchmark":
             res = self.mcp_core.call_tool(
                 "avd_benchmark_compare",
@@ -481,7 +507,10 @@ class BuddyState:
                     "budgetMaxPairs": 10,
                 },
             )
-            return res["structuredContent"]
+            env = res["structuredContent"]
+            if isinstance(env, dict) and env.get("schemaVersion") == "byo-blueprint/v1":
+                self.mcp_core.schemas.validate_envelope(env)
+            return env
         raise ValueError(f"Unknown artifact kind: {kind!r}")
 
     def _get_agent_token(self) -> str:

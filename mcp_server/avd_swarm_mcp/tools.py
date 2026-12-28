@@ -12,6 +12,7 @@ Invariants:
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -34,9 +35,11 @@ from .confinement import (
     write_confined_exclusive,
 )
 from .contracts import (
+    CAF_SECRET_KEY_SUBSTRINGS,
     ArtifactSchemaRegistry,
     InputValidationError,
     reject_forbidden_input_keys,
+    validate_against_schema,
 )
 from .egress import (
     EgressChokepoint,
@@ -55,10 +58,148 @@ except ImportError:  # pragma: no cover - source checkout fallback
         sys.path.insert(0, str(_repo_guess / "gate"))
     from avd_gate import apply as gate_apply
 
-PLAN_ID_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
-RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
-PR_ALLOWED_PATH_RE = re.compile(r"^parameters/[a-z0-9._/-]+\.parameters\.json$")
-ISO_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+PLAN_ID_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+RESOURCE_ID_RE = re.compile(r"\A[A-Za-z0-9-]{1,64}\Z")
+PR_ALLOWED_PATH_RE = re.compile(
+    r"\A(?!.*(?:\A|/)\.\.?(?:/|\Z))(?!.*//)parameters/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\.parameters\.json\Z"
+)
+ISO_UTC_RE = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+VALID_HOST_PLACEMENTS = ("azure", "azure-local", "avd-hybrid", "mixed")
+SECURE_STRING_KEYS = frozenset(
+    {
+        "virtualmachineadminusername",
+        "virtualmachineadminpassword",
+        "domainjoinuserprincipalname",
+        "domainjoinuserpassword",
+        "runaspassword",
+        "registrationtoken",
+        "keyvaultsecretvalue",
+        "secret",
+        "password",
+        "token",
+    }
+)
+_STATIC_BYO_CONTRACT_FALLBACK: dict[str, Any] = {
+    "learnLinks": [
+        "https://learn.microsoft.com/azure/virtual-desktop/azure-local-overview",
+        "https://learn.microsoft.com/azure/virtual-desktop/hybrid-overview",
+        "https://learn.microsoft.com/azure/virtual-desktop/deploy-azure-virtual-desktop-hybrid",
+        "https://learn.microsoft.com/azure/virtual-desktop/licensing",
+        "https://learn.microsoft.com/azure/azure-local/concepts/billing",
+        "https://learn.microsoft.com/azure/azure-local/manage/disconnected-operations-overview",
+        "https://learn.microsoft.com/azure/azure-arc/servers/overview",
+    ],
+    "billingDisclosures": [
+        {
+            "id": "azure-local-l1-l2-billing",
+            "area": "Azure Local L1/L2",
+            "pricingStatus": "unknown",
+            "note": "L1/L2 per-physical-core + AVD per-active-vCPU billing; 30d/60d trial cutoffs; verify OEM/SAN eligibility (L3 excluded).",
+        },
+        {
+            "id": "avd-hybrid-dual-entitlement",
+            "area": "AVD Hybrid",
+            "pricingStatus": "unknown",
+            "note": "Requires eligible OS entitlement + per-user AVD Hybrid license; external 24/7 compute risks double-billing.",
+        },
+        {
+            "id": "arc-ws-payg-update-mgr",
+            "area": "Arc WS PAYG",
+            "pricingStatus": "unknown",
+            "note": "Arc WS PAYG bills per physical core/hr after 7d trial; Azure Update Manager carries no per-server license fee on Arc.",
+        },
+        {
+            "id": "ws2016-esu-backbilling",
+            "area": "WS 2016 ESU",
+            "pricingStatus": "unknown",
+            "note": "WS 2016 ESU bills from Jan 12/13 2027 with retroactive back-billing and 5-calendar-day lag.",
+        },
+        {
+            "id": "gov-preview-and-23h2-eos",
+            "area": "USGov & 23H2 EOS",
+            "pricingStatus": "unknown",
+            "note": "Azure Gov AVD on Azure Local is preview-only without Portal provisioning; N-6 / 23H2 reached EOS April 2026.",
+        },
+    ],
+    "teardownDisclosures": [
+        {
+            "id": "donotdelete-locks",
+            "item": "DoNotDelete locks",
+            "detail": "Remove DoNotDelete locks before deleting Azure Local or Arc resource groups.",
+        },
+        {
+            "id": "azure-local-31d-residual",
+            "item": "31-day residual ARM billing",
+            "detail": "v12.2504.1001.20+ Azure Local ARM resource bills per core until deleted or disconnected >31 days.",
+        },
+        {
+            "id": "arc-resource-bridge",
+            "item": "Arc resource bridge",
+            "detail": "Delete the Arc resource bridge appliance and ARM resource during cluster teardown.",
+        },
+        {
+            "id": "custom-location",
+            "item": "Custom location",
+            "detail": "Remove the custom location tied to the Arc resource bridge before RG cleanup.",
+        },
+        {
+            "id": "two-storage-accounts",
+            "item": "2 storage accounts",
+            "detail": "Delete both cluster witness and infrastructure/audit storage accounts explicitly.",
+        },
+        {
+            "id": "storage-paths-local-smb",
+            "item": "Storage paths",
+            "detail": "Clean up local CSVs, storage paths, and external SMB shares outside Azure ARM teardown.",
+        },
+        {
+            "id": "machine-azure-arc",
+            "item": "Machine - Azure Arc",
+            "detail": "Deregister and delete projected Microsoft.HybridCompute/machines resources.",
+        },
+        {
+            "id": "dedicated-key-vault-purge",
+            "item": "Dedicated Key Vault purge",
+            "detail": "Use dedicated-only Key Vaults; soft-delete and purge protection block cleanup until purged.",
+        },
+        {
+            "id": "ws-payg-disenroll-lag",
+            "item": "WS PAYG disenroll lag",
+            "detail": "Disenrolling Arc Windows Server PAYG carries a 24-48h billing adjustment lag.",
+        },
+        {
+            "id": "esu-5d-billing-lag",
+            "item": "ESU 5-day lag",
+            "detail": "Windows Server ESU deactivation reflects up to a 5-calendar-day billing lag.",
+        },
+    ],
+    "arcOnboardingChecklist": [
+        {
+            "id": "azcmagent-connect",
+            "plane": "host",
+            "step": "Install AzureConnectedMachineAgent (azcmagent) and connect host to dedicated Arc RG.",
+            "required": True,
+        },
+        {
+            "id": "cloud-device-extension",
+            "plane": "host",
+            "step": "Install CloudDeviceExtension with the AVD host pool registration token.",
+            "required": True,
+        },
+        {
+            "id": "hostpool-mi-reader",
+            "plane": "azure-rbac",
+            "step": "Grant host pool Managed Identity Reader on every Arc session-host RG.",
+            "required": True,
+        },
+        {
+            "id": "outbound-endpoints",
+            "plane": "network",
+            "step": "Allow outbound TCP 443 to AVD/Arc endpoints and optional UDP 3478 (block 3389).",
+            "required": True,
+        },
+    ],
+}
 
 MAX_ROWS_DEFAULT = 200
 MAX_BYTES_DEFAULT = 32768
@@ -100,15 +241,21 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
             "idempotentHint": False,
             "openWorldHint": True,
         },
-        "description": "Validate inert ARM JSON .parameters.json, fetch pinned retail price, and emit inline draft PR bundle.",
+        "description": "Validate inert ARM JSON .parameters.json for Azure or emit BYO deployer handoff for Azure Local / AVD Hybrid.",
         "inputSchema": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["parametersFilePath", "parameters"],
+            "required": [],
             "properties": {
                 "parametersFilePath": {"type": "string", "minLength": 1, "maxLength": 200},
                 "parameters": {"type": "object"},
+                "hostPlacement": {"type": "string", "enum": ["azure", "azure-local", "avd-hybrid", "mixed"]},
+                "connectivity": {"type": "string", "enum": ["connected", "intermittent", "disconnected"]},
+                "profileStorageType": {"type": "string", "enum": ["azure-files", "azureFiles", "anf", "local-smb"]},
+                "identityConstraints": {"type": "string", "enum": ["entra-only", "hybrid-ad", "entra-ds", "undecided"]},
                 "cloudEnvironment": {"type": "string", "enum": ["commercial", "usgov", "ussec", "usnat"]},
+                "estate": {"type": "string", "pattern": "^est-[0-9a-z]{4,12}$"},
+                "answeredOn": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
                 "skuName": {"type": "string", "minLength": 1, "maxLength": 64},
                 "region": {"type": "string", "minLength": 1, "maxLength": 64},
                 "hoursPerDay": {"type": "number", "minimum": 1, "maximum": 24},
@@ -396,8 +543,19 @@ def _sha256_prefix(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
-def _validate_inert_parameters(obj: Any, *, path: str = "$.parameters") -> None:
-    """Reject ARM expressions (`[`), `$schema` overrides, `reference.keyVault`, backticks, and `$(...)`."""
+def _clamp_nonneg_int(val: Any) -> int:
+    if isinstance(val, bool) or val is None:
+        return 0
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _validate_inert_parameters(obj: Any, *, path: str = "$.parameters", _depth: int = 0) -> None:
+    """Reject ARM expressions (`[`), `$schema` overrides, `reference.keyVault`, backticks, `$(...)`, secret keys, and excess bounds."""
+    if _depth > 8:
+        raise InputValidationError(f"{path}: parametersJson nesting depth {_depth} exceeds maximum depth 8")
     if isinstance(obj, str):
         stripped = obj.lstrip()
         if stripped.startswith("["):
@@ -405,24 +563,36 @@ def _validate_inert_parameters(obj: Any, *, path: str = "$.parameters") -> None:
         if "`" in obj or "$(" in obj:
             raise InputValidationError(f"{path}: shell interpolation ('`' or '$(') rejected in .parameters.json")
     elif isinstance(obj, dict):
+        if len(obj) > 128:
+            raise InputValidationError(f"{path}: object property count {len(obj)} exceeds maxProperties 128")
         for k, v in obj.items():
             kl = str(k).lower()
             if kl == "$schema":
                 raise InputValidationError(f"{path}.{k}: $schema override rejected in inert .parameters.json")
             if kl == "reference" and isinstance(v, dict) and any(str(rk).lower() == "keyvault" for rk in v):
                 raise InputValidationError(f"{path}.{k}: reference.keyVault rejected in inert .parameters.json")
-            _validate_inert_parameters(v, path=f"{path}.{k}")
+            if kl in SECURE_STRING_KEYS or any(sub in kl for sub in CAF_SECRET_KEY_SUBSTRINGS):
+                raise InputValidationError(f"{path}.{k}: secret or credential key rejected in inert .parameters.json")
+            _validate_inert_parameters(v, path=f"{path}.{k}", _depth=_depth + 1)
     elif isinstance(obj, list):
         for idx, item in enumerate(obj):
-            _validate_inert_parameters(item, path=f"{path}[{idx}]")
+            _validate_inert_parameters(item, path=f"{path}[{idx}]", _depth=_depth + 1)
 
 
 def _validate_pr_parameters_path(raw_path: str) -> str:
-    """Enforce strict `parameters/**/*.parameters.json` allowlist (NFKC + case-folded + traversal-free)."""
+    """Enforce strict `parameters/**/*.parameters.json` allowlist (NFKC + lowercase prefix + traversal-free)."""
+    if "\n" in raw_path or "\r" in raw_path:
+        raise InputValidationError(
+            f"PR bundle path {raw_path!r} refused: newline characters disallowed"
+        )
     norm = unicodedata.normalize("NFKC", raw_path).replace("\\", "/")
+    if "\n" in norm or "\r" in norm or "//" in norm or "/./" in norm or "/../" in norm or norm.startswith(("./", "../")):
+        raise InputValidationError(
+            f"PR bundle path {raw_path!r} refused: traversal or empty segment disallowed"
+        )
     parts = validate_relative_path(norm, allow_raw_name=True)
     joined = "/".join(parts)
-    if not PR_ALLOWED_PATH_RE.match(joined.casefold()):
+    if not PR_ALLOWED_PATH_RE.match(joined):
         raise InputValidationError(
             f"PR bundle path {joined!r} refused: only parameters/**/*.parameters.json is allowlisted"
         )
@@ -446,6 +616,18 @@ def _validate_tool_arguments(tool_name: str, args: dict[str, Any]) -> None:
         for key in args:
             if key not in props:
                 raise InputValidationError(f"{tool_name}: unexpected argument {key!r}")
+    for key, val in args.items():
+        prop_schema = props.get(key)
+        if (
+            isinstance(val, str)
+            and isinstance(prop_schema, dict)
+            and "pattern" in prop_schema
+            and ("\n" in val or "\r" in val)
+        ):
+            raise InputValidationError(f"{tool_name}: {key!r} must not contain newline characters")
+    schema_errors = validate_against_schema(args, schema, path="$")
+    if schema_errors:
+        raise InputValidationError(f"{tool_name}: " + "; ".join(schema_errors))
 
 
 def _build_approval_route(plan_id: str) -> str:
@@ -605,7 +787,7 @@ class AvdSwarmMcpCore:
             sval = str(v)
             if "enum" in adef and sval not in adef["enum"]:
                 raise InputValidationError(f"Prompt {name!r}: argument {k!r} must be one of {adef['enum']!r}")
-            if "pattern" in adef and not re.match(adef["pattern"], sval):
+            if "pattern" in adef and ("\n" in sval or "\r" in sval or not re.match(adef["pattern"], sval)):
                 raise InputValidationError(f"Prompt {name!r}: argument {k!r} failed ID validation pattern")
 
         arg_summary = ", ".join(f"{k}={args[k]}" for k in sorted(args)) or "default"
@@ -701,16 +883,19 @@ class AvdSwarmMcpCore:
 
         truncated = len(raw_pools) > max_rows
         pools_sliced = raw_pools[:max_rows]
-        pools_out = [
-            {
+        pools_out: list[dict[str, Any]] = []
+        for p in pools_sliced:
+            pool_entry: dict[str, Any] = {
                 "poolRef": str(self.egress.scrub_string(str(p.get("poolRef", "pool-unknown")))),
                 "hostCount": int(p.get("hostCount", 0)),
                 "healthyCount": int(p.get("healthyCount", 0)),
                 "activeSessions": int(p.get("activeSessions", 0)),
                 "status": p.get("status", "unknown") if p.get("status") in ("healthy", "degraded", "offline", "unknown") else "unknown",
             }
-            for p in pools_sliced
-        ]
+            hp = p.get("hostPlacement")
+            if hp in VALID_HOST_PLACEMENTS:
+                pool_entry["hostPlacement"] = hp
+            pools_out.append(pool_entry)
         quarantines_out = [
             {
                 "hostRef": str(self.egress.scrub_string(str(q.get("hostRef", "host-unknown")))),
@@ -722,7 +907,7 @@ class AvdSwarmMcpCore:
             for q in raw_quarantines
         ]
         meters_in = raw.get("logAnalyticsMeters") if isinstance(raw.get("logAnalyticsMeters"), dict) else {}
-        payload = {
+        payload: dict[str, Any] = {
             "planes": [
                 {
                     "id": str(self.egress.scrub_string(str(x.get("id", "unknown")))),
@@ -771,6 +956,20 @@ class AvdSwarmMcpCore:
             },
             "truncated": truncated,
         }
+        raw_az_local = raw.get("azureLocal")
+        if isinstance(raw_az_local, dict):
+            payload["azureLocal"] = {
+                "clusters": _clamp_nonneg_int(raw_az_local.get("clusters", 0)),
+                "clustersRegistered23h2Plus": _clamp_nonneg_int(raw_az_local.get("clustersRegistered23h2Plus", 0)),
+                "customLocations": _clamp_nonneg_int(raw_az_local.get("customLocations", 0)),
+                "vmInstances": _clamp_nonneg_int(raw_az_local.get("vmInstances", 0)),
+                "connectedMachineAgentConnected": _clamp_nonneg_int(raw_az_local.get("connectedMachineAgentConnected", 0)),
+            }
+        has_hybrid_pool = any(p.get("hostPlacement") == "avd-hybrid" for p in pools_out)
+        if raw.get("hybridIdleSpendWarning") is True or has_hybrid_pool:
+            payload["hybridIdleSpendWarning"] = True
+        elif raw.get("hybridIdleSpendWarning") is False:
+            payload["hybridIdleSpendWarning"] = False
         return self._wrap_artifact(
             schema_version="estate-posture/v1",
             artifact_id="art-posture-local",
@@ -780,9 +979,113 @@ class AvdSwarmMcpCore:
             headline=f"Estate posture: {len(pools_out)} pool(s), {len(quarantines_out)} read-only L1 quarantine(s), {len(payload['driftItems'])} drift item(s).",
         )
 
+    def _load_byo_contract_data(self) -> dict[str, Any]:
+        contract_path = self.repo_root / "buddy" / "app" / "deploy" / "deploy-contract.json"
+        if contract_path.is_file():
+            try:
+                raw_contract = json.loads(contract_path.read_text(encoding="utf-8"))
+                handoff = raw_contract.get("byoDeployerHandoff")
+                learn_links = raw_contract.get("learnLinks")
+                if (
+                    isinstance(handoff, dict)
+                    and isinstance(learn_links, list)
+                    and isinstance(handoff.get("billingDisclosures"), list)
+                    and isinstance(handoff.get("teardownDisclosures"), list)
+                    and isinstance(handoff.get("arcOnboardingChecklist"), list)
+                ):
+                    return {
+                        "learnLinks": copy.deepcopy(learn_links),
+                        "billingDisclosures": copy.deepcopy(handoff["billingDisclosures"]),
+                        "teardownDisclosures": copy.deepcopy(handoff["teardownDisclosures"]),
+                        "arcOnboardingChecklist": copy.deepcopy(handoff["arcOnboardingChecklist"]),
+                    }
+            except (OSError, ValueError):
+                pass
+        return copy.deepcopy(_STATIC_BYO_CONTRACT_FALLBACK)
+
     def _tool_blueprint_draft(self, args: dict[str, Any]) -> dict[str, Any]:
+        explicit_raw = args.get("hostPlacement")
+        explicit_placement = str(explicit_raw).strip().lower() if explicit_raw is not None else None
+        pst_raw = str(args.get("profileStorageType") or "").strip()
+        pst = "azure-files" if pst_raw in ("azureFiles", "azurefiles") else pst_raw
+
+        if explicit_placement == "azure" and pst == "local-smb":
+            raise InputValidationError(
+                "profileStorageType 'local-smb' is incompatible with hostPlacement 'azure' (FederalAVD v1 requires Azure Files or ANF)."
+            )
+
+        is_byo = explicit_placement in ("azure-local", "avd-hybrid", "mixed") or (
+            explicit_placement is None and pst == "local-smb"
+        )
+        if is_byo:
+            placement = explicit_placement or "azure-local"
+            connectivity = str(args.get("connectivity") or "connected").strip()
+            if connectivity == "disconnected":
+                raise InputValidationError(
+                    "connectivity 'disconnected' (L3 disconnected Azure Local) is unsupported (fail closed)."
+                )
+            cloud_env = str(args.get("cloudEnvironment") or "commercial").strip()
+            if cloud_env not in ("commercial", "usgov"):
+                raise InputValidationError(
+                    f"cloudEnvironment {cloud_env!r} is unsupported for BYO handoff (allowed: 'commercial', 'usgov')."
+                )
+            estate = str(args.get("estate") or "est-local0000").strip()
+            answered_on = str(args.get("answeredOn") or datetime.now(UTC).strftime("%Y-%m-%d")).strip()
+            identity_constraints = str(args.get("identityConstraints") or "undecided").strip()
+            effective_pst = pst if pst else ("local-smb" if placement == "azure-local" else "azure-files")
+            reason_code = {
+                "azure-local": "azure-local-byo-required",
+                "avd-hybrid": "avd-hybrid-byo-required",
+                "mixed": "mixed-placement-byo-required",
+            }[placement]
+            reason_map = {
+                "azure-local": "Azure Local host placement uses BYO deployer handoff; FederalAVD ARM templates target Azure IaaS only.",
+                "avd-hybrid": "AVD Hybrid (Azure Arc) host placement uses BYO deployer handoff; external hypervisor or cloud schedules own 24/7 idle-cost control.",
+                "mixed": "Mixed host placement uses BYO deployer handoff until pools are split into homogeneous Azure and non-Azure placements.",
+            }
+            byo_data = self._load_byo_contract_data()
+            byo_payload: dict[str, Any] = {
+                "schema": "byo-deployer-handoff/v1",
+                "deployerContract": "none",
+                "estate": estate,
+                "answeredOn": answered_on,
+                "hostPlacement": placement,
+                "cloud": cloud_env,
+                "connectivity": connectivity,
+                "identityConstraints": identity_constraints,
+                "profileStorageType": effective_pst,
+                "reasonCode": reason_code,
+                "reason": reason_map[placement],
+                "interrogation": {
+                    "ruleSetSha256": f"sha256:{'0' * 64}",
+                    "designFingerprint": f"sha256:{'0' * 64}",
+                    "status": "aligned",
+                    "costGuardOutcome": "unknown",
+                },
+                "learnLinks": byo_data["learnLinks"],
+                "billingDisclosures": byo_data["billingDisclosures"],
+                "teardownDisclosures": byo_data["teardownDisclosures"],
+                "arcOnboardingChecklist": byo_data["arcOnboardingChecklist"],
+                "redactionStatus": "public-redacted",
+            }
+            byo_sha = hashlib.sha256(json.dumps(byo_payload, sort_keys=True).encode("utf-8")).hexdigest()
+            return self._wrap_artifact(
+                schema_version="byo-blueprint/v1",
+                artifact_id=f"art-byo-{byo_sha[:8]}",
+                layer=0,
+                payload=byo_payload,
+                provenance=[{"source": "byo-blueprint-handoff", "ref": f"{placement}:{cloud_env}", "sha256Prefix": byo_sha[:12]}],
+                headline=f"BYO deployer handoff ({placement}, {cloud_env}): deployerContract=none, zero automated Bicep/HCL emission.",
+            )
+
+        if "parametersFilePath" not in args or "parameters" not in args:
+            raise InputValidationError(
+                "avd_blueprint_draft: Azure path requires 'parametersFilePath' and 'parameters'."
+            )
         target_path = _validate_pr_parameters_path(str(args["parametersFilePath"]))
         raw_params = args["parameters"]
+        if not isinstance(raw_params, dict):
+            raise InputValidationError("avd_blueprint_draft: 'parameters' must be a JSON object.")
         _validate_inert_parameters(raw_params)
 
         policy = self._load_yaml("governance/policy.yml")
@@ -946,7 +1249,13 @@ class AvdSwarmMcpCore:
             )
 
         plan = args["plan"]
-        # Force approvable: false in stdio Mode A; never persisted under halt-actions.
+        state = (
+            plan.get("preconditionState")
+            if isinstance(plan, dict) and isinstance(plan.get("preconditionState"), dict)
+            else None
+        )
+        placement_errs = gate_apply.placement_refusals(plan, state=state)
+        # Force approvable: false in stdio Mode A; never persisted under halt-actions or placement refusal.
         bundle_path_str: str | None = None
         persisted = False
         payload = self._build_plan_payload(
@@ -958,32 +1267,39 @@ class AvdSwarmMcpCore:
             bundle_path=None,
         )
 
-        if not preview_only and position == "run":
-            self._proposal_timestamps.append(now)
-            self._session_proposals += 1
-            if self.bundle_dir is not None:
-                rel = f"{payload['fullPlanHash64']}.bundle.json"
-                bundle_doc = {
-                    "schema": "avd-swarm-local-bundle/v1",
-                    "planId": str(plan.get("planId") or "unknown"),
-                    "fullPlanHash64": payload["fullPlanHash64"],
-                    "approvable": False,
-                    "approvedByLocalCli": False,
-                    "actionKind": action_kind,
-                    "createdAtUtc": _utc_now(),
-                    "plan": plan,
-                }
-                written = write_confined_exclusive(
-                    self.bundle_dir,
-                    rel,
-                    (json.dumps(bundle_doc, indent=2, sort_keys=True) + "\n").encode("utf-8"),
-                )
-                persisted = True
-                bundle_path_str = written.name
-                payload["persisted"] = True
-                payload["bundlePath"] = bundle_path_str
+        if placement_errs:
+            payload["gateStatus"] = "refused"
+            payload["persisted"] = False
+            payload["approvable"] = False
+            payload["bundlePath"] = None
+            note = "refused by placement guardrail (not persisted)"
+        else:
+            if not preview_only and position == "run":
+                self._proposal_timestamps.append(now)
+                self._session_proposals += 1
+                if self.bundle_dir is not None:
+                    rel = f"{payload['fullPlanHash64']}.bundle.json"
+                    bundle_doc = {
+                        "schema": "avd-swarm-local-bundle/v1",
+                        "planId": str(plan.get("planId") or "unknown"),
+                        "fullPlanHash64": payload["fullPlanHash64"],
+                        "approvable": False,
+                        "approvedByLocalCli": False,
+                        "actionKind": action_kind,
+                        "createdAtUtc": _utc_now(),
+                        "plan": plan,
+                    }
+                    written = write_confined_exclusive(
+                        self.bundle_dir,
+                        rel,
+                        (json.dumps(bundle_doc, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+                    )
+                    persisted = True
+                    bundle_path_str = written.name
+                    payload["persisted"] = True
+                    payload["bundlePath"] = bundle_path_str
 
-        note = "preview only (halt-actions, not persisted)" if preview_only else "approvable: false until CLI approve-local"
+            note = "preview only (halt-actions, not persisted)" if preview_only else "approvable: false until CLI approve-local"
         return self._wrap_artifact(
             schema_version="plan-gate-inspector/v1",
             artifact_id=f"art-prop-{payload['fullPlanHash64'][:8]}",

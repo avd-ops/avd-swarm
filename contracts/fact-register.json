@@ -3684,10 +3684,23 @@
       "grain": "hostPool",
       "unit": "enum",
       "privacy": "public",
-      "status": "specified",
+      "status": "built",
       "evidences": [
         "region",
         "network"
+      ]
+    },
+    {
+      "id": "c11.hostPool.arcResourceGroupReaderAssigned",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/arcResourceGroupReaderAssigned",
+      "grain": "hostPool",
+      "unit": "bool",
+      "privacy": "boolean",
+      "status": "built",
+      "evidences": [
+        "identity"
       ]
     },
     {
@@ -3698,7 +3711,7 @@
       "grain": "hostPool",
       "unit": "hosts",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
       "evidences": [
         "region"
       ]
@@ -3711,7 +3724,7 @@
       "grain": "hostPool",
       "unit": "hosts",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
       "evidences": [
         "region"
       ]
@@ -3724,7 +3737,7 @@
       "grain": "hostPool",
       "unit": "hosts",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
       "evidences": []
     },
     {
@@ -3735,18 +3748,44 @@
       "grain": "hostPool",
       "unit": "hosts",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
       "evidences": []
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.clientMultisessionOnHybrid",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/clientMultisessionOnHybrid",
+      "grain": "hostPool",
+      "unit": "hosts",
+      "privacy": "count",
+      "status": "built",
+      "evidences": [
+        "hostPool.type"
+      ]
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.windowsServerEntraOnlyOnHybrid",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/windowsServerEntraOnlyOnHybrid",
+      "grain": "hostPool",
+      "unit": "hosts",
+      "privacy": "count",
+      "status": "built",
+      "evidences": [
+        "identity"
+      ]
     },
     {
       "id": "c11.azureLocal.clusters",
       "tier": "azure",
       "contract": "C11",
-      "path": "/subscriptions/*/azureLocal/clusters",
-      "grain": "subscription",
+      "path": "/azureLocal/clusters",
+      "grain": "estate",
       "unit": "clusters",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
       "evidences": [
         "region"
       ]
@@ -3755,11 +3794,24 @@
       "id": "c11.azureLocal.clustersRegistered23h2Plus",
       "tier": "azure",
       "contract": "C11",
-      "path": "/subscriptions/*/azureLocal/clustersRegistered23h2Plus",
-      "grain": "subscription",
+      "path": "/azureLocal/clustersRegistered23h2Plus",
+      "grain": "estate",
       "unit": "clusters",
       "privacy": "count",
-      "status": "specified",
+      "status": "built",
+      "evidences": [
+        "region"
+      ]
+    },
+    {
+      "id": "c11.azureLocal.customLocations",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/azureLocal/customLocations",
+      "grain": "estate",
+      "unit": "count",
+      "privacy": "count",
+      "status": "built",
       "evidences": [
         "region"
       ]
@@ -3929,6 +3981,138 @@
       "unit": "boolean",
       "privacy": "public",
       "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.entra.subscribedSkus",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/entra/subscribedSkus",
+      "grain": "estate",
+      "unit": "countMap",
+      "privacy": "count",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.hostPool.sessionHosts.vmSkuMixed",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sessionHosts/vmSkuMixed",
+      "grain": "hostPool",
+      "unit": "boolean",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.isolationEdges",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/isolationEdges",
+      "grain": "estate",
+      "unit": "records",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "intake.isolationClass",
+      "tier": "intake",
+      "contract": "C19",
+      "path": "/isolationClass",
+      "grain": "estate",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "intake.availabilityClass",
+      "tier": "intake",
+      "contract": "C19",
+      "path": "/availabilityClass",
+      "grain": "estate",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "intake.legacyAuthRequired",
+      "tier": "intake",
+      "contract": "C19",
+      "path": "/legacyAuthRequired",
+      "grain": "estate",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "intake.scopeDeclarations",
+      "tier": "intake",
+      "contract": "C19",
+      "path": "/scopeDeclarations",
+      "grain": "estate",
+      "unit": "records",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "intake.waivers",
+      "tier": "intake",
+      "contract": "C19",
+      "path": "/waivers",
+      "grain": "estate",
+      "unit": "records",
+      "privacy": "public",
+      "status": "specified",
+      "evidences": []
+    },
+    {
+      "id": "c11.governance.requiredTagKeysChecked",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/governance/requiredTagKeysChecked",
+      "grain": "estate",
+      "unit": "count",
+      "privacy": "count",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.governance.resourcesMissingRequiredTags",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/governance/resourcesMissingRequiredTags",
+      "grain": "estate",
+      "unit": "count",
+      "privacy": "count",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.governance.resourcesTotalForTagging",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/governance/resourcesTotalForTagging",
+      "grain": "estate",
+      "unit": "count",
+      "privacy": "count",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.governance.tagCompliancePercent",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/governance/tagCompliancePercent",
+      "grain": "estate",
+      "unit": "percent",
+      "privacy": "measure",
+      "status": "built",
       "evidences": []
     }
   ]

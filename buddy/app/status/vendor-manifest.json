@@ -1,9 +1,9 @@
 {
   "schemaVersion": "status-vendor-manifest/v1",
   "upstreamRepo": "avd-ops/avd-current-state",
-  "upstreamCommit": "a6c8feee19fbd09fb9f9f62ede4790591cb5da76",
+  "upstreamCommit": "8422b882a0a0dce2622d573d1560f180ec6912cd",
   "sourceRepo": "avd-ops/avd-current-state",
-  "sourceCommit": "a6c8feee19fbd09fb9f9f62ede4790591cb5da76",
+  "sourceCommit": "8422b882a0a0dce2622d573d1560f180ec6912cd",
   "sourcePaths": [
     "site/status",
     "site/assets/portal-theme.js"
@@ -18,8 +18,8 @@
     },
     "status/index.html": {
       "upstreamPath": "site/status/index.html",
-      "upstreamSha256": "a431191ec8fac5491b2e7d4782379e250c9cf36546721614d3e4083e9fecaa22",
-      "vendoredSha256": "e25c74b89d546fd67b6f35b204ac499a70eff2f7274d4cfa50af6c183c8be145",
+      "upstreamSha256": "be0a25846ca29953d305d15026743c3e7c681a795f62d039cdf8630cb07f49f5",
+      "vendoredSha256": "5b5a5a4f3e34059fd41c9e4f6ca6b8a837641cf816996bce86382a6c20c01f86",
       "modified": true,
       "transform": "status-html-workbench-links-v1",
       "localAdaptations": [
@@ -38,15 +38,15 @@
     },
     "status/status.css": {
       "upstreamPath": "site/status/status.css",
-      "upstreamSha256": "5eab243a648023dbf1fcf063e3210a44d197c619e85731267b73bfd4c0ac7252",
-      "vendoredSha256": "5eab243a648023dbf1fcf063e3210a44d197c619e85731267b73bfd4c0ac7252",
+      "upstreamSha256": "9351c74144bea667436cf855915bc5a2d5aae6da7d7d12a8239464b84f41274d",
+      "vendoredSha256": "9351c74144bea667436cf855915bc5a2d5aae6da7d7d12a8239464b84f41274d",
       "modified": false,
       "transform": "copy"
     },
     "status/status.js": {
       "upstreamPath": "site/status/status.js",
-      "upstreamSha256": "d1c15485caf9a9b5b1376e573c154ffa03641912fe324ca116467b92deb97c5f",
-      "vendoredSha256": "d1c15485caf9a9b5b1376e573c154ffa03641912fe324ca116467b92deb97c5f",
+      "upstreamSha256": "f3c5301ba80643e382d23704b55b4423628ebfc841db1d5d08f89b546f540d50",
+      "vendoredSha256": "f3c5301ba80643e382d23704b55b4423628ebfc841db1d5d08f89b546f540d50",
       "modified": false,
       "transform": "copy"
     }

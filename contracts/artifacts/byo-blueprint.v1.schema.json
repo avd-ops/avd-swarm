@@ -1,0 +1,368 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/schemas/artifacts/byo-blueprint.v1.schema.json",
+  "title": "byo-blueprint/v1",
+  "description": "Strict Draft 2020-12 Option 1 BYO-Deployer handoff contract for Azure Local and AVD Hybrid. Emits zero Bicep/HCL deploy templates, forbids L3 disconnected Azure Local, forbids literal 0 pricing, and keeps learnLinks on the static Microsoft Learn allowlist.",
+  "type": "object",
+  "additionalProperties": false,
+  "maxProperties": 20,
+  "required": [
+    "schema",
+    "deployerContract",
+    "estate",
+    "answeredOn",
+    "hostPlacement",
+    "cloud",
+    "connectivity",
+    "identityConstraints",
+    "profileStorageType",
+    "reasonCode",
+    "reason",
+    "interrogation",
+    "learnLinks",
+    "billingDisclosures",
+    "teardownDisclosures",
+    "arcOnboardingChecklist",
+    "redactionStatus"
+  ],
+  "$defs": {
+    "staticLearnUrl": {
+      "type": "string",
+      "enum": [
+        "https://learn.microsoft.com/azure/virtual-desktop/azure-local-overview",
+        "https://learn.microsoft.com/azure/virtual-desktop/hybrid-overview",
+        "https://learn.microsoft.com/azure/virtual-desktop/deploy-azure-virtual-desktop-hybrid",
+        "https://learn.microsoft.com/azure/virtual-desktop/licensing",
+        "https://learn.microsoft.com/azure/azure-local/concepts/billing",
+        "https://learn.microsoft.com/azure/azure-local/manage/disconnected-operations-overview",
+        "https://learn.microsoft.com/azure/azure-arc/servers/overview"
+      ]
+    },
+    "noRawGuid": {
+      "type": "string",
+      "not": {
+        "pattern": ".*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}.*"
+      }
+    },
+    "billingDisclosure": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 5,
+      "required": [
+        "id",
+        "area",
+        "pricingStatus",
+        "note"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "azure-local-l1-l2-billing",
+            "avd-hybrid-dual-entitlement",
+            "arc-ws-payg-update-mgr",
+            "ws2016-esu-backbilling",
+            "gov-preview-and-23h2-eos"
+          ]
+        },
+        "area": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "pricingStatus": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "manual-ceiling"
+          ]
+        },
+        "manualCeilingUsd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
+        },
+        "note": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 280
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "pricingStatus": {
+                "const": "manual-ceiling"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "manualCeilingUsd"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "manualCeilingUsd"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "teardownDisclosure": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 3,
+      "required": [
+        "id",
+        "item",
+        "detail"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "donotdelete-locks",
+            "azure-local-31d-residual",
+            "arc-resource-bridge",
+            "custom-location",
+            "two-storage-accounts",
+            "storage-paths-local-smb",
+            "machine-azure-arc",
+            "dedicated-key-vault-purge",
+            "ws-payg-disenroll-lag",
+            "esu-5d-billing-lag"
+          ]
+        },
+        "item": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 280
+        }
+      }
+    },
+    "arcOnboardingStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 4,
+      "required": [
+        "id",
+        "plane",
+        "step",
+        "required"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,63}$"
+        },
+        "plane": {
+          "type": "string",
+          "enum": [
+            "host",
+            "azure-rbac",
+            "network",
+            "control-plane"
+          ]
+        },
+        "step": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 240
+        },
+        "required": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "byo-deployer-handoff/v1"
+    },
+    "deployerContract": {
+      "type": "string",
+      "const": "none"
+    },
+    "estate": {
+      "type": "string",
+      "maxLength": 16,
+      "pattern": "^est-[0-9a-z]{4,12}$"
+    },
+    "answeredOn": {
+      "type": "string",
+      "maxLength": 10,
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "hostPlacement": {
+      "type": "string",
+      "enum": [
+        "azure-local",
+        "avd-hybrid",
+        "mixed"
+      ]
+    },
+    "cloud": {
+      "type": "string",
+      "enum": [
+        "commercial",
+        "usgov"
+      ]
+    },
+    "connectivity": {
+      "type": "string",
+      "enum": [
+        "connected",
+        "intermittent"
+      ]
+    },
+    "identityConstraints": {
+      "type": "string",
+      "enum": [
+        "entra-only",
+        "hybrid-ad",
+        "entra-ds",
+        "undecided"
+      ]
+    },
+    "profileStorageType": {
+      "type": "string",
+      "enum": [
+        "azure-files",
+        "anf",
+        "local-smb"
+      ]
+    },
+    "reasonCode": {
+      "type": "string",
+      "enum": [
+        "byo-deployer-required",
+        "azure-local-byo-required",
+        "avd-hybrid-byo-required",
+        "mixed-placement-byo-required"
+      ],
+      "pattern": "^[a-z0-9][a-z0-9-]{2,63}$"
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 500,
+      "pattern": "^[^\\x00-\\x1f\\x7f]{10,500}$",
+      "allOf": [
+        {
+          "$ref": "#/$defs/noRawGuid"
+        }
+      ]
+    },
+    "interrogation": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 4,
+      "required": [
+        "ruleSetSha256",
+        "designFingerprint",
+        "status",
+        "costGuardOutcome"
+      ],
+      "properties": {
+        "ruleSetSha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "designFingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "status": {
+          "type": "string",
+          "const": "aligned"
+        },
+        "costGuardOutcome": {
+          "type": "string",
+          "enum": [
+            "positive",
+            "unknown",
+            "non-positive",
+            "tension"
+          ]
+        }
+      }
+    },
+    "learnLinks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/staticLearnUrl"
+      }
+    },
+    "billingDisclosures": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/billingDisclosure"
+      }
+    },
+    "teardownDisclosures": {
+      "type": "array",
+      "minItems": 10,
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/teardownDisclosure"
+      }
+    },
+    "arcOnboardingChecklist": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "$ref": "#/$defs/arcOnboardingStep"
+      }
+    },
+    "redactionStatus": {
+      "type": "string",
+      "const": "public-redacted"
+    }
+  },
+  "allOf": [
+    {
+      "not": {
+        "required": [
+          "virtualMachineAdminUserName"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "virtualMachineAdminPassword"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "domainJoinUserPrincipalName"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "domainJoinUserPassword"
+        ]
+      }
+    }
+  ]
+}

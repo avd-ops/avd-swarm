@@ -383,8 +383,10 @@ class EvidenceC26WriteGateTests(unittest.TestCase):
         self.assertEqual(gov["mgGraphEnvironment"], "USGov")
         self.assertEqual(gov["logAnalyticsEndpoint"], "https://api.loganalytics.us")
         self.assertEqual(gov["storageEndpointSuffix"], "core.usgovcloudapi.net")
-        self.assertIs(gov["capabilities"]["win365RequiresAnc"], True)
-        self.assertIs(gov["capabilities"]["win365FrontlineSupported"], False)
+        self.assertIs(gov["capabilities"]["win365RequiresAnc"], False)
+        self.assertIs(gov["capabilities"]["win365FrontlineSupported"], True)
+        self.assertIs(gov["capabilities"]["confidentialVms"], False)
+        self.assertIs(gov["capabilities"]["bastionDeveloperSku"], False)
 
         self.assertEqual(
             gate_evidence.build_storage_service_url("stcontoso01", "queue", gov["storageEndpointSuffix"]),
