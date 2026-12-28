@@ -569,6 +569,41 @@ class LiveAgentApiRelayTests(unittest.TestCase):
         self.assertEqual(unk_code, 400)
         self.assertEqual(unk_data["error"], "unknown-request-key")
 
+        # Unredacted context patterns matching remediate/scripts/server.mjs must return 400.
+        unredacted_contexts = {
+            "sas": "https://example.blob.core.windows.net/c?sv=" + "2022-11-02&sig=abc123",
+            "openai-key": "token=" + "sk-" + "x" * 20,
+            "aws-key": "token=" + "AKIA" + "0" * 16,
+            "tenant-domain": "tenant contoso.onmicrosoft.com",
+            "unc-path": r"share \\fileserver\profiles",
+        }
+        for label, bad_ctx in unredacted_contexts.items():
+            bad_code, bad_data = self._request(
+                "/api/turns",
+                method="POST",
+                body={
+                    "question": "Idle hosts?",
+                    "idempotencyKey": f"bad-ctx-{label}",
+                    "synthesize": True,
+                    "context": bad_ctx,
+                },
+            )
+            self.assertEqual(bad_code, 400, f"{label} context should be rejected")
+            self.assertEqual(bad_data["error"], "unredacted-context-rejected", label)
+
+        # Clean redacted context is accepted (200 deterministic or 202 running).
+        clean_code, _ = self._request(
+            "/api/turns",
+            method="POST",
+            body={
+                "question": "Idle hosts?",
+                "idempotencyKey": "clean-ctx-1",
+                "synthesize": False,
+                "context": "Redacted snapshot with <tenant-domain> and <unc-path>.",
+            },
+        )
+        self.assertIn(clean_code, (200, 202))
+
         # 2. Starting a turn with synthesize=False stays 0 tokens even when "mode" is omitted (F5).
         f5_code, f5_data = self._request(
             "/api/turns",
@@ -1339,6 +1374,35 @@ vm.runInNewContext(wbCode, wbCtx);
             check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+
+class TranscriptStoreRedactionParityTests(unittest.TestCase):
+    def test_redact_text_matches_remediate_patterns(self) -> None:
+        from buddy import transcript_store
+
+        sas_url = "https://example.blob.core.windows.net/c?sv=" + "2022-11-02&sig=abc123"
+        red_sas = transcript_store.redact_text(sas_url)
+        self.assertNotIn("sig=", red_sas)
+        self.assertNotIn("sv=", red_sas)
+        self.assertIn("<sas-token>", red_sas)
+
+        sk_key = "sk-" + "x" * 20
+        akia_key = "AKIA" + "0" * 16
+        self.assertEqual(transcript_store.redact_text(f"k={sk_key}"), "k=<api-key>")
+        self.assertEqual(transcript_store.redact_text(f"k={akia_key}"), "k=<api-key>")
+
+        self.assertEqual(
+            transcript_store.redact_text("tenant contoso.onmicrosoft.com"),
+            "tenant <tenant-domain>",
+        )
+        self.assertEqual(
+            transcript_store.redact_text("user alice@contoso.onmicrosoft.com"),
+            "user <operator>",
+        )
+        self.assertEqual(
+            transcript_store.redact_text(r"share \\fileserver\profiles"),
+            "share <unc-path>",
+        )
 
 
 if __name__ == "__main__":
