@@ -145,3 +145,24 @@ Several products cover parts of this: Azure Copilot with its agents (portal), Az
 9. **Governance §2.2:** add Foundry guardrails (indirect injection and task adherence on tool calls and responses) and Foundry tracing as inputs. List the Copilot Studio webhook as the rejected alternative, since it sends text and fails open.
 10. **Users agent:** keep a narrow AVD-scoped Graph tool. Microsoft MCP Server for Enterprise is read-only but tenant-wide, so it doesn't fit.
 11. **§1 positioning:** say plainly that avd-swarm's value is the governed write path. Revisit the build-or-reuse choice for read and chat if Azure SRE Agent adds AVD and out-of-band approval.
+
+## 5. Phase 0 Upstream Validation Audit (2026-12-28)
+
+A Phase 0 prior-art and license validation audit (`avd-ops` PR 2 / `credits.json` `prior_art`) evaluated upstream MCP, Azure security, and AVD governance repositories before hardening `avd-swarm-mcp` and `buddy/server.py`:
+
+| Upstream Repository | License | Audit Disposition & Alignment |
+| :--- | :--- | :--- |
+| **`microsoft/mcp`** | MIT | **Adopt patterns / keep as peer read surface:** Typed per-operation namespaces (`virtualdesktop`), `--read-only`, and namespace filtering remain the reference model for Azure reads. |
+| **`microsoft/mcp-azure-security-guide`** | MIT | **Adopt 12-control baseline (`MCP-01..MCP-12`):** Mapped `avd-swarm-mcp` controls against `MCP-01..MCP-12` (explicitly distinguishing Microsoft's `MCP-05` security-guide control from OWASP `MCP05` Command Injection & Execution). |
+| **`microsoft/mcp-gateway`** | MIT | **Adopt transport/header patterns selectively:** Evaluated reverse-proxy gateway design (`4 MB` default body cap); retained tighter `128 KB` JSON-RPC body cap and strict framing validation in `http_server.py`. |
+| **`microsoft/RAMPART`** | MIT | **Adopt guardrail/allowlist patterns:** Validates positive-allowlist tool dispatch, parameterized input validation, and fail-closed boundary enforcement. |
+| **`microsoft/agent-governance-toolkit`** | MIT | **Reuse/align policy & kill-switch patterns:** Aligns with in-process policy checks and circuit breakers while keeping out-of-band kill switch and GitHub Environment/CLI/ITSM L2 approval authoritative. |
+| **`microsoft/azure-skills`** | MIT | **Reference:** Official Azure skill patterns and Docs-grounded guidance. |
+| **`modelcontextprotocol/ext-apps`** | MIT-to-Apache-2.0 transition (docs CC-BY-4.0) | **Adopt `2026-01-26` wire contract:** Aligned `ui://avd-workbench/*` resources to `mimeType: "text/html;profile=mcp-app"`, `_meta.ui.csp` (`connectDomains`, `resourceDomains`), and `_meta["io.avd-ops/readOnly"]` without top-level `csp`/`sandbox`/`meta` keys. v1 renders zero-JS static cards (no dynamic `ui/initialize`/`postMessage` hydration yet). |
+| **`MarcelMeurer/WVD-Hydra`** | NO LICENSE | **Excluded (name/existence reference only; zero code copied).** |
+| **`raandree/AvdFlightDeck`** | All Rights Reserved | **Excluded (name/existence reference only; zero code copied).** |
+
+### Build-vs-Adopt Rationale & `MCP-05` Justification (`http_server.py`)
+
+- **Why keep hardened stdlib `http_server.py` instead of adopting `microsoft/mcp-gateway` wholesale:** `avd-swarm-mcp` runs inside a non-root `distroless/python3-debian13` container with zero extra Python HTTP framework dependencies (`pyproject.toml` pins only `mcp==2.3.0` and `pyyaml==6.0.4`). Retaining a hardened stdlib HTTP layer eliminates third-party web-framework CVEs, keeps cold-start and image size minimal on scale-to-zero Consumption ACA (`0.5 vCPU / 1 GiB`), and lets `http_server.py` share `AvdSwarmMcpCore` dispatch and `MCP-01..MCP-12` enforcement directly with `stdio`.
+- **Explicit `MCP-05` control justification:** Under `microsoft/mcp-azure-security-guide` (`MCP-05`, distinct from OWASP `MCP05` Command Injection & Execution), `http_server.py` enforces strict HTTP request framing: duplicate-header rejection (`400`), `Transfer-Encoding` rejection (`411`/`501`), `128 KB` (`131,072 B`) `Content-Length` cap (`413`, tighter than `mcp-gateway`'s `4 MB`), case-insensitive `application/json` `Content-Type` enforcement (`415`), `Accept` `q`-value negotiation (`406`), non-dict JSON-RPC rejection (`400`), `15 s` Slowloris socket timeouts with bounded concurrency (`64`), and ASCII DNS / regex validation on `mcp_hostname`, `SWARM_MCP_WIDGET_ORIGIN`, `skuName`, and `region`. Simultaneously, OWASP `MCP05` command-injection risks are eliminated via the frozen 11-tool allowlist, parameterized KQL catalog, and zero shell execution.

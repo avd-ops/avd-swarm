@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
+from collections import OrderedDict
 from collections.abc import Callable
 from typing import Any
 
@@ -25,6 +28,9 @@ RETAIL_PRICE_PATH = "/api/retail/prices"
 MAX_PRICE_BYTES = 512 * 1024
 MAX_PRICE_TIMEOUT_S = 10.0
 MAX_PRICE_TTL_S = 3600.0
+MAX_PRICE_CACHE_ENTRIES = 256
+ARM_SKU_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
+ARM_REGION_RE = re.compile(r"\A[a-z0-9]{1,32}\Z")
 
 _BLOCKED_AZ_TOKENS = frozenset(
     {
@@ -68,11 +74,21 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         raise ReadonlyViolationError(f"HTTP redirect refused for pinned retail pricing fetch (status={code})")
 
 
-_PRICE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_PRICE_CACHE_LOCK = threading.Lock()
+_PRICE_CACHE: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 
 
 def clear_price_cache() -> None:
-    _PRICE_CACHE.clear()
+    with _PRICE_CACHE_LOCK:
+        _PRICE_CACHE.clear()
+
+
+def _prune_price_cache_locked(now: float, eff_ttl: float) -> None:
+    expired_keys = [k for k, (ts, _) in _PRICE_CACHE.items() if (now - ts) >= eff_ttl]
+    for k in expired_keys:
+        _PRICE_CACHE.pop(k, None)
+    while len(_PRICE_CACHE) >= MAX_PRICE_CACHE_ENTRIES:
+        _PRICE_CACHE.popitem(last=False)
 
 
 def fetch_azure_retail_price(
@@ -85,18 +101,24 @@ def fetch_azure_retail_price(
     now_monotonic: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
     """Fetch a single SKU retail price from `https://prices.azure.com/api/retail/prices` (GET-only, no redirects)."""
-    safe_sku = sku_name.replace("'", "").strip()
-    safe_region = region.replace("'", "").strip().lower()
-    if not safe_sku or not safe_region:
-        raise ValueError("sku_name and region must be non-empty.")
+    safe_sku = str(sku_name or "").strip()
+    safe_region = str(region or "").strip().lower()
+    if not ARM_SKU_RE.match(safe_sku):
+        raise ValueError(f"Invalid ARM sku_name: {sku_name!r}")
+    if not ARM_REGION_RE.match(safe_region):
+        raise ValueError(f"Invalid ARM region: {region!r}")
 
     eff_ttl = min(float(ttl_s), MAX_PRICE_TTL_S)
     eff_timeout = min(float(timeout_s), MAX_PRICE_TIMEOUT_S)
     cache_key = f"{safe_sku.lower()}|{safe_region}"
     now = now_monotonic()
-    cached = _PRICE_CACHE.get(cache_key)
-    if cached and (now - cached[0]) < eff_ttl:
-        return dict(cached[1])
+    with _PRICE_CACHE_LOCK:
+        cached = _PRICE_CACHE.get(cache_key)
+        if cached is not None:
+            if (now - cached[0]) < eff_ttl:
+                _PRICE_CACHE.move_to_end(cache_key)
+                return dict(cached[1])
+            _PRICE_CACHE.pop(cache_key, None)
 
     odata = f"armSkuName eq '{safe_sku}' and armRegionName eq '{safe_region}' and priceType eq 'Consumption'"
     url = f"https://{RETAIL_PRICE_HOST}{RETAIL_PRICE_PATH}?{urllib.parse.urlencode({'$filter': odata})}"
@@ -132,7 +154,10 @@ def fetch_azure_retail_price(
         "pricingBasis": "retail-api-only" if items else "unknown",
         "ttlMinutes": int(eff_ttl // 60),
     }
-    _PRICE_CACHE[cache_key] = (now, result)
+    with _PRICE_CACHE_LOCK:
+        _prune_price_cache_locked(now, eff_ttl)
+        _PRICE_CACHE[cache_key] = (now, result)
+        _PRICE_CACHE.move_to_end(cache_key)
     return dict(result)
 
 

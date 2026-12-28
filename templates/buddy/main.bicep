@@ -3,9 +3,11 @@
 //
 // Deploys into the adopter's swarm resource group and Container Apps Consumption environment:
 // - Scales to zero (minReplicas: 0) inside the monthly Container Apps free grant ($0/month idle).
-// - Uses Container Apps built-in authentication ("Easy Auth") with a custom single-tenant Entra ID app
-//   registration, trusting a user-assigned managed identity via OVERRIDE_USE_MI_FIC_ASSERTION_CLIENTID
-//   so no client secret exists and no token enters browser storage (HTTP-only session cookie only).
+// - Uses Container Apps built-in authentication ("Easy Auth") in AllowAnonymous mode with a custom
+//   single-tenant Entra ID app registration, trusting a user-assigned managed identity via
+//   OVERRIDE_USE_MI_FIC_ASSERTION_CLIENTID so no client secret exists and no token enters browser
+//   storage (HTTP-only session cookie only); app-side parse_client_principal() fails closed on
+//   missing/invalid X-MS-CLIENT-PRINCIPAL claims (aud, iss, tid, exp, nbf).
 // - Calls agent_api over internal Container Apps environment ingress using its managed identity.
 
 targetScope = 'resourceGroup'
@@ -109,11 +111,16 @@ resource buddyApp 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'BUDDY_SIM_MODE', value: simMode }
             { name: 'AGENT_API_URL', value: agentApiInternalUrl }
             { name: 'BUDDY_UAMI_CLIENT_ID', value: buddyIdentity.properties.clientId }
+            { name: 'BUDDY_EXPECTED_AUD', value: 'api://${entraSignInClientId}' }
+            { name: 'BUDDY_EXPECTED_ISS', value: openIdIssuer }
+            { name: 'BUDDY_EXPECTED_TID', value: tenantId }
             { name: 'MCP_APP_ID', value: mcpAppId }
             { name: 'AGENT_IDENTITY_APP_ID', value: agentIdentityAppId }
             { name: 'AGENT_MODEL', value: agentModel }
             { name: 'TOKEN_SPEND_CAP_USD', value: tokenSpendCapUsd }
-            // F8: Application Insights disabled; core environment uses --logs-destination none.
+            // F8: Application Insights disabled; APPINSIGHTS_DISABLED='true' alone does not stop ACA
+            // platform Log Analytics billing unless the Consumption managed environment sets
+            // appLogsConfiguration.destination == 'none' (--logs-destination none).
             { name: 'APPINSIGHTS_DISABLED', value: 'true' }
           ]
           probes: [
@@ -144,7 +151,7 @@ resource buddyApp 'Microsoft.App/containerApps@2024-03-01' = {
       ]
       scale: {
         minReplicas: 0
-        maxReplicas: 2
+        maxReplicas: 1
         rules: [
           {
             name: 'http-scale'
@@ -160,8 +167,12 @@ resource buddyApp 'Microsoft.App/containerApps@2024-03-01' = {
   }
 }
 
-// Built-in authentication ("Easy Auth"): custom Entra provider, redirect unauthenticated requests,
-// federated managed identity credential (no client secret), token store off so no token reaches the browser.
+// Built-in authentication ("Easy Auth"): AllowAnonymous lets Buddy serve the sign-in shell and
+// health probes cleanly without '/' prefix bypasses; Easy Auth still strips untrusted external
+// X-MS-CLIENT-PRINCIPAL* headers and validates Entra cookies/tokens when present, while
+// buddy/server.py parse_client_principal() fails closed on missing/invalid aud/iss/tid/exp/nbf.
+// Live ACA smoke-test gate: verify invalid Bearer tokens/cookies never populate X-MS-CLIENT-PRINCIPAL.
+// Federated managed identity credential (no client secret); token store off so no token reaches the browser.
 resource buddyAuth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = {
   parent: buddyApp
   name: 'current'
@@ -170,13 +181,7 @@ resource buddyAuth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = {
       enabled: true
     }
     globalValidation: {
-      unauthenticatedClientAction: 'RedirectToLoginPage'
-      redirectToProvider: 'azureActiveDirectory'
-      excludedPaths: [
-        '/healthz'
-        '/manifest.webmanifest'
-        '/icons/*'
-      ]
+      unauthenticatedClientAction: 'AllowAnonymous'
     }
     identityProviders: {
       azureActiveDirectory: {

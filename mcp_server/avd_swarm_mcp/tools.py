@@ -18,6 +18,7 @@ import json
 import re
 import sqlite3
 import sys
+import threading
 import time
 import unicodedata
 from collections.abc import Callable
@@ -27,7 +28,7 @@ from typing import Any
 
 import yaml
 
-from .azure_readonly import fetch_azure_retail_price
+from .azure_readonly import ARM_REGION_RE, ARM_SKU_RE, fetch_azure_retail_price
 from .benchmark import evaluate_benchmark
 from .confinement import (
     read_confined_text,
@@ -48,6 +49,12 @@ from .egress import (
     wrap_untrusted_data,
 )
 from .kill_switch import enforce_switch, read_local_switch_position
+from .mcp_apps import (
+    MCP_APP_MIME_TYPE,
+    SAMPLE_APP_SCHEMA_VERSIONS,
+    build_sample_mcp_app_envelope,
+    render_mcp_app_resource,
+)
 
 # Make gate/avd_gate importable from source checkout or installed wheel.
 try:
@@ -214,6 +221,7 @@ APPROVAL_ROUTE_REPO = "avd-swarm"
 TOOL_SPECS: dict[str, dict[str, Any]] = {
     "avd_posture_get": {
         "schemaVersion": "estate-posture/v1",
+        "uiResourceUri": "ui://avd-workbench/posture",
         "category": "read",
         "sideEffects": "none",
         "annotations": {
@@ -233,6 +241,7 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
     },
     "avd_blueprint_draft": {
         "schemaVersion": "deploy-blueprint/v1",
+        "uiResourceUri": "ui://avd-workbench/deploy",
         "category": "read",
         "sideEffects": "none",
         "annotations": {
@@ -266,6 +275,7 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
     },
     "avd_plan_inspect": {
         "schemaVersion": "plan-gate-inspector/v1",
+        "uiResourceUri": "ui://avd-workbench/plan",
         "category": "read",
         "sideEffects": "none",
         "annotations": {
@@ -286,6 +296,7 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
     },
     "avd_benchmark_compare": {
         "schemaVersion": "benchmark-optimize/v1",
+        "uiResourceUri": "ui://avd-workbench/benchmark",
         "category": "read",
         "sideEffects": "none",
         "annotations": {
@@ -323,6 +334,7 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
     },
     "avd_brain_query": {
         "schemaVersion": "second-brain-lineage/v1",
+        "uiResourceUri": "ui://avd-workbench/lineage",
         "category": "read",
         "sideEffects": "none",
         "annotations": {
@@ -344,6 +356,7 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
     },
     "avd_evidence_query": {
         "schemaVersion": "evidence-console/v1",
+        "uiResourceUri": "ui://avd-workbench/evidence",
         "category": "read",
         "sideEffects": "none",
         "annotations": {
@@ -367,6 +380,7 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
     },
     "avd_evidence_query_metered": {
         "schemaVersion": "evidence-console/v1",
+        "uiResourceUri": "ui://avd-workbench/evidence",
         "category": "propose",
         "sideEffects": "none",
         "annotations": {
@@ -389,6 +403,7 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
     },
     "avd_propose_change": {
         "schemaVersion": "plan-gate-inspector/v1",
+        "uiResourceUri": "ui://avd-workbench/plan",
         "category": "propose",
         "sideEffects": "local-bundle",
         "annotations": {
@@ -409,6 +424,7 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
     },
     "avd_propose_playbook_run": {
         "schemaVersion": "plan-gate-inspector/v1",
+        "uiResourceUri": "ui://avd-workbench/plan",
         "category": "propose",
         "sideEffects": "local-bundle",
         "annotations": {
@@ -429,6 +445,7 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
     },
     "avd_status_get": {
         "schemaVersion": "status-summary/v1",
+        "uiResourceUri": "ui://avd-workbench/posture",
         "category": "read",
         "sideEffects": "none",
         "annotations": {
@@ -446,6 +463,7 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
     },
     "avd_budget_check": {
         "schemaVersion": "budget-summary/v1",
+        "uiResourceUri": "ui://avd-workbench/posture",
         "category": "read",
         "sideEffects": "none",
         "annotations": {
@@ -472,6 +490,17 @@ RESOURCE_SPECS: list[dict[str, str]] = [
     {"uri": "avd://brain/decisions/{id}", "name": "Brain Decision", "mimeType": "application/json", "description": "Pinned Second Brain decision by ID."},
     {"uri": "avd://benchmarks/latest", "name": "Latest Benchmark", "mimeType": "application/json", "description": "Latest Decision 0041 benchmark artifact."},
     {"uri": "avd://status/summary", "name": "Status Summary", "mimeType": "application/json", "description": "Kill-switch, triage inbox, and spend status."},
+]
+
+UI_RESOURCE_SPECS: list[dict[str, Any]] = [
+    {
+        "uri": f"ui://avd-workbench/{kind}",
+        "name": f"AVD Workbench {kind.title()} Card",
+        "mimeType": MCP_APP_MIME_TYPE,
+        "description": f"Read-only zero-JS MCP App card for {SAMPLE_APP_SCHEMA_VERSIONS[kind]}.",
+        "_meta": {"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}},
+    }
+    for kind in ("posture", "plan", "evidence", "deploy", "benchmark", "lineage")
 ]
 
 # Exact 8 Prompts (/halt intentionally excluded from MCP Prompts).
@@ -661,6 +690,7 @@ class AvdSwarmMcpCore:
         self.prepaid_basic_aux_gb = float(prepaid_basic_aux_gb)
         self.price_opener = price_opener
         self.kql_executor = kql_executor
+        self._proposal_lock = threading.Lock()
 
         self.schemas = ArtifactSchemaRegistry(self.repo_root)
         self.egress = EgressChokepoint(egress_mode=egress_mode, repo_root=self.repo_root)
@@ -747,13 +777,14 @@ class AvdSwarmMcpCore:
                         "category": spec["category"],
                         "sideEffects": spec["sideEffects"],
                         "schemaVersion": spec["schemaVersion"],
+                        "ui": {"resourceUri": spec["uiResourceUri"]},
                     },
                 }
             )
         return out
 
-    def list_resources(self) -> list[dict[str, str]]:
-        return [dict(r) for r in RESOURCE_SPECS]
+    def list_resources(self) -> list[dict[str, Any]]:
+        return [copy.deepcopy(r) for r in (*RESOURCE_SPECS, *UI_RESOURCE_SPECS)]
 
     def list_prompts(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -799,6 +830,13 @@ class AvdSwarmMcpCore:
 
     def read_resource(self, uri: str) -> dict[str, Any]:
         self._check_switch(kind="resource", name=uri)
+        if uri.startswith("ui://avd-workbench/"):
+            kind = uri[len("ui://avd-workbench/"):].strip("/")
+            try:
+                app_res = render_mcp_app_resource(kind, build_sample_mcp_app_envelope(kind))
+            except ValueError as exc:
+                raise ToolExecutionError(str(exc), code=-32002) from exc
+            return {"contents": [app_res]}
         if uri == "avd://estate/posture":
             res = self._tool_posture_get({"maxRows": 200})
         elif uri == "avd://status/summary":
@@ -840,7 +878,15 @@ class AvdSwarmMcpCore:
             ]
         }
 
-    def call_tool(self, tool_name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+    def call_tool(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        requested_by: str | None = None,
+        caller_profile: str | None = None,
+        force_preview_only: bool = False,
+    ) -> dict[str, Any]:
         # 1. Positive frozen allowlist check BEFORE anything else.
         if tool_name not in FROZEN_TOOL_ALLOWLIST:
             raise ToolExecutionError(
@@ -849,6 +895,7 @@ class AvdSwarmMcpCore:
             )
         # 2. Kill-switch check (interactive-harness, isPerson: false).
         position, preview_only = self._check_switch(kind="tool", name=tool_name)
+        eff_preview_only = bool(preview_only or force_preview_only)
         # 3. Argument schema + recursive forbidden-key check.
         args = arguments if arguments is not None else {}
         if not isinstance(args, dict):
@@ -863,12 +910,32 @@ class AvdSwarmMcpCore:
             "avd_brain_query": self._tool_brain_query,
             "avd_evidence_query": self._tool_evidence_query,
             "avd_evidence_query_metered": self._tool_evidence_query_metered,
-            "avd_propose_change": lambda a: self._tool_propose(a, action_kind="change-proposal", preview_only=preview_only, position=position),
-            "avd_propose_playbook_run": lambda a: self._tool_propose(a, action_kind="playbook-run", preview_only=preview_only, position=position),
+            "avd_propose_change": lambda a: self._tool_propose(
+                a,
+                action_kind="change-proposal",
+                preview_only=eff_preview_only,
+                position=position,
+                requested_by=requested_by,
+            ),
+            "avd_propose_playbook_run": lambda a: self._tool_propose(
+                a,
+                action_kind="playbook-run",
+                preview_only=eff_preview_only,
+                position=position,
+                requested_by=requested_by,
+            ),
             "avd_status_get": self._tool_status_get,
             "avd_budget_check": self._tool_budget_check,
         }
-        return handlers[tool_name](args)
+        result = handlers[tool_name](args)
+        if requested_by is not None:
+            meta = result.setdefault("_meta", {})
+            if isinstance(meta, dict):
+                meta["io.avd-ops/caller"] = {
+                    "requestedBy": requested_by,
+                    "callerProfile": caller_profile or self.caller_id,
+                }
+        return result
 
     # ---------- Tool implementations ----------
 
@@ -1094,7 +1161,11 @@ class AvdSwarmMcpCore:
         monthly_cap = float(budget_gate.get("monthlyCapUsd", 150.0))
         cloud_env = str(args.get("cloudEnvironment") or "commercial")
         sku = str(args.get("skuName") or "").strip()
-        region = str(args.get("region") or "eastus2").strip()
+        region = str(args.get("region") or "eastus2").strip().lower()
+        if sku and not ARM_SKU_RE.match(sku):
+            raise InputValidationError(f"avd_blueprint_draft: invalid ARM skuName {sku!r}")
+        if not ARM_REGION_RE.match(region):
+            raise InputValidationError(f"avd_blueprint_draft: invalid ARM region {region!r}")
         hours_day = float(args.get("hoursPerDay", 8.0))
         vm_count = int(args.get("vmCount", 1))
         target_repo = str(args.get("targetRepo") or "avd-ops/FederalAVD")
@@ -1236,17 +1307,10 @@ class AvdSwarmMcpCore:
         action_kind: str,
         preview_only: bool,
         position: str,
+        requested_by: str | None = None,
     ) -> dict[str, Any]:
         if action_kind == "playbook-run" and self.caller_id == "sre-agent":
             raise ToolExecutionError("sre-agent is barred from avd_propose_playbook_run (spec.md:124).", code=-32002)
-
-        now = time.monotonic()
-        self._proposal_timestamps = [ts for ts in self._proposal_timestamps if now - ts < 3600.0]
-        if len(self._proposal_timestamps) >= MAX_PLANS_PER_HOUR or self._session_proposals >= MAX_SESSION_PROPOSALS:
-            raise ToolExecutionError(
-                f"Proposal rate cap reached (maxPlansPerHour={MAX_PLANS_PER_HOUR}, per-session={MAX_SESSION_PROPOSALS}).",
-                code=-32005,
-            )
 
         plan = args["plan"]
         state = (
@@ -1268,6 +1332,18 @@ class AvdSwarmMcpCore:
         )
 
         if placement_errs:
+            if not preview_only:
+                with self._proposal_lock:
+                    now = time.monotonic()
+                    self._proposal_timestamps = [ts for ts in self._proposal_timestamps if now - ts < 3600.0]
+                    if (
+                        len(self._proposal_timestamps) >= MAX_PLANS_PER_HOUR
+                        or self._session_proposals >= MAX_SESSION_PROPOSALS
+                    ):
+                        raise ToolExecutionError(
+                            f"Proposal rate cap reached (maxPlansPerHour={MAX_PLANS_PER_HOUR}, per-session={MAX_SESSION_PROPOSALS}).",
+                            code=-32005,
+                        )
             payload["gateStatus"] = "refused"
             payload["persisted"] = False
             payload["approvable"] = False
@@ -1275,29 +1351,48 @@ class AvdSwarmMcpCore:
             note = "refused by placement guardrail (not persisted)"
         else:
             if not preview_only and position == "run":
-                self._proposal_timestamps.append(now)
-                self._session_proposals += 1
-                if self.bundle_dir is not None:
-                    rel = f"{payload['fullPlanHash64']}.bundle.json"
-                    bundle_doc = {
-                        "schema": "avd-swarm-local-bundle/v1",
-                        "planId": str(plan.get("planId") or "unknown"),
-                        "fullPlanHash64": payload["fullPlanHash64"],
-                        "approvable": False,
-                        "approvedByLocalCli": False,
-                        "actionKind": action_kind,
-                        "createdAtUtc": _utc_now(),
-                        "plan": plan,
-                    }
-                    written = write_confined_exclusive(
-                        self.bundle_dir,
-                        rel,
-                        (json.dumps(bundle_doc, indent=2, sort_keys=True) + "\n").encode("utf-8"),
-                    )
-                    persisted = True
-                    bundle_path_str = written.name
-                    payload["persisted"] = True
-                    payload["bundlePath"] = bundle_path_str
+                with self._proposal_lock:
+                    now = time.monotonic()
+                    self._proposal_timestamps = [ts for ts in self._proposal_timestamps if now - ts < 3600.0]
+                    if (
+                        len(self._proposal_timestamps) >= MAX_PLANS_PER_HOUR
+                        or self._session_proposals >= MAX_SESSION_PROPOSALS
+                    ):
+                        raise ToolExecutionError(
+                            f"Proposal rate cap reached (maxPlansPerHour={MAX_PLANS_PER_HOUR}, per-session={MAX_SESSION_PROPOSALS}).",
+                            code=-32005,
+                        )
+                    if self.bundle_dir is not None:
+                        rel = f"{payload['fullPlanHash64']}.bundle.json"
+                        bundle_doc: dict[str, Any] = {
+                            "schema": "avd-swarm-local-bundle/v1",
+                            "planId": str(plan.get("planId") or "unknown"),
+                            "fullPlanHash64": payload["fullPlanHash64"],
+                            "approvable": False,
+                            "approvedByLocalCli": False,
+                            "actionKind": action_kind,
+                            "createdAtUtc": _utc_now(),
+                            "plan": plan,
+                        }
+                        if requested_by is not None:
+                            bundle_doc["requestedBy"] = requested_by
+                        try:
+                            written = write_confined_exclusive(
+                                self.bundle_dir,
+                                rel,
+                                (json.dumps(bundle_doc, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+                            )
+                        except FileExistsError as exc:
+                            raise ToolExecutionError(
+                                f"Proposal bundle already exists for plan {payload['fullPlanHash64']}.",
+                                code=-32000,
+                            ) from exc
+                        persisted = True
+                        bundle_path_str = written.name
+                        payload["persisted"] = True
+                        payload["bundlePath"] = bundle_path_str
+                    self._proposal_timestamps.append(now)
+                    self._session_proposals += 1
 
             note = "preview only (halt-actions, not persisted)" if preview_only else "approvable: false until CLI approve-local"
         return self._wrap_artifact(

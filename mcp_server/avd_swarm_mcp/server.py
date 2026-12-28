@@ -22,7 +22,19 @@ from .contracts import InputValidationError, SchemaValidationError
 from .tools import AvdSwarmMcpCore, ToolExecutionError
 
 SERVER_NAME = "avd-swarm-mcp"
+PROTOCOL_2026 = "2026-07-28"
+LEGACY_PROTOCOLS = ("2025-11-25", "2025-06-18")
+SUPPORTED_PROTOCOLS = (PROTOCOL_2026, *LEGACY_PROTOCOLS)
 PROTOCOL_VERSION = "2025-06-18"
+
+
+def negotiate_legacy_protocol(requested: Any, *, default: str = PROTOCOL_VERSION) -> str:
+    """Mutually negotiate legacy MCP protocol version against `LEGACY_PROTOCOLS`."""
+    if isinstance(requested, str):
+        candidate = requested.strip()
+        if candidate in LEGACY_PROTOCOLS:
+            return candidate
+    return default
 
 
 def handle_jsonrpc_message(core: AvdSwarmMcpCore, payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -41,8 +53,9 @@ def handle_jsonrpc_message(core: AvdSwarmMcpCore, payload: dict[str, Any]) -> di
 
     try:
         if method == "initialize":
+            negotiated = negotiate_legacy_protocol(params.get("protocolVersion"), default=PROTOCOL_VERSION)
             result: dict[str, Any] = {
-                "protocolVersion": PROTOCOL_VERSION,
+                "protocolVersion": negotiated,
                 "serverInfo": {"name": SERVER_NAME, "version": __version__},
                 "capabilities": {
                     "tools": {"listChanged": False},
@@ -163,10 +176,14 @@ def build_sdk_server(core: AvdSwarmMcpCore) -> Any:
         try:
             res = core.call_tool(params.name, dict(params.arguments or {}))
             content = [mcp_types.TextContent(type="text", text=c["text"]) for c in res["content"]]
+            kwargs: dict[str, Any] = {}
+            if isinstance(res.get("_meta"), dict):
+                kwargs["meta"] = res["_meta"]
             return mcp_types.CallToolResult(
                 content=content,
                 structured_content=res["structuredContent"],
                 is_error=False,
+                **kwargs,
             )
         except (ToolExecutionError, InputValidationError, SchemaValidationError, ValueError) as exc:
             return mcp_types.CallToolResult(
@@ -181,6 +198,7 @@ def build_sdk_server(core: AvdSwarmMcpCore) -> Any:
                 name=r["name"],
                 description=r["description"],
                 mime_type=r["mimeType"],
+                **({"meta": r["_meta"]} if isinstance(r.get("_meta"), dict) else {}),
             )
             for r in core.list_resources()
             if "{" not in r["uri"]
@@ -194,6 +212,7 @@ def build_sdk_server(core: AvdSwarmMcpCore) -> Any:
                 name=r["name"],
                 description=r["description"],
                 mime_type=r["mimeType"],
+                **({"meta": r["_meta"]} if isinstance(r.get("_meta"), dict) else {}),
             )
             for r in core.list_resources()
             if "{" in r["uri"]
@@ -207,6 +226,7 @@ def build_sdk_server(core: AvdSwarmMcpCore) -> Any:
                 uri=c["uri"],
                 mime_type=c["mimeType"],
                 text=c["text"],
+                **({"meta": c["_meta"]} if isinstance(c.get("_meta"), dict) else {}),
             )
             for c in res["contents"]
         ]

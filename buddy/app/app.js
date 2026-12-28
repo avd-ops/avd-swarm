@@ -1501,6 +1501,10 @@
           confirm: confirmationText.trim()
         })
       });
+      if (res.status === 401) {
+        showSignInWithDraft();
+        return;
+      }
       if (!res.ok) {
         throw new Error("Trip failed");
       }

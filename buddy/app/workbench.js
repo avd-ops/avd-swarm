@@ -124,6 +124,7 @@
     "mixed": "Mixed"
   };
   let runtimeTier = "demo";
+  let isUnauthenticated = false;
   let hostedStaticBaseUrl = DEFAULT_HOSTED_ZONE_A_BASE;
 
   function safeStaticBaseUrl(rawUrl) {
@@ -520,11 +521,18 @@
       renderer(DEMO_ARTIFACTS[kind]);
       return;
     }
+    if (isUnauthenticated) {
+      return;
+    }
     try {
       const res = await fetch("/api/artifacts/" + encodeURIComponent(kind), {
         headers: { Accept: "application/json" },
         cache: "no-store"
       });
+      if (res.status === 401) {
+        isUnauthenticated = true;
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         renderer(data);
@@ -734,7 +742,12 @@
         headers: { Accept: "application/json" },
         cache: "no-store"
       });
+      if (res.status === 401) {
+        isUnauthenticated = true;
+        return;
+      }
       if (res.ok) {
+        isUnauthenticated = false;
         const statusData = await res.json();
         if (statusData && typeof statusData.runtimeTier === "string" && statusData.runtimeTier) {
           runtimeTier = statusData.runtimeTier;

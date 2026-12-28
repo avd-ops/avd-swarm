@@ -13,9 +13,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from buddy import assistant_router as ar  # noqa: E402
-from buddy import server as buddy_server  # noqa: E402
-from buddy import transcript_store as ts  # noqa: E402
+from buddy import assistant_router as ar
+from buddy import server as buddy_server
+from buddy import transcript_store as ts
 
 
 class ScopeGateAndWindowTests(unittest.TestCase):
@@ -145,7 +145,7 @@ class AssistantServerHardeningTests(unittest.TestCase):
         self.assertIsNone(d1["turn"]["aside"])
 
     def test_redacted_transcript_store_and_feedback_stay_tenant_only(self):
-        fake_sub = "-".join(["11111111", "2222", "3333", "4444", "555555555555"])
+        fake_sub = "-".join(["11111111", "2222", "3333", "4444", "555555555555"])  # noqa: FLY002
         _, d1 = self._post(
             "/api/turns",
             {
@@ -182,19 +182,23 @@ class AssistantServerHardeningTests(unittest.TestCase):
         for needle in (
             "external: true",
             "allowInsecure: false",
-            "unauthenticatedClientAction: 'RedirectToLoginPage'",
+            "unauthenticatedClientAction: 'AllowAnonymous'",
             "enabled: false",
             "concurrentRequests: '10'",
             "minReplicas: 0",
+            "maxReplicas: 1",
             "APPINSIGHTS_DISABLED",
+            "BUDDY_EXPECTED_AUD",
+            "BUDDY_EXPECTED_ISS",
+            "BUDDY_EXPECTED_TID",
             "Microsoft.Consumption/budgets",
         ):
             self.assertIn(needle, bicep)
+        self.assertNotIn("RedirectToLoginPage", bicep)
+        self.assertNotIn("redirectToProvider", bicep)
+        self.assertNotIn("excludedPaths", bicep)
 
     def test_load_docs_from_sources_and_microsoft_learn_mechanical_queries(self):
-        import io
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             sb = tmp_path / "avd-second-brain"
@@ -259,8 +263,9 @@ class AssistantServerHardeningTests(unittest.TestCase):
                 captured["url"] = req.full_url
                 return _FakeResp()
 
+            synth_guid = "-".join(["12345678", "1234", "1234", "1234", "1234567890ab"])  # noqa: FLY002
             learn_hits = ar.query_microsoft_learn(
-                f"FSLogix 0x0000052e {'-'.join(['12345678', '1234', '1234', '1234', '1234567890ab'])} 10.0.0.5 user@contoso.com",
+                f"FSLogix 0x0000052e {synth_guid} 10.0.0.5 user@contoso.com",
                 opener=fake_opener,
             )
             self.assertEqual(len(learn_hits), 1)
@@ -352,7 +357,6 @@ class AssistantServerHardeningTests(unittest.TestCase):
         self.assertRegex(str(rem_pin.get("pinned_sha", "")), r"^[0-9a-f]{40}$")
 
     def test_build_sqlite_index_and_readonly_brain_index(self):
-        import tempfile
         from buddy import build_brain_index
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -475,6 +479,7 @@ class AssistantServerHardeningTests(unittest.TestCase):
     def test_avd_ops_brain_layout_and_default_path(self):
         import os
         from unittest import mock
+
         from buddy import build_brain_index
 
         with tempfile.TemporaryDirectory() as tmp:

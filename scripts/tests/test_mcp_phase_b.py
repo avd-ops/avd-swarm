@@ -137,26 +137,41 @@ class McpPhaseBConformanceTests(unittest.TestCase):
         st_hz, _, _ = _http_req(self.base_url, "/healthz")
         self.assertEqual(st_hz, 200)
 
-        # OAuth metadata disables DCR (no registration_endpoint) and uses PKCE S256
-        st_meta, _, raw_meta = _http_req(self.base_url, "/.well-known/oauth-authorization-server")
-        self.assertEqual(st_meta, 200)
-        meta = json.loads(raw_meta.decode("utf-8"))
-        self.assertNotIn("registration_endpoint", meta)
-        self.assertEqual(meta["code_challenge_methods_supported"], ["S256"])
+        # RFC 9728 Protected Resource Metadata on both endpoints; oauth-authorization-server removed (404)
+        st_as, _, _ = _http_req(self.base_url, "/.well-known/oauth-authorization-server")
+        self.assertEqual(st_as, 404)
+        for prm_path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"):
+            st_meta, _, raw_meta = _http_req(self.base_url, prm_path)
+            self.assertEqual(st_meta, 200, prm_path)
+            meta = json.loads(raw_meta.decode("utf-8"))
+            self.assertNotIn("registration_endpoint", meta)
+            self.assertEqual(meta["resource"], self.cfg.expected_aud)
+            self.assertEqual(meta["authorization_servers"], [self.cfg.expected_iss])
+            self.assertEqual(meta["bearer_methods_supported"], ["header"])
+            self.assertEqual(
+                meta["scopes_supported"],
+                [
+                    f"api://avd-swarm-mcp/{http_server.HARNESS_READ_SCOPE}",
+                    f"api://avd-swarm-mcp/{http_server.HARNESS_PROPOSE_SCOPE}",
+                ],
+            )
 
         st_reg, _, _ = _http_req(self.base_url, "/register", method="POST", body={"client_name": "evil"})
         self.assertEqual(st_reg, 403)
 
-        # Bad aud / expired JWT -> 401
+        # Bad aud / expired JWT -> 401 with RFC 9728 WWW-Authenticate header
         for bad_tok in ("tok-bad-aud", "tok-expired", "missing"):
-            st_bad, _, _ = _http_req(
+            st_bad, hdrs_bad, _ = _http_req(
                 self.base_url,
                 "/mcp",
                 method="POST",
                 body={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
-                headers={"Authorization": f"Bearer {bad_tok}"},
+                headers={"Authorization": f"Bearer {bad_tok}", "MCP-Protocol-Version": "2026-07-28"},
             )
             self.assertEqual(st_bad, 401, bad_tok)
+            www_auth = hdrs_bad.get("www-authenticate", "")
+            self.assertIn('resource_metadata="https://mcp.contoso.example/.well-known/oauth-protected-resource"', www_auth)
+            self.assertIn("scope=", www_auth)
 
         # interactive-harness presenting Mcp.Tools.ReadWrite -> 403
         st_esc, _, raw_esc = _http_req(
@@ -164,7 +179,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
-            headers={"Authorization": "Bearer tok-harness-rw"},
+            headers={"Authorization": "Bearer tok-harness-rw", "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st_esc, 403)
         self.assertIn("harness-scope-escalation", raw_esc.decode("utf-8"))
@@ -175,7 +190,11 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
-            headers={"Authorization": "Bearer tok-harness", "Origin": "https://evil.example"},
+            headers={
+                "Authorization": "Bearer tok-harness",
+                "Origin": "https://evil.example",
+                "MCP-Protocol-Version": "2026-07-28",
+            },
         )
         self.assertEqual(st_orig, 403)
         self.assertNotEqual(hdrs_orig.get("access-control-allow-origin"), "*")
@@ -191,32 +210,58 @@ class McpPhaseBConformanceTests(unittest.TestCase):
                 "method": "tools/call",
                 "params": {"name": "avd_status_get", "arguments": {"requestedBy": "admin"}},
             },
-            headers={"Authorization": "Bearer tok-harness"},
+            headers={"Authorization": "Bearer tok-harness", "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st_sp, 400)
 
-        # Valid call without Origin (allowed with Bearer) issues session bound to (oid, azp)
-        st_ok, hdrs_ok, raw_ok = _http_req(
+        # Legacy 2025-11-25 handshake issues session bound to (oid, azp)
+        st_init, hdrs_init, _ = _http_req(
             self.base_url,
             "/mcp",
             method="POST",
-            body={"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
+            body={"jsonrpc": "2.0", "id": 5, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
             headers={"Authorization": "Bearer tok-harness"},
         )
-        self.assertEqual(st_ok, 200)
-        sid = hdrs_ok["mcp-session-id"]
-        res_ok = json.loads(raw_ok.decode("utf-8"))["result"]
-        self.assertEqual(res_ok["_serverMeta"]["requestedBy"], "oid-harness-1")
+        self.assertEqual(st_init, 200)
+        sid = hdrs_init["mcp-session-id"]
+        st_notif, _, _ = _http_req(
+            self.base_url,
+            "/mcp",
+            method="POST",
+            body={"jsonrpc": "2.0", "method": "notifications/initialized"},
+            headers={"Authorization": "Bearer tok-harness", "Mcp-Session-Id": sid},
+        )
+        self.assertEqual(st_notif, 202)
 
-        # Session mismatch with different (oid, azp) -> 403
-        st_mm, _, _ = _http_req(
+        st_ok, _, raw_ok = _http_req(
             self.base_url,
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
+            headers={"Authorization": "Bearer tok-harness", "Mcp-Session-Id": sid},
+        )
+        self.assertEqual(st_ok, 200)
+        res_ok = json.loads(raw_ok.decode("utf-8"))["result"]
+        self.assertEqual(res_ok["_meta"]["io.avd-ops/caller"]["requestedBy"], "oid-harness-1")
+
+        # Session mismatch with different (oid, azp) -> 403; unknown session -> 404
+        st_mm, _, _ = _http_req(
+            self.base_url,
+            "/mcp",
+            method="POST",
+            body={"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
             headers={"Authorization": "Bearer tok-human", "Mcp-Session-Id": sid},
         )
         self.assertEqual(st_mm, 403)
+
+        st_unk, _, _ = _http_req(
+            self.base_url,
+            "/mcp",
+            method="POST",
+            body={"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
+            headers={"Authorization": "Bearer tok-harness", "Mcp-Session-Id": "unknown-session-id"},
+        )
+        self.assertEqual(st_unk, 404)
 
     def test_row10_kill_switch_refusal_matrix(self) -> None:
         # halt-agents refuses interactive-harness while browser-workbench Layer 0 reads stay open
@@ -226,7 +271,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
-            headers={"Authorization": "Bearer tok-harness"},
+            headers={"Authorization": "Bearer tok-harness", "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st_h, 403)
         st_p, _, _ = _http_req(
@@ -234,7 +279,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 11, "method": "prompts/get", "params": {"name": "assess", "arguments": {}}},
-            headers={"Authorization": "Bearer tok-harness"},
+            headers={"Authorization": "Bearer tok-harness", "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st_p, 403)
         st_b, _, _ = _http_req(
@@ -242,7 +287,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
-            headers={"Authorization": "Bearer tok-human"},
+            headers={"Authorization": "Bearer tok-human", "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st_b, 200)
 
@@ -258,7 +303,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
                 "method": "tools/call",
                 "params": {"name": "avd_evidence_query_metered", "arguments": {"queryId": "wvd-session-diagnostics-basic-24h"}},
             },
-            headers={"Authorization": "Bearer tok-harness"},
+            headers={"Authorization": "Bearer tok-harness", "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st_m, 403)
 
@@ -269,7 +314,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
-            headers={"Authorization": "Bearer tok-human"},
+            headers={"Authorization": "Bearer tok-human", "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st_all, 503)
 
@@ -281,7 +326,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 15, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
-            headers={"Authorization": "Bearer tok-human"},
+            headers={"Authorization": "Bearer tok-human", "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st_unr, 503)
 
@@ -298,10 +343,18 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             },
         )
         self.assertEqual(app_res["uri"], "ui://avd-workbench/plan")
-        self.assertEqual(app_res["csp"], mcp_apps.MCP_APP_CSP)
-        self.assertNotIn("allow-same-origin", app_res["sandbox"])
+        self.assertEqual(app_res["mimeType"], "text/html;profile=mcp-app")
+        self.assertNotIn("csp", app_res)
+        self.assertNotIn("sandbox", app_res)
+        self.assertNotIn("meta", app_res)
+        self.assertEqual(app_res["_meta"]["ui"]["csp"], {"connectDomains": [], "resourceDomains": []})
+        self.assertNotIn("frameDomains", app_res["_meta"]["ui"])
+        self.assertIn("script-src 'none'", mcp_apps.MCP_APP_CSP)
+        self.assertNotIn("script-src 'self'", mcp_apps.MCP_APP_CSP)
+        self.assertFalse(hasattr(mcp_apps, "MCP_APP_SANDBOX"))
         self.assertIn(full_hash, app_res["text"])
-        self.assertFalse(app_res["meta"]["hasApproveButton"])
+        self.assertFalse(app_res["_meta"]["io.avd-ops/readOnly"]["hasApproveButton"])
+        self.assertTrue(app_res["_meta"]["io.avd-ops/readOnly"]["untrusted"])
         self.assertIsNone(mcp_apps.validate_approval_route("https://evil.example/avd-ops/avd-swarm"))
         self.assertIsNone(mcp_apps.validate_approval_route("https://user:pass@github.com/avd-ops/avd-swarm"))
 
@@ -325,10 +378,11 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             self.assertEqual(set(row.keys()), {"timestamp", "tool", "status", "reasonCode", "hmacOid", "count"})
             self.assertEqual(row["hmacOid"], "anonymous")
 
-        # Pre-auth rate limit -> 429
+        # Pre-auth rate limit -> 429 (black-box HTTP requests)
         self.cfg.pre_auth_rpm = 2
-        self.state._rate_hits = [time.time(), time.time()]
         self.state.clock = time.time
+        for _ in range(2):
+            _http_req(self.base_url, "/mcp", method="POST", body={})
         st_429, hdrs_429, _ = _http_req(self.base_url, "/mcp", method="POST", body={})
         self.assertEqual(st_429, 429)
         self.assertEqual(hdrs_429.get("retry-after"), "60")
@@ -357,14 +411,23 @@ class McpPhaseBConformanceTests(unittest.TestCase):
         self.assertIn("maxReplicas: 1", bicep)
         self.assertIn("APPINSIGHTS_DISABLED", bicep)
         self.assertIn("Microsoft.App/containerApps/authConfigs@2024-03-01", bicep)
-        self.assertIn("Return401", bicep)
+        self.assertIn("AllowAnonymous", bicep)
+        self.assertNotIn("Return401", bicep)
+        self.assertNotIn("excludedPaths", bicep)
         self.assertIn("SWARM_MCP_TRUST_EASY_AUTH", bicep)
         self.assertIn("enabled: false", bicep)
         self.assertIn("param corsAllowedOrigins array = []", bicep)
         self.assertIn("corsPolicy:", bicep)
         self.assertIn("exposeHeaders:", bicep)
         self.assertIn("'Mcp-Session-Id'", bicep)
+        self.assertIn("'WWW-Authenticate'", bicep)
+        self.assertIn("'MCP-Protocol-Version'", bicep)
+        self.assertIn("'Mcp-Method'", bicep)
+        self.assertIn("'Mcp-Name'", bicep)
+        self.assertIn("'Accept'", bicep)
         self.assertIn("allowCredentials: false", bicep)
+        self.assertIn("budget-avdswarm-mcp-${suffix}", bicep)
+        self.assertIn("Microsoft.Consumption/budgets@2023-11-01", bicep)
         self.assertNotIn("'*'", bicep)
 
     def test_easy_auth_principal_parsing_trust_gate_and_v2_guid_aud(self) -> None:
@@ -422,7 +485,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 20, "method": "tools/list"},
-            headers={"X-MS-CLIENT-PRINCIPAL": harness_hdr},
+            headers={"X-MS-CLIENT-PRINCIPAL": harness_hdr, "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st, 401)
 
@@ -435,7 +498,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 21, "method": "tools/list"},
-            headers={"X-MS-CLIENT-PRINCIPAL-ID": "oid-bare"},
+            headers={"X-MS-CLIENT-PRINCIPAL-ID": "oid-bare", "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st, 401)
 
@@ -445,7 +508,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 22, "method": "tools/list"},
-            headers={"X-MS-CLIENT-PRINCIPAL": harness_hdr},
+            headers={"X-MS-CLIENT-PRINCIPAL": harness_hdr, "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st, 200)
         self.assertEqual(len(json.loads(raw.decode("utf-8"))["result"]["tools"]), 11)
@@ -456,10 +519,10 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 23, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
-            headers={"X-MS-CLIENT-PRINCIPAL": harness_hdr},
+            headers={"X-MS-CLIENT-PRINCIPAL": harness_hdr, "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st, 200)
-        meta = json.loads(raw.decode("utf-8"))["result"]["_serverMeta"]
+        meta = json.loads(raw.decode("utf-8"))["result"]["_meta"]["io.avd-ops/caller"]
         self.assertEqual(meta["requestedBy"], "oid-ea-harness")
         self.assertEqual(meta["callerProfile"], "interactive-harness")
 
@@ -469,7 +532,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 24, "method": "tools/list"},
-            headers={"X-MS-CLIENT-PRINCIPAL": harness_rw_hdr},
+            headers={"X-MS-CLIENT-PRINCIPAL": harness_rw_hdr, "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st, 403)
         self.assertEqual(json.loads(raw.decode("utf-8"))["error"], "harness-scope-escalation")
@@ -480,7 +543,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 25, "method": "tools/list"},
-            headers={"X-MS-CLIENT-PRINCIPAL": bad_aud_hdr},
+            headers={"X-MS-CLIENT-PRINCIPAL": bad_aud_hdr, "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st, 401)
         self.assertEqual(json.loads(raw.decode("utf-8"))["error"], "bad-audience")
@@ -492,7 +555,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 26, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
-            headers={"X-MS-CLIENT-PRINCIPAL": harness_hdr},
+            headers={"X-MS-CLIENT-PRINCIPAL": harness_hdr, "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st_h, 403)
         self.assertEqual(json.loads(raw_h.decode("utf-8"))["error"], "halt-agents-harness-blocked")
@@ -502,7 +565,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             "/mcp",
             method="POST",
             body={"jsonrpc": "2.0", "id": 27, "method": "tools/call", "params": {"name": "avd_status_get", "arguments": {}}},
-            headers={"X-MS-CLIENT-PRINCIPAL": human_hdr},
+            headers={"X-MS-CLIENT-PRINCIPAL": human_hdr, "MCP-Protocol-Version": "2026-07-28"},
         )
         self.assertEqual(st_u, 200)
 

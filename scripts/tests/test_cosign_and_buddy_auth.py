@@ -8,8 +8,9 @@ import http.client
 import json
 import sys
 import threading
+import time
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from http.server import HTTPServer
 from pathlib import Path
 
@@ -18,14 +19,14 @@ for p in (ROOT / "gate", ROOT / "buddy"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from avd_gate import apply as gate_apply  # noqa: E402
-from avd_gate.cosign import sign_cosignature, verify_cosignature  # noqa: E402
-import server as buddy_server  # noqa: E402
+import server as buddy_server
+from avd_gate import apply as gate_apply
+from avd_gate.cosign import sign_cosignature, verify_cosignature
 
 
 class CosignVerificationTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.now = datetime(2026, 11, 16, 15, 0, tzinfo=timezone.utc)
+        self.now = datetime(2026, 11, 16, 15, 0, tzinfo=UTC)
         self.issued = (self.now - timedelta(minutes=2)).isoformat()
         self.expires = (self.now + timedelta(minutes=30)).isoformat()
         self.full_hash = "a" * 64
@@ -236,7 +237,15 @@ class BuddyPlanAndTripAuthTests(unittest.TestCase):
 
         # Authenticated request gets 200 HTML
         principal = base64.b64encode(
-            json.dumps({"userId": "oid-1", "userDetails": "operator@contoso.com"}).encode("utf-8")
+            json.dumps(
+                {
+                    "claims": [
+                        {"typ": "oid", "val": "oid-1"},
+                        {"typ": "preferred_username", "val": "operator@contoso.com"},
+                        {"typ": "exp", "val": str(int(time.time()) + 1800)},
+                    ]
+                }
+            ).encode("utf-8")
         ).decode("ascii")
         status_ok, body_ok, headers_ok = self._req(
             "GET", "/plans/plan-123", headers={"X-MS-CLIENT-PRINCIPAL": principal}
