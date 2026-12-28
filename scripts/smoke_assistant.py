@@ -32,15 +32,15 @@ def run_smoke(*, offline: bool = False) -> int:
             assert resp.status == 200, f"GET /api/status returned {resp.status}"
 
         cases = [
-            ("guru", "FSLogix 0x0000052e", "sm-guru-1"),
-            ("guru", "Accelerated Networking", "sm-guru-2"),
-            ("guru", "RDP Shortpath UDP 3390", "sm-guru-3"),
-            ("buddy", "FSLogix Kerberos", "sm-buddy-1"),
+            ("explain", "FSLogix 0x0000052e", "sm-explain-1", "stance"),
+            ("explain", "Accelerated Networking", "sm-explain-2", "stance"),
+            ("explain", "RDP Shortpath UDP 3390", "sm-explain-3", "stance"),
+            ("buddy", "FSLogix Kerberos", "sm-buddy-1", "mode"),
         ]
-        for mode, question, key in cases:
+        for val, question, key, field in cases:
             req = urllib.request.Request(
                 f"{base}/api/turns",
-                data=json.dumps({"question": question, "mode": mode, "idempotencyKey": key}).encode("utf-8"),
+                data=json.dumps({"question": question, field: val, "idempotencyKey": key}).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
@@ -50,7 +50,7 @@ def run_smoke(*, offline: bool = False) -> int:
             learn = turn.get("learnLinks") or []
             sources = sorted({d.get("source") for d in docs})
             badge = turn.get("sourceBadge") or ""
-            print(f"[{mode}] {question!r} -> badge={badge!r} docs={len(docs)} sources={sources} learnLinks={len(learn)}")
+            print(f"[{field}={val}] {question!r} -> badge={badge!r} docs={len(docs)} sources={sources} learnLinks={len(learn)}")
             assert "0 tokens" in badge, f"Expected 0 tokens in {turn}"
             assert len(docs) >= 1, f"Expected docs for {question}"
             if not offline:

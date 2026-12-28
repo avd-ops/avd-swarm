@@ -220,6 +220,10 @@ export function assertRedactedForExternal(text) {
   const s = String(text || '');
   const leakPatterns = [
     { name: 'GUID', re: /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i },
+    { name: 'Subscription path', re: /\/subscriptions\/[A-Za-z0-9-]+/i },
+    { name: 'SAS token', re: /[?&](?:sig|sv)=[^&\s]+/i },
+    { name: 'API key', re: /\b(?:sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})\b/ },
+    { name: 'Tenant domain', re: /\b[A-Za-z0-9-]+\.onmicrosoft\.com\b/i },
     { name: 'Email', re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/ },
     { name: 'IPv4', re: /\b(?!127\.0\.0\.1\b|0\.0\.0\.0\b)(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b/ },
     { name: 'UNC path', re: /\\\\[A-Za-z0-9._-]+\\/ }
@@ -240,14 +244,30 @@ async function callAvdAssistant(llmCfg, promptBundle, opts = {}, fetchImpl = glo
 
   const baseEndpoint = llmCfg.endpoint.replace(/\/+$/, '');
   const turnsUrl = baseEndpoint.endsWith('/api/turns') ? baseEndpoint : `${baseEndpoint}/api/turns`;
+  let originHeader = '';
+  try {
+    originHeader = new URL(turnsUrl).origin;
+  } catch (_err) {
+    originHeader = '';
+  }
   const headers = { 'Content-Type': 'application/json' };
+  if (originHeader) {
+    headers.Origin = originHeader;
+  }
+  if (opts.csrfToken || llmCfg.csrfToken) {
+    headers['X-AVD-CSRF'] = String(opts.csrfToken || llmCfg.csrfToken);
+  }
   if (llmCfg.apiKey) {
     headers.Authorization = `Bearer ${llmCfg.apiKey}`;
   }
 
+  const modeToStance = { chief_of_staff: 'brief', buddy: 'brief', red_team: 'challenge', guru: 'explain' };
+  const rawStance = opts.c24PlanLocked
+    ? 'challenge'
+    : (Core.CANONICAL_STANCES.includes(opts.stance) ? opts.stance : (modeToStance[opts.assistantMode] || 'explain'));
   const payload = {
     question: promptBundle.redactedQuestion,
-    mode: opts.assistantMode || 'guru',
+    stance: rawStance,
     idempotencyKey: opts.idempotencyKey || crypto.randomUUID(),
     synthesize: true,
     context: promptBundle.userPrompt
@@ -655,24 +675,36 @@ export function createRemediationServer(options = {}) {
           if (llmCfg.enabled && body.synthesize === true && reply.canSynthesize !== false) {
             try {
               const isSwarmAssistant = llmCfg.provider === 'avd-assistant';
-              const llmAnswer = isSwarmAssistant
-                ? await callAvdAssistant(llmCfg, promptBundle, { assistantMode: reply.assistantMode, idempotencyKey: body.idempotencyKey }, llmFetch)
+              const c24PlanLocked = Boolean(body.c24Plan || reply.assistantMode === 'red_team');
+              const llmAnswerRaw = isSwarmAssistant
+                ? await callAvdAssistant(
+                  llmCfg,
+                  promptBundle,
+                  {
+                    assistantMode: reply.assistantMode,
+                    stance: body.stance,
+                    c24PlanLocked,
+                    csrfToken: req.headers['x-avd-csrf'],
+                    idempotencyKey: body.idempotencyKey
+                  },
+                  llmFetch
+                )
                 : await callByoLlm(llmCfg, promptBundle, llmFetch);
-              const verdictCheck = Core.checkVerdictPhrase(llmAnswer);
-              if (!verdictCheck.ok) {
-                reply.verdictFiltered = true;
-                reply.verdictMatched = verdictCheck.matched;
-                return sendJson(res, 200, reply);
-              }
+              const f4 = Core.redactVerdictPhrases(llmAnswerRaw);
+              const llmAnswer = f4.text;
               const firstLine = llmAnswer.split('\n').map((s) => s.trim()).find(Boolean) || reply.bottomLine;
               return sendJson(res, 200, {
                 ...reply,
                 mode: isSwarmAssistant ? 'avd-assistant-redacted' : 'byo-llm-redacted',
+                stance: c24PlanLocked ? 'challenge' : (Core.CANONICAL_STANCES.includes(body.stance) ? body.stance : 'explain'),
+                stanceSource: c24PlanLocked ? 'server-lock' : 'default',
+                verdictFiltered: f4.redacted,
+                verdictMatched: f4.matched[0] || null,
                 unshieldedLocal: !isSwarmAssistant,
                 llmProvider: llmCfg.provider,
                 llmModel: llmCfg.model,
                 sourceBadge: isSwarmAssistant
-                  ? 'Connected avd-assistant (Redacted · Prompt Shields)'
+                  ? 'Connected AVD Assistant (Redacted · Prompt Shields)'
                   : 'Unshielded local BYO-LLM (redacted · ' + llmCfg.provider + ')',
                 bottomLine: firstLine,
                 llmSynthesis: llmAnswer,

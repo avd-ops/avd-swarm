@@ -209,7 +209,7 @@ class WorkbenchPhase1StaticTests(unittest.TestCase):
             self.assertNotIn(forbidden, app_js)
 
         self.assertIn("zero write path in UI", wb_html)
-        self.assertIn("avd-buddy never approves changes inside the app", app_js)
+        self.assertIn("AVD Assistant never approves changes inside the app", app_js)
         self.assertIn('id="confirm-trip-btn"', wb_html)
         self.assertNotIn('id="reset-switch-btn"', wb_html)
         self.assertIn('u.hostname !== "github.com"', wb_js)
@@ -265,7 +265,8 @@ class WorkbenchPhase1StaticTests(unittest.TestCase):
         )
         app_js = (ROOT / "buddy/app/app.js").read_text(encoding="utf-8")
         self.assertIn('resolvedMode === "hard-steady"', app_js)
-        self.assertIn(r"/\d|https?:\/\/|www\.|`|\/subscriptions\//i.test(text)", app_js)
+        self.assertIn(r"\/subscriptions\/", app_js)
+        self.assertIn("[0-9a-f]{32}", app_js)
 
     def test_p1_browser_gate_script_syntax_valid(self) -> None:
         gate_script = ROOT / "scripts/workbench_browser_gate.mjs"
@@ -431,8 +432,8 @@ class WorkbenchPhase1ServerTests(unittest.TestCase):
             "/benchmark": "benchmark",
             "/optimize": "benchmark",
             "/redteam": "plan",
-            "/halt": "plan",
             "/why": "evidence",
+            "/halt": "plan",
         }
         for idx, (cmd, expected_tab) in enumerate(expected_tabs.items()):
             st, _, resp = _http_req(
@@ -446,6 +447,16 @@ class WorkbenchPhase1ServerTests(unittest.TestCase):
             turn = json.loads(resp.decode("utf-8"))["turn"]
             self.assertEqual(turn["tokenCost"], 0, cmd)
             self.assertEqual(turn["artifactTab"], expected_tab, cmd)
+        # /halt mutates switch_position so subsequent turns return 409.
+        self.assertEqual(self.state.switch_position, "halt-agents")
+        st_halted, _, _ = _http_req(
+            self.base_url,
+            "/api/turns",
+            method="POST",
+            body={"question": "/assess after halt", "idempotencyKey": "slash-after-halt"},
+            headers={"Origin": self.base_url, "X-AVD-CSRF": csrf},
+        )
+        self.assertEqual(st_halted, 409)
 
     def test_p1_artifacts_validate_against_executable_schemas(self) -> None:
         for kind, expected_ver in (

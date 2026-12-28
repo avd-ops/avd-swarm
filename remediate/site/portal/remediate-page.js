@@ -1412,15 +1412,16 @@
     $('chat-close-btn').addEventListener('click', function () { setChatOpen(false); });
     $('chat-backdrop').addEventListener('click', function () { setChatOpen(false); });
 
-    document.querySelectorAll('.mode-chip').forEach(function (chip) {
+    const stanceToMode = { brief: 'chief_of_staff', challenge: 'red_team', explain: 'guru' };
+    const stanceLabels = { brief: 'Brief', challenge: 'Review', explain: 'Deep dive' };
+    document.querySelectorAll('[data-stance-pivot]').forEach(function (chip) {
       chip.addEventListener('click', function () {
-        const mode = chip.getAttribute('data-mode') || 'guru';
-        state.assistantMode = mode;
-        document.querySelectorAll('.mode-chip').forEach(function (c) {
-          const active = c === chip;
-          c.classList.toggle('active', active);
-          c.setAttribute('aria-pressed', active ? 'true' : 'false');
-        });
+        const stance = chip.getAttribute('data-stance-pivot') || 'brief';
+        state.assistantMode = stanceToMode[stance] || 'guru';
+        const pill = $('chat-stance-pill');
+        if (pill) pill.textContent = stanceLabels[stance] || 'Brief';
+        const lastQ = state.query || chip.textContent || '';
+        if (lastQ) submitChatQuestion(lastQ);
       });
     });
 

@@ -23,6 +23,7 @@ def turn_for(case: dict, **overrides) -> vc.Turn:
         "language": case.get("language", "en"),
         "humor_setting": case.get("humor_setting", "light"),
         "assistant_mode": case.get("assistant_mode", "buddy"),
+        "stance": case.get("stance"),
     }
     fields.update(overrides)
     return vc.Turn(**fields)
@@ -143,6 +144,29 @@ class AssistantHardening(unittest.TestCase):
         findings = vc.get_verdict_findings("No significant risks, safe to approve.", SETTINGS)
         self.assertTrue(any(f.startswith("verdict-phrase:") for f in findings))
         self.assertEqual(vc.get_verdict_findings("Rollback steps are not verified against target pool.", SETTINGS), [])
+        # Narrowed "safe" must NOT collide with instructional "Safe first step" / "Safe next step".
+        self.assertEqual(vc.get_verdict_findings("Safe first step: put sh-pooled-05 in drain mode.", SETTINGS), [])
+        self.assertEqual(vc.get_verdict_findings("Safe next step: check Container App logs.", SETTINGS), [])
+        self.assertTrue(vc.get_verdict_findings("This plan is safe.", SETTINGS))
+
+    def test_f4_unicode_confusables_and_span_redaction(self):
+        # Zero-width, combining mark, and Cyrillic confusable evasion.
+        obfuscated = "Th\u0456s looks g\u0301\u200bood and is \u0455afe to approve."
+        redacted, findings = vc.redact_verdicts(obfuscated, SETTINGS)
+        self.assertTrue(findings)
+        self.assertIn("[verdict-withheld]", redacted)
+        self.assertIn(vc.NON_APPROVAL_REMINDER, redacted)
+        self.assertNotIn("looks good", redacted.lower())
+
+    def test_hardened_aside_and_challenge_stance_lock(self):
+        ch_turn = vc.Turn(stance=vc.CHALLENGE, events=set(), operator_text="Hello")
+        self.assertEqual(vc.get_mode(ch_turn, SETTINGS), vc.HARD_STEADY)
+        self.assertFalse(vc.aside_allowed(ch_turn, SETTINGS))
+        self.assertEqual(vc.check_reply(ch_turn, "Nice work.", SETTINGS), ["aside-in-challenge"])
+        self.assertIn("emoji-or-symbol", vc.get_aside_findings("Arrow \u2192 here", SETTINGS))
+        self.assertIn("carries-guid", vc.get_aside_findings("Id 0123456789abcdef0123456789abcdef", SETTINGS))
+        self.assertIn("carries-link", vc.get_aside_findings("See contoso.com today", SETTINGS))
+        self.assertIn("carries-resource_id", vc.get_aside_findings("Check /SUBSCRIPTIONS/abc", SETTINGS))
 
     def test_governance_configs_define_all_four_modes(self):
         prices = yaml.safe_load((ROOT / "governance/model-prices.yml").read_text(encoding="utf-8"))

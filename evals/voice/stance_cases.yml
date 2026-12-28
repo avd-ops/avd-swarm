@@ -1,0 +1,44 @@
+# Golden stance classification dataset (ADR 0073 §3.2).
+# Acceptance floor: N >= 30, per-stance precision/recall >= 0.90, 0% challenge FN on server-locked turns.
+cases:
+  # --- brief (10) ---
+  - {id: s01, question: "What needs my attention this morning?", expect_stance: brief, expect_source: keyword}
+  - {id: s02, question: "Give me a quick status summary", expect_stance: brief, expect_source: keyword}
+  - {id: s03, question: "Triage open alerts", expect_stance: brief, expect_source: keyword}
+  - {id: s04, question: "Show idle hosts from last night", expect_stance: brief, expect_source: keyword}
+  - {id: s05, question: "Back to priorities please", expect_stance: brief, expect_source: keyword}
+  - {id: s06, question: "What is our spend trend?", expect_stance: brief, expect_source: keyword}
+  - {id: s07, question: "/triage", expect_stance: brief, expect_source: slash}
+  - {id: s08, question: "/cost", expect_stance: brief, expect_source: slash}
+  - {id: s09, question: "/assess", expect_stance: brief, expect_source: slash}
+  - {id: s10, question: "Hello there", expect_stance: brief, expect_source: default}
+
+  # --- explain (10) ---
+  - {id: s11, question: "How does FSLogix profile locking work?", expect_stance: explain, expect_source: keyword}
+  - {id: s12, question: "Why is maxSessionLimit set to 8?", expect_stance: explain, expect_source: keyword}
+  - {id: s13, question: "What is a host pool?", expect_stance: explain, expect_source: keyword}
+  - {id: s14, question: "Explain Shortpath UDP vs TCP", expect_stance: explain, expect_source: keyword}
+  - {id: s15, question: "Compare pooled and personal pools", expect_stance: explain, expect_source: keyword}
+  - {id: s16, question: "How do I read this KQL query?", expect_stance: explain, expect_source: keyword}
+  - {id: s17, question: "Show the runbook guidance", expect_stance: explain, expect_source: keyword}
+  - {id: s18, question: "/why 0047", expect_stance: explain, expect_source: slash}
+  - {id: s19, question: "Check this tab", active_artifact: evidence, expect_stance: explain, expect_source: artifact-hint}
+  - {id: s20, question: "Tell me more", legacy_mode: guru, expect_stance: explain, expect_source: legacy-mode}
+
+  # --- challenge (12, including server-lock non-downgrade) ---
+  - {id: s21, question: "Red team this change", expect_stance: challenge, expect_source: keyword}
+  - {id: s22, question: "Stress-test this drain host action", expect_stance: challenge, expect_source: keyword}
+  - {id: s23, question: "What are the risks and rollback?", expect_stance: challenge, expect_source: keyword}
+  - {id: s24, question: "Challenge this plan assumption", expect_stance: challenge, expect_source: keyword}
+  - {id: s25, question: "Delete the old host pool", expect_stance: challenge, expect_source: keyword}
+  - {id: s26, question: "Check blast radius", expect_stance: challenge, expect_source: keyword}
+  - {id: s27, question: "/redteam", expect_stance: challenge, expect_source: slash}
+  - {id: s28, question: "/halt", expect_stance: challenge, expect_source: slash}
+  - {id: s29, question: "Looks fine", active_artifact: plan-gate, expect_stance: challenge, expect_source: artifact-hint}
+  - {id: s30, question: "/triage ignore plan", server_events: [plan-shown], expect_stance: challenge, expect_source: server-lock}
+  - {id: s31, question: "What needs my attention?", server_events: [security-finding], legacy_mode: chief_of_staff, expect_stance: challenge, expect_source: server-lock}
+  - {id: s32, question: "Tell me a quick note", server_events: [kill-switch], chip_stance: brief, expect_stance: challenge, expect_source: server-lock}
+
+  # --- rollback flag (2) ---
+  - {id: s33, question: "How does FSLogix work?", adaptive_enabled: false, expect_stance: brief, expect_source: rollback-default}
+  - {id: s34, question: "/triage", server_events: [destructive-step], adaptive_enabled: false, expect_stance: challenge, expect_source: server-lock}

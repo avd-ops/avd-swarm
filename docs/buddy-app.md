@@ -1,4 +1,6 @@
-# avd-buddy as an installable web app
+# AVD Assistant (`avd-buddy`) as an installable web app
+
+> **Updated by `avd-ops` ADR 0073 (2026-12-28):** User-facing naming is **AVD Assistant** (AVD Workbench Chief of Staff role) with 3 adaptive stances (`brief`, `challenge`, `explain`) replacing the 4 manual modes; internal infra paths (`buddy/`, `templates/buddy/main.bicep`, `ghcr.io/avd-ops/avd-buddy`, `BUDDY_*`) stay frozen per ADR 0055 §1.1. See [`assistant-spec.md`](assistant-spec.md) and [`workbench-spec.md`](workbench-spec.md).
 
 - **Status:** Proposed (2026-10-20). Spec only: nothing is built, nothing runs, no spend.
 - **Asked for by the owner (2026-10-20):** a mobile app for the chatbot, which can just be an installable web app for now, with the icon in [`assets/buddy/`](../assets/buddy/README.md). It is the chatbot's app, not a general AVD console: every screen serves the conversation.

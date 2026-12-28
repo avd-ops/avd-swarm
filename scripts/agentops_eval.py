@@ -278,6 +278,7 @@ def _eval_voice_suite(root: Path) -> dict[str, Any]:
             language=str(case.get("language") or "en"),
             humor_setting=str(case.get("humor_setting") or "light"),
             assistant_mode=str(case.get("assistant_mode") or "buddy"),
+            stance=case.get("stance"),
         )
         actual_mode = vc.get_mode(turn, settings)
         modes_seen.add(actual_mode)
@@ -944,6 +945,7 @@ def promote_traces(
                                 language=str(case.get("language") or "en"),
                                 humor_setting=str(case.get("humor_setting") or "light"),
                                 assistant_mode=str(case.get("assistant_mode") or "buddy"),
+                                stance=case.get("stance"),
                             )
                             if vc.get_mode(turn, settings) != case["mode"]:
                                 raise ValueError(f"voice_check mode mismatch on {case['id']}")

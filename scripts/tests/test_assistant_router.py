@@ -52,7 +52,7 @@ class ScopeGateAndWindowTests(unittest.TestCase):
         serialized = json.dumps(win)
         self.assertNotIn("ignored aside", serialized)
         self.assertNotIn("HUGE RETRIEVED BODY", serialized)
-        self.assertTrue(any(item["content"].startswith("[red_team]") for item in win if item["role"] == "assistant"))
+        self.assertTrue(any(item["content"].startswith("[challenge]") for item in win if item["role"] == "assistant"))
 
 
 class Stage1ModeTests(unittest.TestCase):
@@ -142,7 +142,57 @@ class AssistantServerHardeningTests(unittest.TestCase):
         self.assertEqual(c2, 200)
         self.assertEqual(d1["turnId"], d2["turnId"])
         self.assertEqual(d1["turn"]["assistantMode"], "chief_of_staff")
-        self.assertIsNone(d1["turn"]["aside"])
+        self.assertEqual(d1["turn"]["stance"], "brief")
+        # ADR 0073: light routine brief turns allow dry wit aside; challenge turns force aside=None.
+        _, d_ch = self._post("/api/turns", {"question": "Challenge this drain plan", "idempotencyKey": "idem-ch-1"})
+        self.assertEqual(d_ch["turn"]["stance"], "challenge")
+        self.assertEqual(d_ch["turn"]["mode"], "hard-steady")
+        self.assertIsNone(d_ch["turn"]["aside"])
+
+    def test_golden_stance_dataset_precision_recall_and_tier_guard(self):
+        cases = ar.load_yaml_safe(ROOT / "evals/voice/stance_cases.yml")["cases"]
+        self.assertGreaterEqual(len(cases), 30)
+        tp = {"brief": 0, "explain": 0, "challenge": 0}
+        fp = {"brief": 0, "explain": 0, "challenge": 0}
+        fn = {"brief": 0, "explain": 0, "challenge": 0}
+        for c in cases:
+            got_stance, got_source, _ = ar.resolve_stance(
+                c["question"],
+                server_events=set(c.get("server_events") or []),
+                chip_stance=c.get("chip_stance"),
+                legacy_mode=c.get("legacy_mode"),
+                active_artifact=c.get("active_artifact"),
+                adaptive_enabled=c.get("adaptive_enabled", True),
+            )
+            exp = c["expect_stance"]
+            if got_stance == exp:
+                tp[exp] += 1
+            else:
+                fp[got_stance] += 1
+                fn[exp] += 1
+            if c.get("expect_source") == "server-lock":
+                self.assertEqual(got_stance, "challenge", c["id"])
+                self.assertEqual(got_source, "server-lock", c["id"])
+        for st in ("brief", "explain", "challenge"):
+            prec = tp[st] / max(1, tp[st] + fp[st])
+            rec = tp[st] / max(1, tp[st] + fn[st])
+            self.assertGreaterEqual(prec, 0.90, f"{st} precision {prec}")
+            self.assertGreaterEqual(rec, 0.90, f"{st} recall {rec}")
+        self.assertEqual(fn["challenge"], 0)
+
+        prices = ar.load_yaml_safe(ROOT / "governance/model-prices.yml")
+        # Untrusted keywords/chips/artifact hints/legacy modes stay on `fast`.
+        tier, _ = ar.resolve_compute_tier("explain", "keyword", prices)
+        self.assertEqual(tier, "fast")
+        tier, _ = ar.resolve_compute_tier("challenge", "chip", prices, has_server_plan=False)
+        self.assertEqual(tier, "fast")
+        # Server-verified plan or FTS hit or explicit opt-in allows `deep`.
+        tier, _ = ar.resolve_compute_tier("challenge", "server-lock", prices, has_server_plan=True)
+        self.assertEqual(tier, "deep")
+        tier, _ = ar.resolve_compute_tier("explain", "keyword", prices, has_fts_hit=True)
+        self.assertEqual(tier, "deep")
+        tier, _ = ar.resolve_compute_tier("brief", "chip", prices, deep_confirm=True)
+        self.assertEqual(tier, "deep")
 
     def test_redacted_transcript_store_and_feedback_stay_tenant_only(self):
         fake_sub = "-".join(["11111111", "2222", "3333", "4444", "555555555555"])  # noqa: FLY002

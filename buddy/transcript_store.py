@@ -52,6 +52,8 @@ def generalize_turn(turn: dict[str, Any], *, operator_id: str = "operator", now_
         "ts": int(ts),
         "turnId": str(turn.get("id", "")),
         "operatorHash": op_hash,
+        "stance": str(turn.get("stance", "brief")),
+        "stanceSource": str(turn.get("stanceSource", "default")),
         "assistantMode": str(turn.get("assistantMode", "chief_of_staff")),
         "stage": int(turn.get("stage", 1)),
         "tokenCost": int(turn.get("tokenCost", 0)),

@@ -436,6 +436,10 @@ test('4-stage assistant router enforces Stage 0 scope gate, Red Team no-pass-sta
 test('connected avd-assistant adapter sends only redacted payload to /api/turns and fails closed on leak', async () => {
   const { assertRedactedForExternal } = await import('../scripts/server.mjs');
   assert.throws(() => assertRedactedForExternal('sub 99999999-aaaa-bbbb-cccc-dddddddddddd'), /GUID detected/);
+  assert.throws(() => assertRedactedForExternal('/subscriptions/12345678-1234'), /Subscription path detected/);
+  assert.throws(() => assertRedactedForExternal('https://acct.blob.core.windows.net/c?sv=2024-01-01&sig=abc'), /SAS token detected/);
+  assert.throws(() => assertRedactedForExternal('key ' + 'sk-' + 'x'.repeat(20)), /API key detected/);
+  assert.throws(() => assertRedactedForExternal('tenant contoso.onmicrosoft.com'), /Tenant domain detected/);
   assert.throws(() => assertRedactedForExternal('\\\\fs01.contoso.com\\profiles'), /UNC path detected/);
   assert.doesNotThrow(() => assertRedactedForExternal('Enable AES-256 on <id-1> for <email-1> from <ip-1>'));
 
@@ -487,7 +491,9 @@ test('connected avd-assistant adapter sends only redacted payload to /api/turns 
     const chatJson = await chatRes.json();
     assert.equal(chatJson.mode, 'avd-assistant-redacted');
     assert.equal(chatJson.unshieldedLocal, false);
-    assert.match(chatJson.sourceBadge, /Connected avd-assistant/);
+    assert.match(chatJson.sourceBadge, /Connected AVD Assistant/);
+    assert.ok(capturedTurnReq.headers.Origin);
+    assert.ok(capturedTurnReq.headers['X-AVD-CSRF']);
     assert.ok(capturedTurnReq);
     assert.match(capturedTurnReq.url, /\/api\/turns$/);
     const sent = JSON.stringify(capturedTurnReq.body);

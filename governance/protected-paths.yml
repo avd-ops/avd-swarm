@@ -30,6 +30,8 @@ protected:
   - adapters/**
   - gate/**
   - remediate/**
+  - buddy/**
+  - scripts/voice_check.py
 append_only:
   - evals/**
   - spikes/s1a/evals/**

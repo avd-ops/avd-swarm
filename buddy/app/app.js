@@ -23,56 +23,58 @@
     voice: "off",
     theme: "system",
     installDismissed: false,
-    assistantMode: "chief_of_staff"
+    stance: "brief"
+  };
+
+  const LEGACY_MODE_TO_STANCE = {
+    chief_of_staff: "brief",
+    buddy: "brief",
+    red_team: "challenge",
+    guru: "explain"
   };
 
   const IDLE_PAUSE_MS = 10 * 60 * 1000;
-  const ASSISTANT_MODE_META = {
-    chief_of_staff: {
-      label: "Chief of Staff",
-      title: "Chief of Staff",
-      greeting: "Ready for triage, approvals, or spend.",
-      placeholder: "Ask Chief of Staff...",
+  const STANCE_META = {
+    brief: {
+      label: "Brief",
+      title: "AVD Assistant",
+      greeting: "AVD Assistant — your AVD Workbench Chief of Staff. Ask anything; I adapt stance automatically.",
+      placeholder: "Ask AVD Assistant...",
       starters: [
         "What needs attention?",
-        "Pending approvals?",
-        "Spend status?"
+        "Why max sessions = 8?",
+        "Challenge drain plan"
       ]
     },
-    red_team: {
-      label: "Red Team",
-      title: "Red Team",
-      greeting: "Point me at a plan to surface risks and gaps.",
+    challenge: {
+      label: "Review",
+      title: "AVD Assistant",
+      greeting: "AVD Assistant — reviewing risks, rollback, and assumptions (hard-steady, zero levity).",
       placeholder: "Paste a plan or change to challenge...",
       starters: [
         "Stress-test drain plan",
         "Check assumptions",
-        "Check rollback"
+        "Back to priorities"
       ]
     },
-    guru: {
-      label: "Guru",
-      title: "Guru",
-      greeting: "Pinned second brain & Microsoft Learn.",
-      placeholder: "Ask Guru...",
+    explain: {
+      label: "Deep dive",
+      title: "AVD Assistant",
+      greeting: "AVD Assistant — grounded in the pinned second brain and Microsoft Learn.",
+      placeholder: "Ask how or why something works...",
       starters: [
         "Why max sessions = 8?",
         "Idle host billing?",
-        "Decision 0016?"
-      ]
-    },
-    buddy: {
-      label: "Buddy",
-      title: "Buddy",
-      greeting: "Ask about pools, failed runs, or next steps.",
-      placeholder: "Ask Buddy...",
-      starters: [
-        "Idle hosts this weekend?",
-        "Why did deploy fail?",
-        "Drain host 3"
+        "Back to priorities"
       ]
     }
   };
+
+  const PIVOT_CHIPS = [
+    { stance: "challenge", label: "Challenge this", prompt: "Challenge this" },
+    { stance: "explain", label: "Explain why", prompt: "Explain why" },
+    { stance: "brief", label: "Back to priorities", prompt: "Back to priorities" }
+  ];
 
   const state = {
     settings: loadSettings(),
@@ -106,13 +108,16 @@
         return Object.assign({}, DEFAULT_SETTINGS);
       }
       const parsed = JSON.parse(raw);
+      const migratedStance = STANCE_META[parsed.stance]
+        ? parsed.stance
+        : (LEGACY_MODE_TO_STANCE[parsed.assistantMode] || "brief");
       return {
         humor: parsed.humor === "off" ? "off" : "light",
         depth: parsed.depth === "longer" ? "longer" : "short",
         voice: parsed.voice === "on" || parsed.voice === "auto" ? parsed.voice : "off",
         theme: parsed.theme === "light" || parsed.theme === "dark" ? parsed.theme : "system",
         installDismissed: Boolean(parsed.installDismissed),
-        assistantMode: ASSISTANT_MODE_META[parsed.assistantMode] ? parsed.assistantMode : "chief_of_staff"
+        stance: migratedStance
       };
     } catch (_err) {
       return Object.assign({}, DEFAULT_SETTINGS);
@@ -241,16 +246,17 @@
     syncSpeakButtons();
   }
 
-  function buildSpokenText(turn, resolvedMode) {
-    const cleanAnswer = String(turn.answer || "").replace(/`/g, "");
-    if (canShowAside(turn, resolvedMode)) {
-      return cleanAnswer + " Aside: " + turn.aside.trim();
-    }
-    return cleanAnswer;
+  function buildSpokenText(turn, _resolvedMode) {
+    // ADR 0073 F16: never read asides or hard-steady/challenge turns aloud.
+    return String(turn.answer || "").replace(/`/g, "");
   }
 
   function speakTurn(turn, resolvedMode) {
     if (!turn || state.settings.voice === "off") {
+      return;
+    }
+    if (resolvedMode === "hard-steady" || turn.stance === "challenge") {
+      stopSpeaking();
       return;
     }
     if (state.status.switchPosition === "halt-agents" || state.status.switchPosition === "halt-all") {
@@ -407,7 +413,7 @@
     if (state.status.switchPosition !== "run") {
       return "hard-steady";
     }
-    if (turn.plan) {
+    if (turn.plan || turn.stance === "challenge") {
       return "hard-steady";
     }
     const events = Array.isArray(turn.events) ? turn.events : [];
@@ -429,15 +435,19 @@
     if (state.settings.humor === "off") {
       return false;
     }
-    if (resolvedMode === "hard-steady") {
+    if (turn.stance === "challenge" || resolvedMode !== "light") {
       return false;
     }
     const text = turn.aside.trim();
     if (!text || text.length > 140) {
       return false;
     }
-    // An aside can never carry a fact: no digits, links, backticks or resource IDs (docs/buddy-voice.md section 6).
-    if (/\d|https?:\/\/|www\.|`|\/subscriptions\//i.test(text)) {
+    // Single-sentence check (max 1 sentence terminator).
+    if ((text.match(/[.!?](\s|$)/g) || []).length > 1) {
+      return false;
+    }
+    // Client-side F16 check (no estate names shipped in public JS; server enforces full list).
+    if (/\d|https?:\/\/|www\.|`|\/subscriptions\/|[0-9a-f]{8}-[0-9a-f]{4}-|\b[0-9a-f]{32}\b|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|dev|app|gov|us|mil|edu|cloud|azure|local|internal)\b/i.test(text)) {
       return false;
     }
     return true;
@@ -554,7 +564,7 @@
       String(plan.planId || "") +
       " and hash prefix " +
       hashPrefix +
-      ". avd-buddy never approves changes inside the app.";
+      ". AVD Assistant never approves changes inside the app.";
     card.appendChild(verifyNote);
 
     const approveUrl = String(plan.approveUrl || "https://github.com/avd-ops/avd-swarm/actions");
@@ -618,9 +628,11 @@
     sender.className = "msg-sender";
     sender.textContent = "Assistant";
 
-    const assistantModeKey = ASSISTANT_MODE_META[turn.assistantMode] ? turn.assistantMode : state.settings.assistantMode;
-    const modeLabel = ASSISTANT_MODE_META[assistantModeKey].label;
-    const badgeParts = [modeLabel];
+    const stanceKey = STANCE_META[turn.stance]
+      ? turn.stance
+      : (LEGACY_MODE_TO_STANCE[turn.assistantMode] || state.settings.stance || "brief");
+    const stanceLabel = STANCE_META[stanceKey].label;
+    const badgeParts = [stanceLabel];
     if (turn.sourceBadge) {
       badgeParts.push(String(turn.sourceBadge));
     } else {
@@ -634,7 +646,7 @@
     metaRow.appendChild(sender);
     metaRow.appendChild(modeBadge);
 
-    if (!turn.thinking && state.settings.voice !== "off") {
+    if (!turn.thinking && state.settings.voice !== "off" && resolvedMode !== "hard-steady" && stanceKey !== "challenge") {
       const speakBtn = document.createElement("button");
       speakBtn.type = "button";
       speakBtn.className = "msg-speak-btn";
@@ -670,7 +682,7 @@
       const mbCard = document.createElement("div");
       mbCard.className = "mode-block-card";
 
-      if (mb.kind === "red_team") {
+      if (mb.kind === "red_team" || mb.kind === "challenge") {
         const risks = mb.risks || [];
         if (risks.length > 0) {
           const eb = document.createElement("span");
@@ -872,6 +884,27 @@
       body.appendChild(asideBox);
     }
 
+    // Subtle 1-click pivot chips (ADR 0073: implicit by default, explicit on demand).
+    const pivotWrap = document.createElement("div");
+    pivotWrap.className = "follow-ups stance-pivots";
+    pivotWrap.setAttribute("role", "group");
+    pivotWrap.setAttribute("aria-label", "Adjust assistant stance");
+    for (const chip of PIVOT_CHIPS) {
+      if (chip.stance === stanceKey) {
+        continue;
+      }
+      const pbtn = document.createElement("button");
+      pbtn.type = "button";
+      pbtn.className = "follow-up-btn";
+      pbtn.setAttribute("data-stance-pivot", chip.stance);
+      pbtn.textContent = chip.label;
+      pbtn.addEventListener("click", () => {
+        submitQuestion(turn.operatorText || chip.prompt, { chipStance: chip.stance });
+      });
+      pivotWrap.appendChild(pbtn);
+    }
+    body.appendChild(pivotWrap);
+
     if (resolvedMode !== "hard-steady" && Array.isArray(turn.followUps) && turn.followUps.length > 0) {
       const fuWrap = document.createElement("div");
       fuWrap.className = "follow-ups";
@@ -942,9 +975,10 @@
     const pillText = document.getElementById("switch-pill-text");
     const banner = document.getElementById("switch-banner");
     const bannerText = document.getElementById("switch-banner-text");
-    document.querySelectorAll(".mode-dropdown [data-mode], #welcome-mode-picker .mode-tile").forEach((btn) => {
+    document.querySelectorAll("[data-stance-pivot]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        setAssistantMode(btn.getAttribute("data-mode") || "chief_of_staff");
+        const nextStance = btn.getAttribute("data-stance-pivot") || "brief";
+        setStancePill(nextStance, { silent: true });
       });
     });
 
@@ -964,7 +998,7 @@
       }
     });
 
-    setAssistantMode(state.settings.assistantMode, { silent: true });
+    setStancePill(state.settings.stance, { silent: true });
     resetIdleTimer();
 
     const composerForm = document.getElementById("composer-form");
@@ -1109,7 +1143,7 @@
           const askBtn = document.createElement("button");
           askBtn.type = "button";
           askBtn.className = "buddy-small-btn";
-          askBtn.textContent = "Ask avd-buddy";
+          askBtn.textContent = "Ask AVD Assistant";
           askBtn.addEventListener("click", () => {
             showScreen("chat");
             submitQuestion(String(f.askPrompt || "Explain finding " + String(f.checkId || "")));
@@ -1250,27 +1284,15 @@
     }
   }
 
-  function setAssistantMode(modeKey, opts) {
-    const valid = ASSISTANT_MODE_META[modeKey] ? modeKey : "chief_of_staff";
-    const meta = ASSISTANT_MODE_META[valid];
-    const changed = state.settings.assistantMode !== valid;
-    state.settings.assistantMode = valid;
+  function setStancePill(stanceKey, _opts) {
+    const valid = STANCE_META[stanceKey] ? stanceKey : "brief";
+    const meta = STANCE_META[valid];
+    state.settings.stance = valid;
     saveSettings();
-    const pillText = document.getElementById("mode-pill-text");
+    const pillText = document.getElementById("stance-pill-text");
     if (pillText) {
       pillText.textContent = meta.label;
     }
-    const modeWrap = document.getElementById("mode-pill-wrap");
-    if (modeWrap) {
-      const sum = modeWrap.querySelector("summary");
-      if (sum) {
-        sum.setAttribute("aria-label", "Assistant mode: " + meta.label);
-      }
-      modeWrap.open = false;
-    }
-    document.querySelectorAll(".mode-dropdown [data-mode], #welcome-mode-picker .mode-tile").forEach((btn) => {
-      btn.setAttribute("aria-pressed", btn.getAttribute("data-mode") === valid ? "true" : "false");
-    });
     const inputEl = document.getElementById("composer-input");
     if (inputEl) {
       inputEl.placeholder = meta.placeholder;
@@ -1295,15 +1317,6 @@
         b.addEventListener("click", () => submitQuestion(promptText));
         startersEl.appendChild(b);
       }
-    }
-    if (changed && !(opts && opts.silent) && state.turns.length > 0) {
-      state.turns.push({
-        id: "handoff-" + Date.now(),
-        handoff: true,
-        assistantMode: valid,
-        answer: "Switched to " + meta.label + " — " + meta.greeting
-      });
-      renderMessages();
     }
   }
 
@@ -1352,14 +1365,14 @@
     }
     state.draftInMemory = trimmed;
 
-    const currentMode = state.settings.assistantMode || "chief_of_staff";
     const idempotencyKey = "idem-" + Date.now() + "-" + Math.random().toString(16).slice(2, 10);
+    const chipStance = options && options.chipStance ? options.chipStance : undefined;
 
     // Under 200ms local echo and thinking line (docs/buddy-app.md section 9).
     const pendingTurn = {
       id: "pending-" + Date.now(),
       operatorText: trimmed,
-      assistantMode: currentMode,
+      stance: chipStance || state.settings.stance || "brief",
       thinking: true,
       mode: "light",
       events: []
@@ -1369,16 +1382,20 @@
 
     if (state.simMode) {
       const fixtures = window.AVD_BUDDY_FIXTURES;
-      const matched = Object.assign({}, fixtures.matchFixtureReply(trimmed), {
-        assistantMode: currentMode,
+      const base = fixtures.matchFixtureReply(trimmed);
+      const inferredStance = chipStance
+        || (base.plan || /challenge|red.?team|stress.?test|risk|delete|drain/i.test(trimmed) ? "challenge"
+          : (/why|how|what is|explain|compare|fslogix/i.test(trimmed) ? "explain" : (base.stance || "brief")));
+      const matched = Object.assign({}, base, {
+        stance: inferredStance,
+        stanceSource: chipStance ? "chip" : (base.stanceSource || "keyword"),
         sourceBadge: "0 tokens · rule-based"
       });
-      if (currentMode !== "buddy") {
+      if (inferredStance === "challenge") {
         matched.aside = null;
-      }
-      if (currentMode === "red_team") {
+        matched.mode = "hard-steady";
         matched.modeBlock = {
-          kind: "red_team",
+          kind: "challenge",
           checksRun: 4,
           risks: [],
           assumptions: ["Plan hash matches the GitHub approve run."],
@@ -1386,13 +1403,21 @@
           footer: "These 4 checks found nothing. This is not a gate result."
         };
       }
+      const rMode = resolveTurnMode(matched);
+      if (canShowAside(matched, rMode) && state.repliesSinceAside >= 2) {
+        state.repliesSinceAside = 0;
+      } else {
+        matched.aside = null;
+        state.repliesSinceAside += 1;
+      }
+      setStancePill(inferredStance, { silent: true });
       state.turns[state.turns.length - 1] = matched;
       state.finishedAnswers += 1;
       state.draftInMemory = "";
       renderMessages();
-      announcePolite("Assistant answered: " + matched.answer);
+      announcePolite("AVD Assistant answered: " + matched.answer);
       if (state.settings.voice === "auto") {
-        speakTurn(matched, resolveTurnMode(matched));
+        speakTurn(matched, rMode);
       }
       return;
     }
@@ -1402,17 +1427,19 @@
       if (state.status && state.status.csrfToken) {
         postHeaders["X-AVD-CSRF"] = state.status.csrfToken;
       }
+      const turnPayload = {
+        question: trimmed,
+        idempotencyKey: idempotencyKey,
+        synthesize: Boolean(options && options.synthesize),
+        humor: state.settings.humor
+      };
+      if (chipStance) {
+        turnPayload.stance = chipStance;
+      }
       const startRes = await fetch("/api/turns", {
         method: "POST",
         headers: postHeaders,
-        body: JSON.stringify({
-          question: trimmed,
-          mode: currentMode,
-          idempotencyKey: idempotencyKey,
-          synthesize: Boolean(options.synthesize),
-          humor: state.settings.humor,
-          depth: state.settings.depth
-        })
+        body: JSON.stringify(turnPayload)
       });
       if (startRes.status === 401) {
         showSignInWithDraft();
@@ -1447,7 +1474,7 @@
       state.finishedAnswers += 1;
       state.draftInMemory = "";
       renderMessages();
-      announcePolite("avd-buddy answered: " + (turnResult.answer || ""));
+      announcePolite("AVD Assistant answered: " + (turnResult.answer || ""));
       if (state.settings.voice === "auto") {
         speakTurn(turnResult, resolveTurnMode(turnResult));
       }
@@ -1763,7 +1790,6 @@
 
     const menuBtn = document.getElementById("menu-btn");
     const dropdown = document.getElementById("top-menu");
-    const modePillWrap = document.getElementById("mode-pill-wrap");
     const simBarWrap = document.getElementById("sim-bar");
     const installHintWrap = document.getElementById("install-hint");
     const railToggleBtn = document.getElementById("wb-rail-toggle");
@@ -1777,7 +1803,7 @@
           menuBtn.focus();
         }
       }
-      for (const detailsEl of [modePillWrap, simBarWrap, installHintWrap]) {
+      for (const detailsEl of [simBarWrap, installHintWrap]) {
         if (detailsEl && detailsEl.open) {
           const hadFocus = detailsEl.contains(document.activeElement);
           detailsEl.open = false;
@@ -1873,7 +1899,7 @@
         dropdown.hidden = true;
         menuBtn.setAttribute("aria-expanded", "false");
       }
-      for (const detailsEl of [modePillWrap, simBarWrap, installHintWrap]) {
+      for (const detailsEl of [simBarWrap, installHintWrap]) {
         if (detailsEl && detailsEl.open && !detailsEl.contains(target)) {
           detailsEl.open = false;
         }
@@ -1932,15 +1958,6 @@
       });
     });
 
-    document.querySelectorAll(".mode-dropdown [data-mode], #welcome-mode-picker .mode-tile").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        setAssistantMode(btn.getAttribute("data-mode") || "chief_of_staff");
-        if (modePillWrap) {
-          modePillWrap.open = false;
-        }
-      });
-    });
-
     const idleResumeBtn = document.getElementById("idle-resume-btn");
     if (idleResumeBtn) {
       idleResumeBtn.addEventListener("click", () => {
@@ -1957,7 +1974,7 @@
       }
     });
 
-    setAssistantMode(state.settings.assistantMode, { silent: true });
+    setStancePill(state.settings.stance, { silent: true });
     resetIdleTimer();
 
     const composerForm = document.getElementById("composer-form");
@@ -2159,12 +2176,20 @@
             setSimSwitchPosition("run");
           }
           const presetTurn = Object.assign({}, fixtures.PRESET_TURNS[key]);
+          const resolvedMode = resolveTurnMode(presetTurn);
+          if (canShowAside(presetTurn, resolvedMode) && state.repliesSinceAside >= 2) {
+            state.repliesSinceAside = 0;
+          } else {
+            presetTurn.aside = null;
+            state.repliesSinceAside += 1;
+          }
+          setStancePill(presetTurn.stance || "brief", { silent: true });
           state.turns.push(presetTurn);
           state.finishedAnswers += 1;
           renderMessages();
           showScreen("chat");
           if (state.settings.voice === "auto") {
-            speakTurn(presetTurn, resolveTurnMode(presetTurn));
+            speakTurn(presetTurn, resolvedMode);
           }
         }
       });
