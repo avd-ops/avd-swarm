@@ -558,7 +558,7 @@ class AvdSwarmMcpPhaseATests(unittest.TestCase):
         proj = pyproject["project"]
         self.assertEqual(proj["name"], "avd-swarm-mcp")
         self.assertEqual(proj["version"], avd_swarm_mcp.__version__)
-        self.assertEqual(proj["version"], "0.2.1")
+        self.assertEqual(proj["version"], "0.3.0")
         self.assertEqual(proj["dependencies"], ["mcp==2.3.0", "pyyaml==6.0.4"])
         force_inc = pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
         self.assertIn("contracts/cloud-environments.json", force_inc)

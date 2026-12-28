@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "avd-swarm-mcp"
-version = "0.2.1"
+version = "0.3.0"
 description = "Local stdio MCP server for avd-swarm (Phase A): 11 frozen-allowlist tools, zero Azure writes, redacted-by-default egress."
 readme = "docs/mcp-server-spec.md"
 license = { text = "MIT" }

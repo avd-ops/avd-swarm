@@ -5,7 +5,7 @@
 >
 > - This is a personal project built on personal time **for research and learning**. It is **not affiliated with, endorsed by, or supported by the author's employer or Microsoft**, and it does not represent their views, products, or guidance.
 > - Provided **"as is", without warranty of any kind**, under the [MIT License](../LICENSE). You are responsible for reviewing code before running it and for any Azure or model charges.
-> - **Status:** Proposed (`2026-12-27`, red-team fixes applied from `pro` 3-lens + `claude-opus-5.5`; Phase A `avd-swarm-mcp` v0.2.1 stdio core, schema registry, and GitHub Release wheel/container packaging readiness verified offline). **Phase B / Mode B hosted prerequisites in §9 remain open blockers** (`spec.md` §9a Steps 1–3, ACA `--logs-destination none`, 72h solo-mode time-lock, `standing-cost-ledger.json`, `go batch`, and live drill); nothing runs in hosted ACA and zero Azure spend is authorized.
+> - **Status:** Proposed (`2026-12-27`, red-team fixes applied from `pro` 3-lens + `claude-opus-5.5`; Phase A `avd-swarm-mcp` v0.3.0 stdio core, schema registry, and GitHub Release wheel/container packaging readiness verified offline). **Phase B / Mode B hosted prerequisites in §9 remain open blockers** (`spec.md` §9a Steps 1–3, ACA `--logs-destination none`, 72h solo-mode time-lock, `standing-cost-ledger.json`, `go batch`, and live drill); nothing runs in hosted ACA and zero Azure spend is authorized.
 
 ---
 
@@ -161,16 +161,16 @@ All resource IDs strictly validated (`planId` = `^[0-9a-f]{64}$`; `id` = `^[A-Za
 **Tested Mode A Install & Verify Procedure (GitHub Release wheel, `$0`):**
 ```bash
 # 1. Download wheel + SHA-256 sidecar from the immutable GitHub Release
-gh release download v0.2.1 -R avd-ops/avd-swarm --pattern 'avd_swarm_mcp-*'
+gh release download v0.3.0 -R avd-ops/avd-swarm --pattern 'avd_swarm_mcp-*'
 
 # 2. Verify SHA-256 checksum (Linux/macOS; in PowerShell compare Get-FileHash -Algorithm SHA256)
-sha256sum -c avd_swarm_mcp-0.2.1-py3-none-any.whl.sha256
+sha256sum -c avd_swarm_mcp-0.3.0-py3-none-any.whl.sha256
 
 # 3. Verify GitHub artifact build provenance attestation
-gh attestation verify avd_swarm_mcp-0.2.1-py3-none-any.whl --repo avd-ops/avd-swarm
+gh attestation verify avd_swarm_mcp-0.3.0-py3-none-any.whl --repo avd-ops/avd-swarm
 
 # 4. Install into an isolated uv tool environment (or use `uv pip install --require-hashes -r <hashed-lockfile>`)
-uv tool install ./avd_swarm_mcp-0.2.1-py3-none-any.whl
+uv tool install ./avd_swarm_mcp-0.3.0-py3-none-any.whl
 ```
 
 **Local `stdio` (Antigravity / Claude Desktop / Claude Code / Codex / OpenCode / VS Code / Cursor / GitHub Copilot CLI & VS Code):**

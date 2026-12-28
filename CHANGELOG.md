@@ -4,6 +4,19 @@ All notable changes, in the format of [Keep a Changelog](https://keepachangelog.
 
 ## Unreleased
 
+## [0.3.0] - 2026-12-28
+
+### Added
+
+- Wave 2B Azure Local and AVD Hybrid BYO handoff (`#245`, ADR `0069`): `avd-assess@v5.8.0` pin sync (`contracts/PINS.json`), `byo-blueprint/v1` and `byo-deployer-handoff.schema.json` schemas, `hostPlacement` badges and warnings across Workbench Deploy/Assess/Status UI (`buddy/app/`), and canonicalized allowlist plan-gate guardrails (`gate/avd_gate/apply.py`, `mcp_server/avd_swarm_mcp/`).
+- Wave 2C Arc `runCommands` diagnostics and RG-scoped RBAC (`#247`, ADR `0069`): `Microsoft.HybridCompute/machines/runCommands` (`standing: guarded`) transport (`gate/avd_gate/arc.py`), `catalog/actions/host.arc-diagnostics.yml` and `Get-AvdArcDiagnostics.ps1`, RG-scoped custom RBAC Bicep template (`templates/rbac/avd-arc-runcommand-rbac.bicep`), and redact-before-truncate egress hardening (`mcp_server/avd_swarm_mcp/egress.py`).
+- Offline AgentOps evaluation and evidence-pack gates (`#246`): `scripts/agentops_eval.py` (`eval run`, `promote-traces`, `doctor --evidence-pack`), `evals/baselines/latest.json`, and `.github/workflows/guard.yml` regression gate integration.
+- Foundry adapter runtime, egress, and RBAC bootstrap guards (`#242`): adopted `agent-landing-zone` runtime, egress, and RBAC bootstrap guards across `adapters/foundry/` with `scripts/check_adapters.py` coverage.
+
+### Fixed
+
+- Untracked non-ignored file scanning in `scripts/check-no-ids.sh` (`#243`) and unified Workbench header pill sizing / tablet wrap layout in `buddy/app/app.css` (`#244`).
+
 ## [0.2.1] - 2026-12-27
 
 ### Added
