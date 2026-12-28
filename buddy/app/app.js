@@ -1899,7 +1899,7 @@
         dropdown.hidden = true;
         menuBtn.setAttribute("aria-expanded", "false");
       }
-      for (const detailsEl of [modePillWrap, simBarWrap, installHintWrap]) {
+      for (const detailsEl of [simBarWrap, installHintWrap]) {
         if (detailsEl && detailsEl.open && !detailsEl.contains(target)) {
           detailsEl.open = false;
         }
