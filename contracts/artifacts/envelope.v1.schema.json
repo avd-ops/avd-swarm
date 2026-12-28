@@ -29,7 +29,8 @@
         "second-brain-lineage/v1",
         "evidence-console/v1",
         "status-summary/v1",
-        "budget-summary/v1"
+        "budget-summary/v1",
+        "mission-overview/v1"
       ]
     },
     "artifactId": {

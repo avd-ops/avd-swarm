@@ -800,7 +800,7 @@ class Mcp2026HardeningTests(unittest.TestCase):
             if list_res_handler is not None:
                 lr = asyncio.run(list_res_handler(mcp_types.ListResourcesRequest(method="resources/list")))
                 ui_items = [r for r in lr.root.resources if str(r.uri).startswith("ui://avd-workbench/")]
-                self.assertEqual(len(ui_items), 6)
+                self.assertEqual(len(ui_items), 7)
                 self.assertTrue(all(r.meta and "ui" in r.meta for r in ui_items))
             if list_tmpl_handler is not None:
                 lt = asyncio.run(list_tmpl_handler(mcp_types.ListResourceTemplatesRequest(method="resources/templates/list")))
@@ -846,6 +846,7 @@ class Mcp2026HardeningTests(unittest.TestCase):
             "deploy": "deploy-blueprint/v1",
             "benchmark": "benchmark-optimize/v1",
             "lineage": "second-brain-lineage/v1",
+            "mission": "mission-overview/v1",
         }
         for kind, schema_ver in expected_schemas.items():
             uri = f"ui://avd-workbench/{kind}"

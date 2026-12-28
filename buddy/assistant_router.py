@@ -405,6 +405,26 @@ def rank_triage_items(status: dict[str, Any], triage_cfg: dict[str, Any]) -> lis
                 }
             )
 
+    open_items = status.get("openItems") or []
+    if open_items and "oldest-open-item" in buckets:
+        for item in open_items[:3]:
+            if isinstance(item, dict):
+                buckets["oldest-open-item"].append(
+                    {
+                        "kind": "oldest-open-item",
+                        "title": str(item.get("title", "Open item")),
+                        "detail": str(item.get("detail", "Review open runbook or drift item.")),
+                    }
+                )
+            else:
+                buckets["oldest-open-item"].append(
+                    {
+                        "kind": "oldest-open-item",
+                        "title": str(item),
+                        "detail": "Review open runbook or drift item.",
+                    }
+                )
+
     ranked: list[dict[str, str]] = []
     for key in order:
         ranked.extend(buckets.get(key, []))

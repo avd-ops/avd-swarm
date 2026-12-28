@@ -5,6 +5,197 @@
 (function (global) {
   "use strict";
 
+  const DEMO_INBOX_ITEMS = [
+    {
+      kind: "plan",
+      title: "1 plan awaiting out-of-band approval",
+      detail: "plan-20261108-01 · hosts.drain-and-restart-agent",
+      artifactTab: "plan"
+    },
+    {
+      kind: "posture",
+      title: "1 active L1 hold (read-only)",
+      detail: "sh-pooled-05 alert-only observer",
+      artifactTab: "posture"
+    },
+    {
+      kind: "evidence",
+      title: "Basic/Aux LA cap: 0 GB prepaid",
+      detail: "Analytics daily quota 0.05 GB",
+      artifactTab: "evidence"
+    }
+  ];
+
+  const DEMO_PLAN_OVERSIGHT = {
+    level: "L2",
+    ceilingLevel: "L2",
+    promotionEligible: false,
+    scores: {
+      reversibility: 1,
+      blastRadius: 1,
+      securityAndIdentity: 2,
+      cost: 0,
+      userImpact: 1,
+      confidence: 1,
+      novelty: 2
+    },
+    overriddenFactors: ["securityAndIdentity"],
+    reasons: [
+      "Host drain and agent restart require out-of-band operator approval in GitHub.",
+      "Novelty score 2 keeps promotion disabled until 10 consecutive verified runs."
+    ]
+  };
+
+  const DEMO_PLAN_STATE_DIFF = {
+    boundPlanHash64: "9a4f1c2e8b1034d567e890ab12cd34ef567890abcdef1234567890abcdef1234",
+    rows: [
+      { field: "allowNewSession", before: true, after: false, status: "changed", untrustedPreview: false },
+      { field: "agentServiceState", before: "unknown", after: "restarting", status: "unknown", untrustedPreview: false },
+      { field: "activeSessions", before: 0, after: 0, status: "unchanged", untrustedPreview: false },
+      {
+        field: "expectedEffect",
+        before: null,
+        after: "Drains sh-pooled-03 and restarts RDAgentBootLoader service.",
+        status: "changed",
+        untrustedPreview: true
+      }
+    ],
+    truncatedFields: [],
+    hasUnknownBaseline: true
+  };
+
+  const DEMO_MISSION_OVERVIEW = {
+    schemaVersion: "mission-overview/v1",
+    artifactId: "mission-demo-0001",
+    layer: 1,
+    runtimeTier: "demo",
+    tokenCost: 0.0,
+    generatedAtUtc: "2026-12-28T12:00:00Z",
+    provenance: [
+      { source: "mission-overview", ref: "msn-demo000000000000000000000001", sha256Prefix: "0123456789abcdef" }
+    ],
+    meta: { scrubberVersion: "1.0.0", egressMode: "redacted", untrusted: true },
+    redacted: true,
+    _untrusted: true,
+    payload: {
+      missionId: "msn-demo000000000000000000000001",
+      goal: {
+        title: "Estate Posture Check",
+        line: "Stage 1 local evidence pass: completed with open follow-up items."
+      },
+      attention: [
+        {
+          reasonCode: "needs_you_out_of_band",
+          summary: "1 pending plan bundle awaits out-of-band operator review.",
+          surface: "center"
+        },
+        {
+          reasonCode: "unconfirmed_claims",
+          summary: "Demo trace includes one unsupported and one unchecked claim for inspection.",
+          surface: "mission"
+        }
+      ],
+      threads: [
+        {
+          id: "th-readiness",
+          title: "Agent health readiness check",
+          outcome: "Blocked pending drain plan review on sh-pooled-03.",
+          status: "blocked",
+          specialists: ["readiness"]
+        },
+        {
+          id: "th-deploy",
+          title: "Blueprint preflight verification",
+          outcome: "Validating demo parameter bundle in read-only mode.",
+          status: "verifying",
+          specialists: ["deploy"]
+        },
+        {
+          id: "th-cost",
+          title: "Cost and licensing review",
+          outcome: "Confirmed deterministic zero-cost Phase A offline snapshot.",
+          status: "done",
+          specialists: ["cost-and-licensing"]
+        }
+      ],
+      specialists: [
+        { id: "readiness", status: "running", threadId: "th-readiness", stepsUsed: 3 },
+        { id: "deploy", status: "verifying", threadId: "th-deploy", stepsUsed: 2 },
+        { id: "cost-and-licensing", status: "done", threadId: "th-cost", stepsUsed: 1 }
+      ],
+      trace: [
+        {
+          seq: 1,
+          timestampUtc: "2026-12-28T12:00:00Z",
+          actor: "coordinator",
+          kind: "tool_call",
+          summary: "Loaded deterministic offline posture snapshot.",
+          refId: null,
+          claimStatus: null
+        },
+        {
+          seq: 2,
+          timestampUtc: "2026-12-28T12:00:00Z",
+          actor: "readiness",
+          kind: "fact_ref",
+          summary: "Inspected session host drain eligibility record.",
+          refId: "c11.sessionHosts.status@hp-3fa2c1d0",
+          claimStatus: "supported"
+        },
+        {
+          seq: 3,
+          timestampUtc: "2026-12-28T12:00:00Z",
+          actor: "readiness",
+          kind: "catalog_query",
+          summary: "Checked latest 7-day WVD agent health query citation.",
+          refId: "wvd-agent-health-latest-7d",
+          claimStatus: "citation_verified"
+        },
+        {
+          seq: 4,
+          timestampUtc: "2026-12-28T12:00:00Z",
+          actor: "claim-check",
+          kind: "brain_ref",
+          summary: "Flagged missing rollback note against pinned brain commit.",
+          refId: "brain@164e629",
+          claimStatus: "unsupported"
+        },
+        {
+          seq: 5,
+          timestampUtc: "2026-12-28T12:00:00Z",
+          actor: "cost-and-licensing",
+          kind: "claim_check",
+          summary: "Pending live SKU retail price verification (offline demo).",
+          refId: null,
+          claimStatus: "unchecked"
+        },
+        {
+          seq: 6,
+          timestampUtc: "2026-12-28T12:00:00Z",
+          actor: "gate",
+          kind: "gate_check",
+          summary: "Recorded read-only gate check with zero cloud writes.",
+          refId: null,
+          claimStatus: null
+        }
+      ],
+      droppedCount: 0,
+      closeout: {
+        status: "partial",
+        costStatus: "zero_deterministic",
+        tokenCostUsd: 0.0,
+        bindingRemainingUsd: 0.0,
+        claimCounts: {
+          supported: 1,
+          citationVerified: 1,
+          unsupported: 1,
+          unchecked: 1
+        },
+        pendingPlansCount: 1
+      }
+    }
+  };
+
   const INITIAL_STATUS = {
     switchPosition: "run",
     switchMeaning: "Normal operation. Agents may read and propose plans; approved plans may run.",
@@ -13,6 +204,9 @@
     tokenCapUsd: 15.0,
     operator: "operator@contoso.com",
     simMode: true,
+    missionOverviewEnabled: true,
+    inboxStatus: "ok",
+    inboxItems: DEMO_INBOX_ITEMS,
     waitingItems: [
       {
         id: "wait-plan-01",
@@ -312,6 +506,12 @@
     SAMPLE_PLAN: SAMPLE_PLAN,
     PRESET_TURNS: PRESET_TURNS,
     HISTORY_ITEMS: HISTORY_ITEMS,
+    DEMO_INBOX_ITEMS: DEMO_INBOX_ITEMS,
+    DEMO_PLAN_OVERSIGHT: DEMO_PLAN_OVERSIGHT,
+    DEMO_PLAN_STATE_DIFF: DEMO_PLAN_STATE_DIFF,
+    DEMO_MISSION_OVERVIEW: DEMO_MISSION_OVERVIEW,
+    inboxItems: DEMO_INBOX_ITEMS,
+    missionOverview: DEMO_MISSION_OVERVIEW,
     matchFixtureReply: matchFixtureReply
   };
 })(typeof window !== "undefined" ? window : globalThis);

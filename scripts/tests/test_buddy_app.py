@@ -630,8 +630,8 @@ class LiveAgentApiRelayTests(unittest.TestCase):
         self.assertIn("spend-alert", sp_data["turn"]["events"])
         self.assertNotIn("spend-cap", sp_data["turn"]["events"])
 
-        # 4. Status syncs spend and cap from agent_api /healthz
-        status_code, status_data = self._request("/api/status")
+        # 4. Passive /api/status serves cached spend; explicit ?refresh=1 syncs from agent_api /healthz
+        status_code, status_data = self._request("/api/status?refresh=1")
         self.assertEqual(status_code, 200)
         self.assertFalse(status_data["simMode"])
         self.assertAlmostEqual(status_data["tokenSpendUsd"], 3.75)
