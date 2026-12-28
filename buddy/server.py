@@ -46,7 +46,10 @@ for _p in (ROOT, ROOT / "scripts", ROOT / "mcp_server", ROOT / "gate"):
 
 import build_buddy_icons
 import voice_check
+from avd_gate import oversight as gate_oversight
+from avd_swarm_mcp import mission_overview
 from avd_swarm_mcp import tools as mcp_tools
+from avd_swarm_mcp.egress import apply_f4_guard, exclude_ghost_traps
 
 from buddy import assistant_router, transcript_store
 from buddy.build_artifacts import (
@@ -133,7 +136,28 @@ MAX_TRIP_RATE_KEYS = 4096
 MAX_DAILY_SPEND_KEYS = 1024
 SOCKET_TIMEOUT_S = 15.0
 MAX_CONCURRENT_REQUESTS = 64
+STATUS_CACHE_TTL_S = 30.0
+MAX_POLL_RETRIES = 3
+STEP_TIMEOUT_S = 30.0
+FANOUT_TIMEOUT_S = 90.0
+STALL_THRESHOLD_S = 25.0
 _DIGITS_RE = re.compile(r"\A\d+\Z")
+_TRIAGE_ARTIFACT_TABS = {
+    "switch-not-run": "plan",
+    "pending-operator-approval": "plan",
+    "spend-alerts": "posture",
+    "overdue-teardowns": "posture",
+    "findings-by-severity": "posture",
+    "oldest-open-item": "evidence",
+}
+_TAB_TO_GOAL_CATEGORY = {
+    "posture": "posture",
+    "plan": "plan",
+    "evidence": "evidence",
+    "deploy": "deploy",
+    "benchmark": "benchmark",
+    "mission": "overview",
+}
 
 
 class StaticAsset(NamedTuple):
@@ -373,6 +397,8 @@ class BuddyState:
         self.idempotency_turns: OrderedDict[str, str] = OrderedDict()
         self.assistant_daily_spend_usd: OrderedDict[str, float] = OrderedDict()
         self.pending_plans_count = 0
+        self._status_cache_ts: float | None = None
+        self.status_cache_ttl_s = STATUS_CACHE_TTL_S
         self.transcript_store = transcript_store.TranscriptStore()
         self.replies_since_aside = 99
         self.history: list[dict[str, str]] = [
@@ -601,7 +627,52 @@ class BuddyState:
                     "serviceHealthClear": True,
                 },
             }
-            return self.mcp_core.call_tool("avd_plan_inspect", {"plan": plan_doc})["structuredContent"]
+            env = self.mcp_core.call_tool("avd_plan_inspect", {"plan": plan_doc})["structuredContent"]
+            payload = env["payload"]
+            if "oversight" not in payload:
+                raw_ov = gate_oversight.evaluate_oversight(plan_doc, root=ROOT)
+                payload["oversight"] = {
+                    "level": raw_ov["level"],
+                    "ceilingLevel": raw_ov["ceilingLevel"],
+                    "promotionEligible": bool(raw_ov["promotionEligible"]),
+                    "scores": {str(k): int(v) for k, v in (raw_ov.get("scores") or {}).items()},
+                    "overriddenFactors": [
+                        self.mcp_core.egress.scrub_string(str(f)) for f in (raw_ov.get("overriddenFactors") or [])
+                    ],
+                    "reasons": [
+                        self.mcp_core.egress.scrub_string(str(r)) for r in (raw_ov.get("reasons") or [])
+                    ],
+                }
+            if "stateDiff" not in payload:
+                payload["stateDiff"] = mission_overview.build_plan_state_diff(
+                    plan_doc,
+                    payload["fullPlanHash64"],
+                    self.mcp_core.egress,
+                    self.mcp_core.egress.verdict_phrases,
+                )
+            self.mcp_core.schemas.validate_envelope(env)
+            return env
+        if kind == "mission":
+            op_id = (operator_claim or {}).get("oid") or (operator_claim or {}).get("name") or "operator"
+            stored = self.transcript_store.get_latest_mission(operator_id=op_id)
+            if isinstance(stored, dict):
+                try:
+                    self.mcp_core.schemas.validate_envelope(stored)
+                    return stored
+                except Exception:  # noqa: BLE001 - fail closed on any corrupt stored mission envelope
+                    return mission_overview.build_fail_closed_mission_envelope(
+                        egress=self.mcp_core.egress,
+                        runtime_tier="demo" if self.sim_mode else self.runtime_tier,
+                        pending_plans_count=self.pending_plans_count,
+                        reason="Stored mission overview failed validation; returning safe fallback.",
+                    )
+            return mission_overview.build_demo_mission_overview(
+                self.mcp_core.egress,
+                self.mcp_core.schemas,
+                pending_plans_count=self.pending_plans_count,
+                switch_position=self.switch_position,
+                runtime_tier="demo" if self.sim_mode else self.runtime_tier,
+            )
         if kind == "evidence":
             res = self.mcp_core.call_tool("avd_evidence_query", {"queryId": "wvd-agent-health-latest-7d"})
             env = res["structuredContent"]
@@ -708,21 +779,242 @@ class BuddyState:
                 payload = {"error": raw}
             return err.code, payload
 
-    def sync_status_from_agent_api(self, operator_claim: dict[str, str]) -> None:
-        if self.sim_mode or not self.agent_api_url:
+    def sync_status_from_agent_api(
+        self,
+        operator_claim: dict[str, str],
+        *,
+        force_refresh: bool = False,
+    ) -> None:
+        if self.sim_mode or not self.agent_api_url or not force_refresh:
             return
         try:
             status, payload = self._agent_api_request("/healthz", method="GET", operator_claim=operator_claim, timeout=2.5)
             if status == 200 and isinstance(payload.get("meter"), dict):
                 meter = payload["meter"]
-                if "spentUsd" in meter:
-                    self.token_spend_usd = float(meter["spentUsd"])
-                if "capUsd" in meter:
-                    self.token_cap_usd = float(meter["capUsd"])
-                if meter.get("stopped") and self.switch_position == "run":
-                    self.switch_position = "halt-agents"
+                with self._lock:
+                    if "spentUsd" in meter:
+                        self.token_spend_usd = float(meter["spentUsd"])
+                    if "capUsd" in meter:
+                        self.token_cap_usd = float(meter["capUsd"])
+                    if meter.get("stopped") and self.switch_position == "run":
+                        self.switch_position = "halt-agents"
+                    self._status_cache_ts = time.monotonic()
         except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError):
             return
+
+    def build_inbox_items(self) -> tuple[list[dict[str, str]], str]:
+        """Compute 0-token, redacted, Ghost-Trap-excluded `inboxItems` via `rank_triage_items` (fail-closed)."""
+        try:
+            spend_alerts: list[str] = []
+            if self.token_cap_usd > 0 and self.token_spend_usd >= self.token_cap_usd:
+                spend_alerts.append(
+                    f"Token cap reached (${self.token_spend_usd:.2f} / ${self.token_cap_usd:.2f})"
+                )
+            elif self.token_cap_usd > 0 and self.token_spend_usd >= 0.8 * self.token_cap_usd:
+                spend_alerts.append(
+                    f"Token spend near cap (${self.token_spend_usd:.2f} / ${self.token_cap_usd:.2f})"
+                )
+            status_snapshot = {
+                "switchPosition": self.switch_position,
+                "switchMeaning": SWITCH_MEANINGS.get(self.switch_position, ""),
+                "pendingPlans": self.pending_plans_count,
+                "spendAlerts": exclude_ghost_traps(spend_alerts),
+                "overdueRuns": exclude_ghost_traps(list(self.estate_status.get("overdueRuns") or [])),
+                "findings": exclude_ghost_traps(list(self.estate_status.get("topFindings") or [])),
+                "openItems": exclude_ghost_traps(list(self.estate_status.get("openItems") or [])),
+            }
+            ranked = assistant_router.rank_triage_items(status_snapshot, self.triage_cfg)
+            cleaned: list[dict[str, str]] = []
+            verdict_phrases = self.mcp_core.egress.verdict_phrases
+            for item in exclude_ghost_traps(ranked):
+                if not isinstance(item, dict):
+                    continue
+                kind = str(item.get("kind") or "oldest-open-item").strip()
+                raw_title = self.mcp_core.egress.scrub_string(str(item.get("title") or ""))
+                raw_detail = self.mcp_core.egress.scrub_string(str(item.get("detail") or ""))
+                safe_title = apply_f4_guard(raw_title, verdict_phrases)[:160]
+                safe_detail = apply_f4_guard(raw_detail, verdict_phrases)[:240]
+                cleaned.append(
+                    {
+                        "kind": kind,
+                        "title": safe_title,
+                        "detail": safe_detail,
+                        "artifactTab": _TRIAGE_ARTIFACT_TABS.get(kind, "mission"),
+                    }
+                )
+            return cleaned, "ok"
+        except Exception:  # noqa: BLE001 - fail closed to empty inbox on any triage/scrub error
+            return [], "unavailable"
+
+    @staticmethod
+    def _utc_now_iso() -> str:
+        return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def _append_trace_event(
+        self,
+        turn_obj: dict[str, Any],
+        *,
+        actor: str = "coordinator",
+        kind: str = "tool_call",
+        summary: str = "",
+        ref_id: str | None = None,
+        claim_status: str | None = None,
+        timestamp_utc: str | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            trace = turn_obj.get("trace")
+            if not isinstance(trace, list):
+                trace = []
+                turn_obj["trace"] = trace
+            prev_max = max(
+                (int(e["seq"]) for e in trace if isinstance(e, dict) and isinstance(e.get("seq"), int) and not isinstance(e.get("seq"), bool)),
+                default=0,
+            )
+            ev: dict[str, Any] = {
+                "seq": prev_max + 1,
+                "timestampUtc": timestamp_utc or self._utc_now_iso(),
+                "actor": actor if actor in mission_overview.VALID_ACTOR_IDS else "coordinator",
+                "kind": kind if kind in mission_overview.VALID_TRACE_KINDS else "tool_call",
+                "summary": str(summary or kind)[:160],
+                "refId": ref_id,
+                "claimStatus": claim_status if claim_status in mission_overview.VALID_CLAIM_STATUSES else None,
+            }
+            trace.append(ev)
+            dropped = int(turn_obj.get("droppedCount", 0) or 0)
+            while len(trace) > mission_overview.MAX_TRACE_ITEMS:
+                trace.pop(0)
+                dropped += 1
+            turn_obj["droppedCount"] = dropped
+            turn_obj["lastProgressMonotonic"] = time.monotonic()
+            return ev
+
+    def _add_turn_attention(self, turn_obj: dict[str, Any], reason_code: str, summary: str) -> bool:
+        if reason_code not in mission_overview.ALL_ATTENTION_CODES:
+            return False
+        surface = "center" if reason_code in mission_overview.CENTER_ATTENTION_CODES else "mission"
+        with self._lock:
+            att = turn_obj.get("attention")
+            if not isinstance(att, list):
+                att = []
+                turn_obj["attention"] = att
+            for existing in att:
+                if isinstance(existing, dict) and existing.get("reasonCode") == reason_code:
+                    return False
+            att.append({"reasonCode": reason_code, "summary": summary[:160], "surface": surface})
+            return True
+
+    def _goal_category_for_turn(self, turn_obj: dict[str, Any]) -> str:
+        tab = str(turn_obj.get("artifactTab") or "").strip().lower()
+        if tab in _TAB_TO_GOAL_CATEGORY:
+            return _TAB_TO_GOAL_CATEGORY[tab]
+        if turn_obj.get("plan") is not None:
+            return "plan"
+        stance = str(turn_obj.get("stance") or "brief").strip().lower()
+        if stance == "challenge":
+            return "plan"
+        if stance == "explain":
+            return "evidence"
+        return "overview"
+
+    def _save_mission_for_turn(
+        self,
+        turn_obj: dict[str, Any],
+        operator_claim: dict[str, str],
+        *,
+        claims: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any] | None:
+        if not mission_overview.mission_overview_enabled():
+            return None
+        raw_mid = turn_obj.get("missionId")
+        try:
+            mission_id = mission_overview.validate_mission_id(str(raw_mid)) if raw_mid else mission_overview.generate_mission_id("msn")
+        except ValueError:
+            mission_id = mission_overview.generate_mission_id("msn")
+        turn_obj["missionId"] = mission_id
+
+        stage_raw = turn_obj.get("stage", 1)
+        stage_int = int(stage_raw) if isinstance(stage_raw, int) and not isinstance(stage_raw, bool) and 0 <= stage_raw <= 3 else 1
+        status_str = str(turn_obj.get("status") or "completed")
+        closeout_status = str(turn_obj.get("closeoutStatus") or "")
+        if closeout_status not in mission_overview.VALID_CLOSEOUT_STATUSES:
+            if self.switch_position != "run":
+                closeout_status = "halted"
+            elif status_str == "running":
+                closeout_status = "partial"
+            elif "run-failed" in (turn_obj.get("events") or []):
+                closeout_status = "failed"
+            else:
+                closeout_status = "completed"
+
+        att = list(turn_obj.get("attention") or [])
+        if self.switch_position != "run" and not any(a.get("reasonCode") == "kill_switch_active" for a in att if isinstance(a, dict)):
+            att.append(
+                {
+                    "reasonCode": "kill_switch_active",
+                    "summary": f"Kill switch is set to {self.switch_position}; new actions paused.",
+                    "surface": "center",
+                }
+            )
+        if self.pending_plans_count > 0 and not any(a.get("reasonCode") == "needs_you_out_of_band" for a in att if isinstance(a, dict)):
+            att.append(
+                {
+                    "reasonCode": "needs_you_out_of_band",
+                    "summary": f"{self.pending_plans_count} pending plan bundle(s) await out-of-band operator review.",
+                    "surface": "center",
+                }
+            )
+
+        trace_list = [e for e in (turn_obj.get("trace") or []) if isinstance(e, dict)]
+        thread_status = "done" if status_str == "completed" and closeout_status == "completed" else ("blocked" if closeout_status in ("failed", "halted", "blocked") else "active")
+        goal_cat = self._goal_category_for_turn(turn_obj)
+        threads = [
+            {
+                "id": f"th-{goal_cat}",
+                "title": f"{goal_cat.title()} review",
+                "outcome": str(turn_obj.get("answer") or "Turn in progress.")[:160],
+                "status": thread_status,
+                "specialists": ["readiness"] if goal_cat in ("overview", "posture", "readiness", "evidence") else ["deploy"],
+            }
+        ]
+        token_cost = turn_obj.get("tokenCost", 0)
+        is_zero = (not isinstance(token_cost, bool)) and float(token_cost or 0) == 0.0
+        cost_status = "zero_deterministic" if (is_zero and stage_int < 3) else ("reserved_hold" if status_str == "running" else "settled")
+        op_key = operator_claim.get("oid") or operator_claim.get("name") or "operator"
+        cap_summary = self.binding_cap_summary(str(turn_obj.get("assistantMode") or "chief_of_staff"))
+
+        env = mission_overview.build_mission_overview_envelope(
+            egress=self.mcp_core.egress,
+            schemas=self.mcp_core.schemas,
+            mission_id=mission_id,
+            goal_category=goal_cat,
+            stage=stage_int,
+            attention=att,
+            threads=threads,
+            specialists=[],
+            trace=trace_list,
+            claims=claims,
+            closeout_status=closeout_status,
+            cost_status=cost_status,
+            token_cost_usd=0.0 if cost_status == "zero_deterministic" else (None if status_str == "running" else float(token_cost or 0.0)),
+            binding_remaining_usd=float(cap_summary.get("bindingRemainingUsd", 0.0)),
+            pending_plans_count=self.pending_plans_count,
+            runtime_tier="demo" if self.sim_mode else self.runtime_tier,
+            layer=stage_int,
+        )
+        self.transcript_store.save_mission(env, operator_id=op_key)
+        return env
+
+    def get_mission_for_turn(self, turn_obj: dict[str, Any], operator_claim: dict[str, str]) -> dict[str, Any] | None:
+        if not mission_overview.mission_overview_enabled():
+            return None
+        raw_mid = turn_obj.get("missionId")
+        if not raw_mid:
+            return None
+        op_key = operator_claim.get("oid") or operator_claim.get("name") or "operator"
+        try:
+            return self.transcript_store.get_mission(str(raw_mid), operator_id=op_key)
+        except ValueError:
+            return None
 
     def trip_agent_api_stop(self, position: str, operator_claim: dict[str, str]) -> None:
         if self.sim_mode or not self.agent_api_url or position not in ("halt-agents", "halt-all"):
@@ -873,8 +1165,11 @@ class BuddyState:
         op_display = operator_claim.get("name") or operator_claim.get("oid", "")
         if not ok_scope:
             turn_id = "turn-" + uuid.uuid4().hex[:10]
+            mission_id = mission_overview.generate_mission_id("msn")
+            now_mono = time.monotonic()
             turn_obj: dict[str, Any] = {
                 "id": turn_id,
+                "missionId": mission_id,
                 "operatorText": question,
                 "requestedBy": op_display,
                 "stance": stance,
@@ -891,10 +1186,24 @@ class BuddyState:
                 "learnLinks": [],
                 "aside": None,
                 "plan": None,
+                "trace": [],
+                "attention": [],
+                "droppedCount": 0,
+                "startedAtMonotonic": now_mono,
+                "lastProgressMonotonic": now_mono,
+                "pollRetryCount": 0,
                 "status": "completed",
+                "closeoutStatus": "blocked",
             }
+            self._append_trace_event(
+                turn_obj,
+                actor="router",
+                kind="closeout",
+                summary="Stage 0 scope gate declined request at 0 tokens.",
+            )
             self._store_turn(turn_id, turn_obj)
             self._store_idempotency(idempotency_key, turn_id)
+            self._save_mission_for_turn(turn_obj, operator_claim)
             return turn_obj
 
         # F5 & ADR 0073 §3.1: gate Stage 3 unconditionally on synthesize=True regardless of "mode".
@@ -932,7 +1241,12 @@ class BuddyState:
             self._store_idempotency(idempotency_key, turn_obj["id"])
             return turn_obj
 
+        # Refresh live meter/switch from agent_api only when waking Stage 3.
+        self.sync_status_from_agent_api(operator_claim, force_refresh=True)
+
         turn_id = "turn-" + uuid.uuid4().hex[:10]
+        mission_id = mission_overview.generate_mission_id("msn")
+        now_mono = time.monotonic()
         compute_tier, tier_cfg = assistant_router.resolve_compute_tier(
             stance,
             stance_source,
@@ -954,6 +1268,7 @@ class BuddyState:
         if spent_today >= daily_cap:
             turn_obj = {
                 "id": turn_id,
+                "missionId": mission_id,
                 "operatorText": question,
                 "requestedBy": op_display,
                 "stance": stance,
@@ -970,10 +1285,25 @@ class BuddyState:
                 "learnLinks": [],
                 "aside": None,
                 "plan": None,
+                "trace": [],
+                "attention": [],
+                "droppedCount": 0,
+                "startedAtMonotonic": now_mono,
+                "lastProgressMonotonic": now_mono,
+                "pollRetryCount": 0,
                 "status": "completed",
+                "closeoutStatus": "blocked",
             }
+            self._add_turn_attention(turn_obj, "budget_cap_hit", "Daily tier spend cap reached; synthesis paused.")
+            self._append_trace_event(
+                turn_obj,
+                actor="gate",
+                kind="closeout",
+                summary="Daily tier budget cap reached; returned deterministic fallback.",
+            )
             self._store_turn(turn_id, turn_obj)
             self._store_idempotency(idempotency_key, turn_id)
+            self._save_mission_for_turn(turn_obj, operator_claim)
             return turn_obj
 
         try:
@@ -1021,12 +1351,15 @@ class BuddyState:
             )
             turn_obj = {
                 "id": turn_id,
+                "missionId": mission_id,
                 "operatorText": question,
                 "requestedBy": op_display,
                 "stance": stance,
                 "stanceSource": stance_source,
                 "assistantMode": effective_legacy_mode,
                 "computeTier": compute_tier,
+                "stage": 3,
+                "tokenCost": 0,
                 "mode": mode,
                 "events": sorted(events | server_events),
                 "answer": clean_answer,
@@ -1034,14 +1367,30 @@ class BuddyState:
                 "learnLinks": [],
                 "aside": None,
                 "plan": None,
+                "trace": [],
+                "attention": [],
+                "droppedCount": 0,
+                "startedAtMonotonic": now_mono,
+                "lastProgressMonotonic": now_mono,
+                "pollRetryCount": 0,
                 "status": "completed",
+                "closeoutStatus": "failed",
             }
+            self._add_turn_attention(turn_obj, "tool_timeout", f"Agent API failed to start turn (status {status}).")
+            self._append_trace_event(
+                turn_obj,
+                actor="coordinator",
+                kind="closeout",
+                summary=f"Agent API unreachable or returned status {status}.",
+            )
             self._store_turn(turn_id, turn_obj)
             self._store_idempotency(idempotency_key, turn_id)
+            self._save_mission_for_turn(turn_obj, operator_claim)
             return turn_obj
 
         turn_obj = {
             "id": turn_id,
+            "missionId": mission_id,
             "jobId": str(payload["id"]),
             "operatorText": question,
             "humor": humor,
@@ -1050,6 +1399,8 @@ class BuddyState:
             "stanceSource": stance_source,
             "assistantMode": effective_legacy_mode,
             "computeTier": compute_tier,
+            "stage": 3,
+            "tokenCost": 0,
             "mode": "hard-steady" if stance == "challenge" else "light",
             "events": sorted(server_events),
             "answer": "",
@@ -1057,11 +1408,75 @@ class BuddyState:
             "learnLinks": [],
             "aside": None,
             "plan": None,
+            "trace": [],
+            "attention": [],
+            "droppedCount": 0,
+            "startedAtMonotonic": now_mono,
+            "lastProgressMonotonic": now_mono,
+            "pollRetryCount": 0,
             "status": "running",
         }
+        # Append exactly 1 initial trace event (seq=1) so first running poll yields nextAfter=1.
+        self._append_trace_event(
+            turn_obj,
+            actor="coordinator",
+            kind="handoff",
+            summary="Started Stage 3 read-only agent turn.",
+        )
         self._store_turn(turn_id, turn_obj)
         self._store_idempotency(idempotency_key, turn_id)
         self.transcript_store.append_turn(turn_obj, operator_id=op_display or "operator")
+        self._save_mission_for_turn(turn_obj, operator_claim)
+        return turn_obj
+
+    def _fail_turn_timeout(
+        self,
+        turn_obj: dict[str, Any],
+        operator_claim: dict[str, str],
+        reason: str,
+    ) -> dict[str, Any]:
+        question = str(turn_obj.get("operatorText", ""))
+        humor = str(turn_obj.get("humor", "light"))
+        stored_stance = str(turn_obj.get("stance", "brief"))
+        stored_mode = str(turn_obj.get("assistantMode", "chief_of_staff"))
+        server_events = self._server_events()
+        events: set[str] = {"run-failed"}
+        if self.switch_position != "run":
+            events.add("kill-switch")
+        answer = f"Nothing has changed in your estate. Polling timed out: {reason}"
+        mode, _, clean_answer, verdict_findings = self._apply_voice_check(
+            question=question,
+            humor=humor,
+            events=events,
+            server_events=server_events,
+            assistant_mode=stored_mode,
+            stance=stored_stance,
+            answer=answer,
+            raw_aside=None,
+        )
+        self._add_turn_attention(turn_obj, "tool_timeout", reason)
+        self._append_trace_event(
+            turn_obj,
+            actor="coordinator",
+            kind="closeout",
+            summary=f"Turn closed with tool_timeout: {reason}",
+        )
+        turn_obj.update(
+            {
+                "mode": mode,
+                "events": sorted(events | server_events),
+                "answer": clean_answer,
+                "verdictFindings": verdict_findings,
+                "citations": [],
+                "learnLinks": [],
+                "aside": None,
+                "plan": None,
+                "status": "completed",
+                "closeoutStatus": "failed",
+            }
+        )
+        self._record_history_item(str(turn_obj.get("id", "")), question)
+        self._save_mission_for_turn(turn_obj, operator_claim)
         return turn_obj
 
     def poll_turn(self, turn_id: str, operator_claim: dict[str, str]) -> dict[str, Any] | None:
@@ -1072,26 +1487,105 @@ class BuddyState:
         if turn_obj.get("status") != "running" or self.sim_mode or not self.agent_api_url:
             return turn_obj
 
+        now_mono = time.monotonic()
+        with self._lock:
+            if not isinstance(turn_obj.get("trace"), list):
+                turn_obj["trace"] = []
+            turn_obj.setdefault("startedAtMonotonic", now_mono)
+            turn_obj.setdefault("lastProgressMonotonic", now_mono)
+            turn_obj.setdefault("pollRetryCount", 0)
+            turn_obj.setdefault("droppedCount", 0)
+
         job_id = turn_obj.get("jobId", "")
         if not job_id:
             turn_obj["status"] = "completed"
+            turn_obj.setdefault("closeoutStatus", "completed")
+            self._save_mission_for_turn(turn_obj, operator_claim)
             return turn_obj
 
+        elapsed = now_mono - float(turn_obj["startedAtMonotonic"])
+        if elapsed >= FANOUT_TIMEOUT_S:
+            return self._fail_turn_timeout(
+                turn_obj,
+                operator_claim,
+                f"Exceeded {int(FANOUT_TIMEOUT_S)}s fan-out wall-clock ceiling.",
+            )
+
+        poll_failed = False
+        fail_reason = ""
         try:
             status, payload = self._agent_api_request(
                 f"/ask/{urllib.parse.quote(job_id, safe='')}",
                 method="GET",
                 operator_claim=operator_claim,
-                timeout=4.0,
+                timeout=min(4.0, STEP_TIMEOUT_S),
             )
-        except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError):
-            return turn_obj
+            if status != 200:
+                poll_failed = True
+                fail_reason = f"Upstream status {status} from agent API."
+        except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError) as exc:
+            poll_failed = True
+            fail_reason = f"Upstream poll failed ({type(exc).__name__})."
 
-        if status != 200:
+        if poll_failed:
+            with self._lock:
+                retries = int(turn_obj.get("pollRetryCount", 0)) + 1
+                turn_obj["pollRetryCount"] = retries
+            now_after = time.monotonic()
+            if retries > MAX_POLL_RETRIES or (now_after - float(turn_obj["startedAtMonotonic"])) >= FANOUT_TIMEOUT_S:
+                return self._fail_turn_timeout(
+                    turn_obj,
+                    operator_claim,
+                    f"{fail_reason} Exhausted {MAX_POLL_RETRIES} retries.",
+                )
+            if (now_after - float(turn_obj["lastProgressMonotonic"])) >= STALL_THRESHOLD_S and self._add_turn_attention(
+                turn_obj,
+                "stalled_specialist",
+                f"No progress event for >= {int(STALL_THRESHOLD_S)}s while polling.",
+            ):
+                self._save_mission_for_turn(turn_obj, operator_claim)
             return turn_obj
 
         job_status = payload.get("status")
         if job_status == "running":
+            upstream_events = payload.get("traceEvents")
+            if isinstance(upstream_events, list):
+                current_max_seq = max(
+                    (
+                        int(e["seq"])
+                        for e in (turn_obj.get("trace") or [])
+                        if isinstance(e, dict) and isinstance(e.get("seq"), int) and not isinstance(e.get("seq"), bool)
+                    ),
+                    default=0,
+                )
+                for ev in upstream_events:
+                    if not isinstance(ev, dict):
+                        continue
+                    ev_seq = ev.get("seq")
+                    if isinstance(ev_seq, int) and not isinstance(ev_seq, bool) and ev_seq <= current_max_seq:
+                        continue
+                    appended = self._append_trace_event(
+                        turn_obj,
+                        actor=str(ev.get("actor") or "coordinator"),
+                        kind=str(ev.get("kind") or "tool_call"),
+                        summary=str(ev.get("summary") or "Progress update."),
+                        ref_id=ev.get("refId") if isinstance(ev.get("refId"), str) else None,
+                        claim_status=ev.get("claimStatus") if isinstance(ev.get("claimStatus"), str) else None,
+                    )
+                    current_max_seq = appended["seq"]
+            now_after = time.monotonic()
+            if (now_after - float(turn_obj["startedAtMonotonic"])) >= FANOUT_TIMEOUT_S:
+                return self._fail_turn_timeout(
+                    turn_obj,
+                    operator_claim,
+                    f"Exceeded {int(FANOUT_TIMEOUT_S)}s fan-out wall-clock ceiling.",
+                )
+            if (now_after - float(turn_obj["lastProgressMonotonic"])) >= STALL_THRESHOLD_S and self._add_turn_attention(
+                turn_obj,
+                "stalled_specialist",
+                f"No progress event for >= {int(STALL_THRESHOLD_S)}s while running.",
+            ):
+                self._save_mission_for_turn(turn_obj, operator_claim)
             return turn_obj
 
         question = str(turn_obj.get("operatorText", ""))
@@ -1109,8 +1603,10 @@ class BuddyState:
             msg = str(err.get("message", "The agent API reported a failure."))
             if step == "spend-meter":
                 events.add("spend-alert")
+                self._add_turn_attention(turn_obj, "budget_cap_hit", msg)
             else:
                 events.add("run-failed")
+                self._add_turn_attention(turn_obj, "tool_timeout", f"Step {step} failed.")
             answer = f"Nothing has changed in your estate. The agent step `{step}` stopped: {msg}"
             mode, _, clean_answer, verdict_findings = self._apply_voice_check(
                 question=question,
@@ -1121,6 +1617,12 @@ class BuddyState:
                 stance=stored_stance,
                 answer=answer,
                 raw_aside=None,
+            )
+            self._append_trace_event(
+                turn_obj,
+                actor="coordinator",
+                kind="closeout",
+                summary=f"Agent step {step} failed.",
             )
             turn_obj.update(
                 {
@@ -1133,9 +1635,11 @@ class BuddyState:
                     "aside": None,
                     "plan": None,
                     "status": "completed",
+                    "closeoutStatus": "failed",
                 }
             )
             self._record_history_item(turn_id, question)
+            self._save_mission_for_turn(turn_obj, operator_claim)
             return turn_obj
 
         result = payload.get("result") or {}
@@ -1160,12 +1664,26 @@ class BuddyState:
                 citations.append({"id": f"call-{idx:02d}", "label": name})
 
         claim_check_info = evidence.get("claimCheck") if isinstance(evidence.get("claimCheck"), dict) else None
+        claim_records: list[dict[str, str]] = []
+        unsupported: list[Any] = []
         if claim_check_info:
-            unsupported = claim_check_info.get("unsupported") or []
+            for item in claim_check_info.get("supported") or []:
+                claim_records.append({"claimStatus": "supported"})
+            unsupported = list(claim_check_info.get("unsupported") or [])
+            for item in unsupported:
+                claim_records.append({"claimStatus": "unsupported"})
+            for item in claim_check_info.get("unchecked") or []:
+                claim_records.append({"claimStatus": "unchecked"})
             if unsupported and "not confirmed" not in answer.lower():
                 unconfirmed_labels = [str(u.get("claim", "")).strip() for u in unsupported if u.get("claim")]
                 if unconfirmed_labels:
                     answer = f"{answer}\n\nNot confirmed: {'; '.join(unconfirmed_labels)}."
+        if unsupported:
+            self._add_turn_attention(
+                turn_obj,
+                "unconfirmed_claims",
+                f"{len(unsupported)} claim(s) could not be confirmed against verified citations.",
+            )
 
         mode, final_aside, clean_answer, verdict_findings = self._apply_voice_check(
             question=question,
@@ -1176,6 +1694,12 @@ class BuddyState:
             stance=stored_stance,
             answer=answer,
             raw_aside=raw_aside,
+        )
+        self._append_trace_event(
+            turn_obj,
+            actor="claim-check" if claim_check_info else "coordinator",
+            kind="closeout",
+            summary="Completed read-only agent turn.",
         )
         turn_obj.update(
             {
@@ -1189,9 +1713,11 @@ class BuddyState:
                 "aside": final_aside,
                 "plan": plan,
                 "status": "completed",
+                "closeoutStatus": "partial" if unsupported else "completed",
             }
         )
         self._record_history_item(turn_id, question)
+        self._save_mission_for_turn(turn_obj, operator_claim, claims=claim_records if claim_check_info else None)
         return turn_obj
 
     def build_reply(
@@ -1416,8 +1942,15 @@ class BuddyState:
             deep_confirm=deep_confirm,
         )
         turn_id = "turn-" + uuid.uuid4().hex[:10]
+        mission_id = mission_overview.generate_mission_id("msn")
+        now_mono = time.monotonic()
+        raw_trace_lines = locals().get("trace") or [
+            "Stage 0: scope gate passed (0 tokens)",
+            "Stage 1: deterministic handler (0 tokens)",
+        ]
         turn_obj: dict[str, Any] = {
             "id": turn_id,
+            "missionId": mission_id,
             "operatorText": question,
             "requestedBy": op_display,
             "stance": stance,
@@ -1437,11 +1970,26 @@ class BuddyState:
             "plan": plan,
             "modeBlock": mode_block,
             "artifactTab": artifact_tab,
-            "trace": locals().get("trace") or ["Stage 0: scope gate passed (0 tokens)", "Stage 1: deterministic handler (0 tokens)"],
+            "trace": [],
+            "attention": [],
+            "droppedCount": 0,
+            "startedAtMonotonic": now_mono,
+            "lastProgressMonotonic": now_mono,
+            "pollRetryCount": 0,
             "status": "completed",
+            "closeoutStatus": "halted" if self.switch_position != "run" else ("failed" if "run-failed" in events else "completed"),
         }
+        for idx, line in enumerate(raw_trace_lines):
+            is_last = idx == len(raw_trace_lines) - 1
+            self._append_trace_event(
+                turn_obj,
+                actor="router" if idx == 0 else "coordinator",
+                kind="closeout" if is_last else "tool_call",
+                summary=str(line),
+            )
         self._store_turn(turn_id, turn_obj)
         self.transcript_store.append_turn(turn_obj, operator_id=op_display or "operator")
+        self._save_mission_for_turn(turn_obj, operator_claim)
         return turn_obj
 
 
@@ -1619,7 +2167,22 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 principal = self._require_principal()
                 if principal is None:
                     return
-                state.sync_status_from_agent_api(principal)
+                qs = urllib.parse.parse_qs(parsed.query)
+                force_refresh = (qs.get("refresh") or ["0"])[0] == "1"
+                state.sync_status_from_agent_api(principal, force_refresh=force_refresh)
+                inbox_items, inbox_status = state.build_inbox_items()
+                waiting_items = (
+                    [
+                        {
+                            "id": "wait-plan-01",
+                            "kind": "plan",
+                            "title": f"{state.pending_plans_count} plan(s) waiting for GitHub approval",
+                            "threadId": "thread-drain-host-03",
+                        }
+                    ]
+                    if state.pending_plans_count > 0
+                    else []
+                )
                 status_payload: dict[str, Any] = {
                     "switchPosition": state.switch_position,
                     "switchMeaning": SWITCH_MEANINGS.get(state.switch_position, ""),
@@ -1630,19 +2193,61 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     "runtimeTier": state.runtime_tier,
                     "operator": principal["name"],
                     "simMode": state.sim_mode,
-                    "waitingItems": [
-                        {
-                            "id": "wait-plan-01",
-                            "kind": "plan",
-                            "title": "Plan plan-20261108-01 waiting for GitHub approval (hosts.drain-and-restart-agent)",
-                            "threadId": "thread-drain-host-03",
-                        }
-                    ],
+                    "missionOverviewEnabled": mission_overview.mission_overview_enabled(),
+                    "inboxItems": inbox_items,
+                    "inboxStatus": inbox_status,
+                    "waitingItems": waiting_items,
                     "estate": state.estate_status,
                 }
                 if state.zone_a_base_url:
                     status_payload["zoneABaseUrl"] = state.zone_a_base_url
                 self._send_json(200, status_payload)
+                return
+
+            if path == "/api/missions/latest":
+                if state.switch_position == "halt-all":
+                    self._send_json(503, {"error": "halt-all"})
+                    return
+                if not mission_overview.mission_overview_enabled():
+                    self._send_json(404, {"error": "mission-overview-disabled"}, no_store=True)
+                    return
+                principal = self._require_principal()
+                if principal is None:
+                    return
+                artifact = state.build_artifact("mission", operator_claim=principal)
+                self._send_json(200, artifact, no_store=True)
+                return
+
+            if path.startswith("/api/missions/"):
+                if state.switch_position == "halt-all":
+                    self._send_json(503, {"error": "halt-all"})
+                    return
+                if not mission_overview.mission_overview_enabled():
+                    self._send_json(404, {"error": "mission-overview-disabled"}, no_store=True)
+                    return
+                principal = self._require_principal()
+                if principal is None:
+                    return
+                raw_mid = path.split("/api/missions/", 1)[1]
+                try:
+                    valid_mid = mission_overview.validate_mission_id(raw_mid)
+                except ValueError:
+                    self._send_json(400, {"error": "invalid-mission-id"}, no_store=True)
+                    return
+                op_id = principal.get("oid") or principal.get("name") or "operator"
+                mission_env = state.transcript_store.get_mission(valid_mid, operator_id=op_id)
+                if mission_env is None and state.sim_mode and valid_mid == "msn-demo000000000000000000000001":
+                    mission_env = mission_overview.build_demo_mission_overview(
+                        state.mcp_core.egress,
+                        state.mcp_core.schemas,
+                        pending_plans_count=state.pending_plans_count,
+                        switch_position=state.switch_position,
+                        runtime_tier="demo",
+                    )
+                if mission_env is None:
+                    self._send_json(404, {"error": "mission-not-found"}, no_store=True)
+                    return
+                self._send_json(200, mission_env, no_store=True)
                 return
 
             if path.startswith("/api/artifacts/"):
@@ -1653,7 +2258,10 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 if principal is None:
                     return
                 art_kind = path.split("/api/artifacts/", 1)[1].strip("/")
-                if art_kind not in ("posture", "plan", "evidence", "deploy", "benchmark"):
+                if art_kind == "mission" and not mission_overview.mission_overview_enabled():
+                    self._send_json(404, {"error": "mission-overview-disabled"}, no_store=True)
+                    return
+                if art_kind not in ("posture", "plan", "evidence", "deploy", "benchmark", "mission"):
                     self._send_json(404, {"error": "artifact-not-found"})
                     return
                 try:
@@ -1712,7 +2320,26 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     self._send_json(404, {"error": "turn-not-found"})
                     return
                 done = turn_obj.get("status") == "completed"
-                self._send_json(200, {"turnId": turn_id, "done": done, "nextAfter": after + 1, "turn": turn_obj})
+                raw_trace = [e for e in (turn_obj.get("trace") or []) if isinstance(e, dict) and isinstance(e.get("seq"), int) and not isinstance(e.get("seq"), bool)]
+                dropped_count = max(0, int(turn_obj.get("droppedCount", 0) or 0))
+                trace_events, next_after, replay_truncated = mission_overview.slice_trace_after(
+                    raw_trace, after, dropped_count
+                )
+                turn_resp: dict[str, Any] = {
+                    "turnId": turn_id,
+                    "done": done,
+                    "nextAfter": next_after,
+                    "traceEvents": trace_events,
+                    "replayTruncated": replay_truncated,
+                    "droppedCount": dropped_count,
+                    "turn": turn_obj,
+                }
+                if mission_overview.mission_overview_enabled():
+                    mission_env = state.get_mission_for_turn(turn_obj, principal)
+                    if mission_env is not None:
+                        turn_resp["missionId"] = mission_env["payload"]["missionId"]
+                        turn_resp["missionOverview"] = mission_env
+                self._send_json(200, turn_resp, no_store=True)
                 return
 
             if path in ("/api/switch/trip", "/trip", "/switch/trip", "/api/logout", "/api/feedback"):
@@ -1931,7 +2558,17 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     explicit_mode=has_explicit_mode,
                 )
                 http_code = 202 if turn_obj.get("status") == "running" else 200
-                self._send_json(http_code, {"turnId": turn_obj["id"], "status": turn_obj["status"], "turn": turn_obj})
+                post_resp: dict[str, Any] = {
+                    "turnId": turn_obj["id"],
+                    "status": turn_obj["status"],
+                    "turn": turn_obj,
+                }
+                if mission_overview.mission_overview_enabled():
+                    mission_env = state.get_mission_for_turn(turn_obj, principal)
+                    if mission_env is not None:
+                        post_resp["missionId"] = mission_env["payload"]["missionId"]
+                        post_resp["missionOverview"] = mission_env
+                self._send_json(http_code, post_resp, no_store=True)
                 return
 
             if path == "/api/feedback":

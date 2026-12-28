@@ -999,8 +999,9 @@ def _check_mcp_frozen_allowlist(root: Path) -> dict[str, Any]:
         findings.append(f"FROZEN_TOOL_ALLOWLIST has {len(allowlist)} tools, expected 11")
     if set(mcp_tools.TOOL_SPECS.keys()) != allowlist:
         findings.append("TOOL_SPECS keys differ from FROZEN_TOOL_ALLOWLIST")
-    if len(mcp_tools.RESOURCE_SPECS) != 5:
-        findings.append(f"RESOURCE_SPECS has {len(mcp_tools.RESOURCE_SPECS)} entries, expected 5")
+    # ADR 0075 adds avd://missions/latest and avd://missions/{missionId} (5 -> 7 read-only resources).
+    if len(mcp_tools.RESOURCE_SPECS) != 7:
+        findings.append(f"RESOURCE_SPECS has {len(mcp_tools.RESOURCE_SPECS)} entries, expected 7")
     if len(mcp_tools.PROMPT_SPECS) != 8:
         findings.append(f"PROMPT_SPECS has {len(mcp_tools.PROMPT_SPECS)} entries, expected 8")
     if "halt" in mcp_tools.PROMPT_SPECS:

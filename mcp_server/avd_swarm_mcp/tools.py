@@ -55,15 +55,24 @@ from .mcp_apps import (
     build_sample_mcp_app_envelope,
     render_mcp_app_resource,
 )
+from .mission_overview import (
+    build_demo_mission_overview,
+    build_mission_overview_envelope,
+    build_plan_state_diff,
+    mission_overview_enabled,
+    validate_mission_id,
+)
 
 # Make gate/avd_gate importable from source checkout or installed wheel.
 try:
     from avd_gate import apply as gate_apply
+    from avd_gate import oversight as gate_oversight
 except ImportError:  # pragma: no cover - source checkout fallback
     _repo_guess = Path(__file__).resolve().parents[2]
     if str(_repo_guess / "gate") not in sys.path:
         sys.path.insert(0, str(_repo_guess / "gate"))
     from avd_gate import apply as gate_apply
+    from avd_gate import oversight as gate_oversight
 
 PLAN_ID_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 RESOURCE_ID_RE = re.compile(r"\A[A-Za-z0-9-]{1,64}\Z")
@@ -490,6 +499,8 @@ RESOURCE_SPECS: list[dict[str, str]] = [
     {"uri": "avd://brain/decisions/{id}", "name": "Brain Decision", "mimeType": "application/json", "description": "Pinned Second Brain decision by ID."},
     {"uri": "avd://benchmarks/latest", "name": "Latest Benchmark", "mimeType": "application/json", "description": "Latest Decision 0041 benchmark artifact."},
     {"uri": "avd://status/summary", "name": "Status Summary", "mimeType": "application/json", "description": "Kill-switch, triage inbox, and spend status."},
+    {"uri": "avd://missions/latest", "name": "Latest Mission Overview", "mimeType": "application/json", "description": "Latest redacted mission overview artifact."},
+    {"uri": "avd://missions/{missionId}", "name": "Mission Overview", "mimeType": "application/json", "description": "Redacted mission overview by validated missionId."},
 ]
 
 UI_RESOURCE_SPECS: list[dict[str, Any]] = [
@@ -500,8 +511,12 @@ UI_RESOURCE_SPECS: list[dict[str, Any]] = [
         "description": f"Read-only zero-JS MCP App card for {SAMPLE_APP_SCHEMA_VERSIONS[kind]}.",
         "_meta": {"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}},
     }
-    for kind in ("posture", "plan", "evidence", "deploy", "benchmark", "lineage")
+    for kind in ("posture", "plan", "evidence", "deploy", "benchmark", "lineage", "mission")
 ]
+
+_MISSION_RESOURCE_URIS: frozenset[str] = frozenset(
+    {"avd://missions/latest", "avd://missions/{missionId}", "ui://avd-workbench/mission"}
+)
 
 # Exact 8 Prompts (/halt intentionally excluded from MCP Prompts).
 PROMPT_SPECS: dict[str, dict[str, Any]] = {
@@ -784,7 +799,84 @@ class AvdSwarmMcpCore:
         return out
 
     def list_resources(self) -> list[dict[str, Any]]:
-        return [copy.deepcopy(r) for r in (*RESOURCE_SPECS, *UI_RESOURCE_SPECS)]
+        enabled = mission_overview_enabled()
+        return [
+            copy.deepcopy(r)
+            for r in (*RESOURCE_SPECS, *UI_RESOURCE_SPECS)
+            if enabled or r["uri"] not in _MISSION_RESOURCE_URIS
+        ]
+
+    def _pending_plans_count(self) -> int:
+        if self.bundle_dir is None or not self.bundle_dir.is_dir():
+            return 0
+        return sum(1 for p in self.bundle_dir.iterdir() if p.is_file() and p.name.endswith(".bundle.json"))
+
+    def _scrub_mission_doc(
+        self,
+        raw_doc: dict[str, Any],
+        *,
+        mission_id: str | None,
+        pending: int,
+    ) -> dict[str, Any]:
+        raw_payload = raw_doc.get("payload") if isinstance(raw_doc.get("payload"), dict) else raw_doc
+        if not isinstance(raw_payload, dict):
+            raise ToolExecutionError("Mission overview payload is invalid.", code=-32002)
+        closeout = raw_payload.get("closeout") if isinstance(raw_payload.get("closeout"), dict) else {}
+        raw_pending = closeout.get("pendingPlansCount", pending)
+        safe_pending = (
+            raw_pending if isinstance(raw_pending, int) and not isinstance(raw_pending, bool) and raw_pending >= 0 else pending
+        )
+        raw_layer = raw_doc.get("layer", 1)
+        safe_layer = raw_layer if isinstance(raw_layer, int) and not isinstance(raw_layer, bool) else 1
+        eff_mid = mission_id if mission_id is not None else (
+            raw_payload.get("missionId") if isinstance(raw_payload.get("missionId"), str) else None
+        )
+        # Never trust pre-marked redacted=True; unconditionally re-scrub and validate.
+        return build_mission_overview_envelope(
+            egress=self.egress,
+            schemas=self.schemas,
+            mission_id=eff_mid,
+            goal=raw_payload.get("goal") if isinstance(raw_payload.get("goal"), dict) else None,
+            attention=raw_payload.get("attention") if isinstance(raw_payload.get("attention"), list) else None,
+            threads=raw_payload.get("threads") if isinstance(raw_payload.get("threads"), list) else None,
+            specialists=raw_payload.get("specialists") if isinstance(raw_payload.get("specialists"), list) else None,
+            trace=raw_payload.get("trace") if isinstance(raw_payload.get("trace"), list) else None,
+            closeout_status=str(closeout.get("status") or "completed"),
+            cost_status=str(closeout.get("costStatus") or "zero_deterministic"),
+            token_cost_usd=closeout.get("tokenCostUsd", 0.0),
+            binding_remaining_usd=closeout.get("bindingRemainingUsd"),
+            pending_plans_count=safe_pending,
+            runtime_tier=str(raw_doc.get("runtimeTier") or "local"),
+            layer=safe_layer,
+            artifact_id=raw_doc.get("artifactId") if isinstance(raw_doc.get("artifactId"), str) else None,
+            generated_at_utc=raw_doc.get("generatedAtUtc") if isinstance(raw_doc.get("generatedAtUtc"), str) else None,
+            provenance=raw_doc.get("provenance") if isinstance(raw_doc.get("provenance"), list) else None,
+            redacted=False,
+            fail_closed_raise=True,
+        )
+
+    def _load_mission_overview(self, raw_mission_id: str | None = None) -> dict[str, Any]:
+        pending = self._pending_plans_count()
+        if raw_mission_id is not None:
+            try:
+                mission_id = validate_mission_id(raw_mission_id)
+            except ValueError as exc:
+                raise InputValidationError(f"Invalid missionId in URI: {exc}") from exc
+            raw_doc = self._read_vault_json(f"missions/{mission_id}.json")
+            if raw_doc is None:
+                raise ToolExecutionError(f"Mission {mission_id} not found.", code=-32002)
+            return self._scrub_mission_doc(raw_doc, mission_id=mission_id, pending=pending)
+        raw_latest = self._read_vault_json("missions/latest.json")
+        if raw_latest is not None:
+            return self._scrub_mission_doc(raw_latest, mission_id=None, pending=pending)
+        switch_pos = read_local_switch_position(self.switch_file)
+        return build_demo_mission_overview(
+            self.egress,
+            self.schemas,
+            pending_plans_count=pending,
+            switch_position=switch_pos,
+            runtime_tier="local",
+        )
 
     def list_prompts(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -830,13 +922,46 @@ class AvdSwarmMcpCore:
 
     def read_resource(self, uri: str) -> dict[str, Any]:
         self._check_switch(kind="resource", name=uri)
+        is_mission_uri = (
+            uri == "avd://missions/latest"
+            or uri.startswith("avd://missions/")
+            or uri == "ui://avd-workbench/mission"
+        )
+        if is_mission_uri and not mission_overview_enabled():
+            raise ToolExecutionError("Mission overview is disabled (AVD_MISSION_OVERVIEW=0).", code=-32002)
         if uri.startswith("ui://avd-workbench/"):
             kind = uri[len("ui://avd-workbench/"):].strip("/")
             try:
-                app_res = render_mcp_app_resource(kind, build_sample_mcp_app_envelope(kind))
+                env = self._load_mission_overview(None) if kind == "mission" else build_sample_mcp_app_envelope(kind)
+                app_res = render_mcp_app_resource(kind, env)
             except ValueError as exc:
                 raise ToolExecutionError(str(exc), code=-32002) from exc
             return {"contents": [app_res]}
+        if uri == "avd://missions/latest":
+            envelope = self._load_mission_overview(None)
+            raw_json = json.dumps(envelope, sort_keys=True)
+            return {
+                "contents": [
+                    {
+                        "uri": uri,
+                        "mimeType": "application/json",
+                        "text": wrap_untrusted_data(raw_json, egress_mode=self.egress.egress_mode),
+                    }
+                ]
+            }
+        if uri.startswith("avd://missions/"):
+            raw_mid = uri[len("avd://missions/"):]
+            envelope = self._load_mission_overview(raw_mid)
+            raw_json = json.dumps(envelope, sort_keys=True)
+            return {
+                "contents": [
+                    {
+                        "uri": uri,
+                        "mimeType": "application/json",
+                        "text": wrap_untrusted_data(raw_json, egress_mode=self.egress.egress_mode),
+                    }
+                ]
+            }
         if uri == "avd://estate/posture":
             res = self._tool_posture_get({"maxRows": 200})
         elif uri == "avd://status/summary":
@@ -1285,20 +1410,60 @@ class AvdSwarmMcpCore:
             "bundlePath": bundle_path,
         }
 
+    def _build_plan_oversight(self, plan: dict[str, Any]) -> dict[str, Any]:
+        try:
+            raw = gate_oversight.evaluate_oversight(plan, root=self.repo_root)
+            raw_scores = raw.get("scores") if isinstance(raw.get("scores"), dict) else {}
+            scores = {
+                str(k): int(v)
+                for k, v in raw_scores.items()
+                if not isinstance(v, bool) and isinstance(v, int) and 0 <= v <= 3
+            }
+            level = str(raw.get("level") or "L2")
+            if level not in ("L0", "L1", "L2", "L3"):
+                level = "L2"
+            ceiling = str(raw.get("ceilingLevel") or "L2")
+            if ceiling not in ("L0", "L2", "L3"):
+                ceiling = "L2"
+            return {
+                "level": level,
+                "ceilingLevel": ceiling,
+                "promotionEligible": bool(raw.get("promotionEligible", False)),
+                "scores": scores,
+                "overriddenFactors": [str(f) for f in (raw.get("overriddenFactors") or [])],
+                "reasons": [self.egress.scrub_string(str(r))[:256] for r in (raw.get("reasons") or [])],
+            }
+        except (KeyError, TypeError, ValueError, OSError, RuntimeError, yaml.YAMLError):
+            return {
+                "level": "L2",
+                "ceilingLevel": "L2",
+                "promotionEligible": False,
+                "scores": {f: 2 for f in gate_oversight.FACTORS},
+                "overriddenFactors": [],
+                "reasons": ["oversight-eval-fallback"],
+            }
+
     def _tool_plan_inspect(self, args: dict[str, Any]) -> dict[str, Any]:
         plan = args["plan"]
         kind = "host-action" if str(plan.get("action") or "") in gate_apply.HOST_ACTIONS else "change-proposal"
         payload = self._build_plan_payload(
             plan, action_kind=kind, approvable=False, preview_only=False, persisted=False
         )
-        return self._wrap_artifact(
+        full_hash = str(payload["fullPlanHash64"])
+        payload["oversight"] = self._build_plan_oversight(plan)
+        payload["stateDiff"] = build_plan_state_diff(
+            plan, full_hash, self.egress, self.egress.verdict_phrases
+        )
+        wrapped = self._wrap_artifact(
             schema_version="plan-gate-inspector/v1",
-            artifact_id=f"art-plan-{payload['fullPlanHash64'][:8]}",
+            artifact_id=f"art-plan-{full_hash[:8]}",
             layer=0,
             payload=payload,
-            provenance=[{"source": "gate-check", "ref": payload["planId"], "sha256Prefix": payload["fullPlanHash64"][:12]}],
-            headline=f"Plan {payload['planId']} inspected: status={payload['gateStatus']}, hash={payload['fullPlanHash64'][:12]}..., L2 out-of-band.",
+            provenance=[{"source": "gate-check", "ref": payload["planId"], "sha256Prefix": full_hash[:12]}],
+            headline=f"Plan {payload['planId']} inspected: status={payload['gateStatus']}, hash={full_hash[:12]}..., L2 out-of-band.",
         )
+        self.schemas.validate_envelope(wrapped["structuredContent"])
+        return wrapped
 
     def _tool_propose(
         self,

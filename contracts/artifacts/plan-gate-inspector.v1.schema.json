@@ -59,6 +59,63 @@
     "approvalRoute": { "type": "string", "maxLength": 512 },
     "rollback": { "type": "string", "maxLength": 512 },
     "why": { "type": "object" },
-    "bundlePath": { "type": ["string", "null"] }
+    "bundlePath": { "type": ["string", "null"] },
+    "oversight": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "ceilingLevel",
+        "promotionEligible",
+        "scores",
+        "overriddenFactors",
+        "reasons"
+      ],
+      "properties": {
+        "level": { "type": "string", "enum": ["L0", "L1", "L2", "L3"] },
+        "ceilingLevel": { "type": "string", "enum": ["L0", "L2", "L3"] },
+        "promotionEligible": { "type": "boolean" },
+        "scores": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 3 }
+        },
+        "overriddenFactors": { "type": "array", "items": { "type": "string" } },
+        "reasons": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "stateDiff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "boundPlanHash64",
+        "rows",
+        "truncatedFields",
+        "hasUnknownBaseline"
+      ],
+      "properties": {
+        "boundPlanHash64": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "rows": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["field", "before", "after", "status", "untrustedPreview"],
+            "properties": {
+              "field": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "before": { "type": ["string", "number", "boolean", "null"] },
+              "after": { "type": ["string", "number", "boolean", "null"] },
+              "status": {
+                "type": "string",
+                "enum": ["changed", "unchanged", "unknown", "omitted"]
+              },
+              "untrustedPreview": { "type": "boolean" }
+            }
+          }
+        },
+        "truncatedFields": { "type": "array", "items": { "type": "string" } },
+        "hasUnknownBaseline": { "type": "boolean" }
+      }
+    }
   }
 }

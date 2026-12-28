@@ -34,6 +34,11 @@
   };
 
   const IDLE_PAUSE_MS = 10 * 60 * 1000;
+  const POLL_INITIAL_MS = 1500;
+  const POLL_MAX_INTERVAL_MS = 10000;
+  const POLL_BACKOFF_FACTOR = 1.5;
+  const POLL_WALL_CAP_MS = 120000;
+  const POLL_MAX_ATTEMPTS = 24;
   const STANCE_META = {
     brief: {
       label: "Brief",
@@ -98,7 +103,8 @@
     recognition: null,
     speakingTurnId: null,
     idlePaused: false,
-    idleTimerId: null
+    idleTimerId: null,
+    activePollController: null
   };
 
   function loadSettings() {
@@ -1333,11 +1339,53 @@
     }
     state.idleTimerId = window.setTimeout(() => {
       state.idlePaused = true;
+      if (state.activePollController) {
+        try {
+          state.activePollController.abort();
+        } catch (_err) {
+          // ignore
+        }
+        state.activePollController = null;
+      }
       const idleBanner = document.getElementById("idle-pause-banner");
       if (idleBanner) {
         idleBanner.hidden = false;
       }
     }, IDLE_PAUSE_MS);
+  }
+
+  function waitWithAbort(ms, signal) {
+    return new Promise((resolve) => {
+      if (signal && signal.aborted) {
+        resolve();
+        return;
+      }
+      const tid = window.setTimeout(() => {
+        if (signal && typeof signal.removeEventListener === "function") {
+          signal.removeEventListener("abort", onAbort);
+        }
+        resolve();
+      }, ms);
+      function onAbort() {
+        window.clearTimeout(tid);
+        resolve();
+      }
+      if (signal && typeof signal.addEventListener === "function") {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+    });
+  }
+
+  function forwardMissionUpdate(missionEnv) {
+    if (missionEnv && window.AVDWorkbenchBridge && typeof window.AVDWorkbenchBridge.onMissionUpdate === "function") {
+      window.AVDWorkbenchBridge.onMissionUpdate(missionEnv);
+    }
+  }
+
+  function forwardStatusUpdate(statusData) {
+    if (statusData && window.AVDWorkbenchBridge && typeof window.AVDWorkbenchBridge.onStatusUpdate === "function") {
+      window.AVDWorkbenchBridge.onStatusUpdate(statusData);
+    }
   }
 
   async function submitQuestion(text, opts) {
@@ -1415,6 +1463,9 @@
       state.finishedAnswers += 1;
       state.draftInMemory = "";
       renderMessages();
+      if (fixtures && fixtures.missionOverview) {
+        forwardMissionUpdate(fixtures.missionOverview);
+      }
       announcePolite("AVD Assistant answered: " + matched.answer);
       if (state.settings.voice === "auto") {
         speakTurn(matched, rMode);
@@ -1451,23 +1502,121 @@
       const startData = await startRes.json();
       const turnId = startData.turnId;
       let turnResult = startData.turn || null;
+      if (turnResult && turnResult.missionOverview) {
+        forwardMissionUpdate(turnResult.missionOverview);
+      }
+      if (startData.missionOverview) {
+        forwardMissionUpdate(startData.missionOverview);
+      }
       let after = 0;
+      let intervalMs = POLL_INITIAL_MS;
+      let attempts = 0;
+      const startedAt = Date.now();
+      let stoppedReason = "";
+      const pollController = typeof AbortController === "function" ? new AbortController() : null;
+      state.activePollController = pollController;
+      const onVisibilityChange = () => {
+        if (document.hidden && pollController) {
+          try {
+            pollController.abort();
+          } catch (_err) {
+            // ignore
+          }
+        }
+      };
+      document.addEventListener("visibilitychange", onVisibilityChange);
 
-      while (!turnResult || turnResult.status === "running") {
-        const pollRes = await fetch("/api/turns/" + encodeURIComponent(turnId) + "?after=" + after);
-        if (pollRes.status === 401) {
-          showSignInWithDraft();
-          return;
+      try {
+        while (!turnResult || turnResult.status === "running") {
+          if (state.idlePaused) {
+            stoppedReason = "Polling paused after inactivity. Refresh when ready.";
+            break;
+          }
+          if (document.hidden) {
+            stoppedReason = "Polling paused while tab is hidden. Return and retry to check status.";
+            break;
+          }
+          if (attempts >= POLL_MAX_ATTEMPTS || (Date.now() - startedAt) >= POLL_WALL_CAP_MS) {
+            stoppedReason = "Polling stopped at the safety limit (2 minutes). Please retry later.";
+            break;
+          }
+          if (attempts > 0) {
+            await waitWithAbort(intervalMs, pollController ? pollController.signal : null);
+            intervalMs = Math.min(POLL_MAX_INTERVAL_MS, Math.round(intervalMs * POLL_BACKOFF_FACTOR));
+            if (state.idlePaused) {
+              stoppedReason = "Polling paused after inactivity. Refresh when ready.";
+              break;
+            }
+            if (document.hidden) {
+              stoppedReason = "Polling paused while tab is hidden. Return and retry to check status.";
+              break;
+            }
+          }
+          attempts += 1;
+          const fetchOpts = pollController ? { signal: pollController.signal } : {};
+          let pollRes;
+          try {
+            pollRes = await fetch("/api/turns/" + encodeURIComponent(turnId) + "?after=" + after, fetchOpts);
+          } catch (pollErr) {
+            if (pollErr && pollErr.name === "AbortError") {
+              stoppedReason = state.idlePaused
+                ? "Polling paused after inactivity. Refresh when ready."
+                : "Polling paused while tab is hidden. Return and retry to check status.";
+              break;
+            }
+            throw pollErr;
+          }
+          if (pollRes.status === 401) {
+            showSignInWithDraft();
+            return;
+          }
+          if (pollRes.status === 429) {
+            stoppedReason = "Rate limit reached (HTTP 429). Polling stopped; wait a moment before retrying.";
+            break;
+          }
+          if (pollRes.status >= 500) {
+            stoppedReason = "Service temporarily unavailable (HTTP " + String(pollRes.status) + "). Polling stopped; retry shortly.";
+            break;
+          }
+          if (!pollRes.ok) {
+            throw new Error("Turn poll failed");
+          }
+          const pollData = await pollRes.json();
+          if (pollData.nextAfter !== undefined && pollData.nextAfter !== null) {
+            after = pollData.nextAfter;
+          }
+          if (pollData.missionOverview) {
+            forwardMissionUpdate(pollData.missionOverview);
+          }
+          if (pollData.turn && pollData.turn.missionOverview) {
+            forwardMissionUpdate(pollData.turn.missionOverview);
+          }
+          if (pollData.done && pollData.turn) {
+            turnResult = pollData.turn;
+            break;
+          }
         }
-        if (!pollRes.ok) {
-          throw new Error("Turn poll failed");
+      } finally {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        if (state.activePollController === pollController) {
+          state.activePollController = null;
         }
-        const pollData = await pollRes.json();
-        after = pollData.nextAfter || after;
-        if (pollData.done && pollData.turn) {
-          turnResult = pollData.turn;
-          break;
-        }
+      }
+
+      if (stoppedReason && (!turnResult || turnResult.status === "running")) {
+        turnResult = {
+          id: turnId || ("stopped-" + Date.now()),
+          operatorText: trimmed,
+          stance: pendingTurn.stance,
+          mode: "soft-steady",
+          events: [],
+          answer: stoppedReason,
+          citations: [],
+          learnLinks: [],
+          aside: null,
+          followUps: [],
+          plan: null
+        };
       }
 
       state.turns[state.turns.length - 1] = turnResult;
@@ -1611,6 +1760,10 @@
     renderSwitchAndStatus();
     renderHistory();
     renderMessages();
+    forwardStatusUpdate(state.status);
+    if (fixtures && fixtures.missionOverview) {
+      forwardMissionUpdate(fixtures.missionOverview);
+    }
     showScreen("chat");
   }
 
@@ -1680,6 +1833,7 @@
       renderSwitchAndStatus();
       renderHistory();
       renderMessages();
+      forwardStatusUpdate(statusData);
     } catch (_err) {
       if (window.location.protocol === "file:") {
         enableSimMode();
