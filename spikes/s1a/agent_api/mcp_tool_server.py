@@ -286,7 +286,21 @@ async def handle_mcp_jsonrpc(
                 "result": {"content": [{"type": "json", "json": {"queryId": query_id, "rows": rows}}]},
             }
 
-        result_data = await execute_read_tool(tool_name, arguments) if execute_read_tool else {"tool": tool_name, "ok": True}
+        try:
+            result_data = (
+                await execute_read_tool(tool_name, arguments)
+                if execute_read_tool
+                else {"tool": tool_name, "ok": True}
+            )
+        except (RuntimeError, ValueError, TypeError, LookupError, OSError) as error:
+            return 502, {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {
+                    "code": -32000,
+                    "message": f"Read tool {tool_name!r} failed: {type(error).__name__}",
+                },
+            }
         return 200, {
             "jsonrpc": "2.0",
             "id": req_id,

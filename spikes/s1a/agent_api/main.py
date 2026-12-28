@@ -59,10 +59,12 @@ from avd_gateway.shield import DECOY_ERROR, MODES as SHIELD_MODES, SCOPE as CONT
 from avd_runner.api import load_all
 from avd_runner.runbook import SCOPE_KEYS
 
+import mcp_tool_server
 import openai_compat
 import rag_tools
 import runbook_endpoint
 import specialists
+import win365_graph
 
 log = logging.getLogger("avdswarm.spike.api")
 logging.basicConfig(level=logging.INFO)
@@ -124,6 +126,9 @@ SPECIALIST_ALLOWED_TOOLS = {
 RUNBOOKS = load_all(ROOT)
 KQL_QUERIES = runbook_endpoint.catalog_queries(ROOT)
 RUNBOOK_CALLERS = runbook_endpoint.parse_callers(os.environ.get("RUNBOOK_CALLERS", ""))  # fails at start if malformed
+MCP_POLICY = mcp_tool_server.load_mcp_policy(ROOT)
+MCP_CALLERS = mcp_tool_server.parse_mcp_callers(os.environ.get("MCP_CALLERS", ""), MCP_POLICY)
+SWITCH_POSITION = os.environ.get("SWITCH_POSITION", "run")
 RUNBOOK_IDENTITY_APP_ID = os.environ.get("RUNBOOK_IDENTITY_APP_ID", "")
 RUNBOOK_MODEL = os.environ.get("RUNBOOK_MODEL", DEFAULT_RUNBOOK_MODEL)
 RUNBOOK_MAX_TOKENS = 4000  # an investigation's worst case has to fit a runbook's budget
@@ -454,6 +459,21 @@ async def run_specialist(agent: str, question: str, model: str, identity_app_id:
                         break
 
                 async def call_mcp_tool(name: str, input_args: dict) -> tuple[str, bool]:
+                    if name in win365_graph.WIN365_READ_TOOLS:
+                        try:
+                            graph_token = await agent_identity_token(
+                                identity_app_id, CLOUD_ENDPOINTS["graphScope"]
+                            )
+                            payload = await win365_graph.execute_win365_read_tool(
+                                name,
+                                input_args,
+                                token=graph_token,
+                                cloud_env=CLOUD_ENVIRONMENT,
+                                graph_endpoint=GRAPH,
+                            )
+                            return json.dumps(payload), False
+                        except (RuntimeError, ValueError, TypeError, LookupError, OSError) as error:
+                            return json.dumps({"error": f"{type(error).__name__}: {error}"}), True
                     result = await session.call_tool(name, input_args)
                     content = "\n".join(c.text for c in result.content if getattr(c, "type", "") == "text")
                     is_error = getattr(result, "is_error", None)
@@ -603,8 +623,24 @@ REPORT_TOOL = {
 }
 
 
+async def execute_win365_tool(name: str, args: dict) -> dict:
+    """Runs one allowlisted read-only Win365 Microsoft Graph tool as the runbook agent identity."""
+    if not RUNBOOK_IDENTITY_APP_ID:
+        raise RuntimeError("RUNBOOK_IDENTITY_APP_ID must be set for Win365 Graph read tools")
+    token = await agent_identity_token(RUNBOOK_IDENTITY_APP_ID, CLOUD_ENDPOINTS["graphScope"])
+    return await win365_graph.execute_win365_read_tool(
+        name,
+        args,
+        token=token,
+        cloud_env=CLOUD_ENVIRONMENT,
+        graph_endpoint=GRAPH,
+    )
+
+
 async def runbook_tool(name: str, args: dict) -> str:
-    """One MCP tool call as the agent identity: the result's text, or an error carrying no names."""
+    """One MCP or Win365 Graph tool call as the agent identity: the result's text, or an error carrying no names."""
+    if name in win365_graph.WIN365_READ_TOOLS:
+        return json.dumps(await execute_win365_tool(name, args))
     token = await agent_identity_token(RUNBOOK_IDENTITY_APP_ID, f"api://{MCP_APP_ID}/.default")
     async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as http_client:
         async with streamable_http_client(MCP_URL, http_client=http_client) as (read, write):
@@ -617,6 +653,13 @@ async def runbook_tool(name: str, args: dict) -> str:
     if is_error:
         raise RuntimeError("the tool returned an error")
     return "\n".join(c.text for c in result.content if getattr(c, "type", "") == "text")
+
+
+async def mcp_read_tool(name: str, args: dict):
+    """Dispatches Win365 Graph tools directly and forwards other read tools to runbook_tool."""
+    if name in win365_graph.WIN365_READ_TOOLS:
+        return await execute_win365_tool(name, args)
+    return await runbook_tool(name, args)
 
 
 async def runbook_query(kql: str) -> dict:
@@ -707,7 +750,7 @@ async def mcp_endpoint(request: Request) -> JSONResponse:
         body if isinstance(body, dict) else {},
         caller=caller,
         read_flag=lambda: "halt-agents" if meter.status().get("stopped") else SWITCH_POSITION,
-        execute_read_tool=runbook_tool,
+        execute_read_tool=mcp_read_tool,
         execute_kql_query=lambda qid: runbook_query(KQL_QUERIES[qid]),
         root=ROOT,
     )
