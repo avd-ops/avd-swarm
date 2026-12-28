@@ -39,7 +39,8 @@ rules:
       - "/subscriptions/*/resourceGroups/rg-*-runstore*/*"
       - "*/providers/Microsoft.Authorization/roleAssignments/*"
       - "*/providers/Microsoft.Authorization/policyAssignments/*"
-    reason: "Plans may never target the swarm control plane, run store, or RBAC/Policy assignments."
+      - "*/providers/Microsoft.HybridCompute/machines/*/extensions/*"
+    reason: "Plans may never target the swarm control plane, run store, RBAC/Policy assignments, or Arc machine extensions."
 
   - id: allow-s2-avd-host-actions
     decision: allow
@@ -56,17 +57,33 @@ rules:
       - "/subscriptions/*/resourceGroups/rg-avd-*/*"
       - "/subscriptions/*/resourceGroups/rg-*-avd-*/*"
 
+  - id: allow-arc-runcommand-actions
+    decision: allow
+    actions:
+      - host.restart-agent
+      - host.arc-diagnostics
+    surfaces:
+      - avd
+    targetGlobs:
+      - "/subscriptions/*/resourceGroups/rg-avd-*/*"
+      - "/subscriptions/*/resourceGroups/rg-*-avd-*/*"
+      - "/subscriptions/*/resourceGroups/rg-arc-*/*"
+      - "/subscriptions/*/resourceGroups/rg-*-arc-*/*"
+
 # Rule 2: Resource scope and blast-radius limits (spec section 5a, governance section 2.1).
 scope:
   allowTenantWide: false
   allowedTargetGlobs:
     - "/subscriptions/*/resourceGroups/rg-avd-*/*"
     - "/subscriptions/*/resourceGroups/rg-*-avd-*/*"
+    - "/subscriptions/*/resourceGroups/rg-arc-*/*"
+    - "/subscriptions/*/resourceGroups/rg-*-arc-*/*"
   deniedTargetGlobs:
     - "/subscriptions/*/resourceGroups/rg-*-swarm*/*"
     - "/subscriptions/*/resourceGroups/rg-*-runstore*/*"
     - "*/providers/Microsoft.Authorization/roleAssignments/*"
     - "*/providers/Microsoft.Authorization/policyAssignments/*"
+    - "*/providers/Microsoft.HybridCompute/machines/*/extensions/*"
 
 blastRadius:
   maxHostsPerPool: 1
@@ -87,3 +104,19 @@ budgetGate:
 window:
   requireReasonDuringBusinessHours: true
   stopSpendAlwaysAllowed: true
+
+arcRunCommand:
+  standing: guarded
+  apiVersion: "2024-11-10-preview"
+  environment: approve-arc
+  identities:
+    - approve-arc-restart-agent
+    - approve-arc-diagnostics
+  inlineOnly: true
+  maxOutputBytes: 4096
+  maxTimeoutInSeconds: 300
+  asyncExecution: false
+  forbidRunAsPassword: true
+  minAgentVersion: "1.33"
+  requiredOsType: Windows
+  requiredAgentStatus: Connected

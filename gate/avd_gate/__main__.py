@@ -30,6 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--cloud", default=os.environ.get("CLOUD_ENVIRONMENT", ""))
     c.add_argument("--azure-environment", default=os.environ.get("AZURE_ENVIRONMENT", ""))
     c.add_argument("--graph-environment", default=os.environ.get("GRAPH_ENVIRONMENT", ""))
+    c.add_argument("--approval-batch-hash", default=os.environ.get("APPROVAL_BATCH_HASH", ""))
     c.add_argument("--summary", default="")
 
     a = sub.add_parser("apply")
@@ -40,6 +41,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--cloud", default=os.environ.get("CLOUD_ENVIRONMENT", ""))
     a.add_argument("--azure-environment", default=os.environ.get("AZURE_ENVIRONMENT", ""))
     a.add_argument("--graph-environment", default=os.environ.get("GRAPH_ENVIRONMENT", ""))
+    a.add_argument("--approval-batch-hash", default=os.environ.get("APPROVAL_BATCH_HASH", ""))
+    a.add_argument("--approve-environment", default=os.environ.get("APPROVE_ENVIRONMENT", ""))
+    a.add_argument("--approve-identity", default=os.environ.get("APPROVE_IDENTITY", ""))
     a.add_argument("--summary", default="")
 
     o = sub.add_parser("oversight")
@@ -63,15 +67,20 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res))
         return 0 if res["gateDecision"] not in ("reject-to-human", "reject-out-of-catalog") else 3
 
-    runner_env = {
-        k: v
-        for k, v in (
-            ("runnerCloud", args.cloud),
-            ("azureEnvironment", args.azure_environment),
-            ("graphEnvironment", args.graph_environment),
+    runner_pairs: list[tuple[str, str]] = [
+        ("runnerCloud", args.cloud),
+        ("azureEnvironment", args.azure_environment),
+        ("graphEnvironment", args.graph_environment),
+        ("approvalBatchHash", getattr(args, "approval_batch_hash", "")),
+    ]
+    if args.command == "apply":
+        runner_pairs.extend(
+            [
+                ("approveEnvironment", getattr(args, "approve_environment", "")),
+                ("approveIdentity", getattr(args, "approve_identity", "")),
+            ]
         )
-        if v
-    }
+    runner_env = {k: v for k, v in runner_pairs if v}
 
     if args.command == "check":
         res = check_plan(plan, runner_env=runner_env or None)
@@ -89,6 +98,7 @@ def main(argv: list[str] | None = None) -> int:
             apply_action=lambda _p, _s: {"applied": True},
             verify_action=lambda _p, _s, eff: bool(eff.get("applied") and live.get("verifiedPostState", True)),
             runner_env=runner_env or None,
+            expected_batch_hash=getattr(args, "approval_batch_hash", "") or None,
         )
 
     if args.summary:
@@ -98,6 +108,8 @@ def main(argv: list[str] | None = None) -> int:
         k: res[k]
         for k in ("planId", "planHash", "action", "passedCount", "failedCount", "status")
     }
+    if args.command == "check":
+        out["useArcIdentity"] = bool(res.get("useArcIdentity", False))
     print(json.dumps(out))
     return 0 if res["status"] in ("ready", "applied-and-verified") else 3
 

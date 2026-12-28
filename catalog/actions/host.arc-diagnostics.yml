@@ -1,0 +1,53 @@
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
+id: host.arc-diagnostics
+kind: host
+standing: guarded
+title: Collect read-only AVD and Azure Arc service diagnostics on a connected session host
+defaultWhyKind: fix
+complianceEffect: none
+arcRunCommand:
+  standing: guarded
+  resourceType: Microsoft.HybridCompute/machines/runCommands
+  apiVersion: "2024-11-10-preview"
+  script: catalog/actions/scripts/Get-AvdArcDiagnostics.ps1
+  sha256: 9670e55924ffa3c8cc1cecfb3e091360ba4eb145cca8b4563a57bb0b82234df9
+  identity: approve-arc-diagnostics
+  environment: approve-arc
+  inlineOnly: true
+  maxOutputBytes: 4096
+  timeoutInSeconds: 300
+  asyncExecution: false
+  allowParameters: false
+  forbidRunAsPassword: true
+  deleteRunCommandAfter: true
+  uniqueChildPerPlanHash: true
+  childNamePrefix: avd-arc-diag
+  orphanedChildSweeper: true
+  preconditions:
+    osType: Windows
+    agentStatus: Connected
+    minAgentVersion: "1.33"
+    requireRunCommandHandlerEnabled: true
+preconditions:
+  notDrainedByOthers: true
+  restoreDrainStateFound: true
+  noActiveSessions: false
+  notPowerLocked: true
+  notScalingExcluded: true
+  deallocatedNotUnhealthy: true
+  hostPoolAvailableHostsAbove: demand-plus-one-or-min
+  oneHostPerPoolAtATime: true
+  serviceHealthClear: AVD
+limits:
+  perHour: 6
+  perHostPerDay: 6
+  circuitBreakerFailures24h: 3
+verify:
+  positiveEvidenceRequired: true
+  fields:
+    - arcRunCommand.executionState == Succeeded
+    - arcRunCommand.redactedOutputPresent == true
+rollback:
+  restoreStateFound: true
+  fields:
+    - arcRunCommand.childResourceDeleted

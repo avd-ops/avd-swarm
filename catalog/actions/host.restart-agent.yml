@@ -9,6 +9,29 @@ runCommand:
   sha256: 1d9b4aae7ac8184909faeae7d8bcaa379a82277a2c11e4917101661006126848
   identity: approve-restart-agent
   deleteRunCommandAfter: true
+arcRunCommand:
+  standing: guarded
+  resourceType: Microsoft.HybridCompute/machines/runCommands
+  apiVersion: "2024-11-10-preview"
+  script: catalog/actions/scripts/Restart-AvdAgent.ps1
+  sha256: 1d9b4aae7ac8184909faeae7d8bcaa379a82277a2c11e4917101661006126848
+  identity: approve-arc-restart-agent
+  environment: approve-arc
+  inlineOnly: true
+  maxOutputBytes: 4096
+  timeoutInSeconds: 300
+  asyncExecution: false
+  allowParameters: false
+  forbidRunAsPassword: true
+  deleteRunCommandAfter: true
+  uniqueChildPerPlanHash: true
+  childNamePrefix: avd-arc-restart
+  orphanedChildSweeper: true
+  preconditions:
+    osType: Windows
+    agentStatus: Connected
+    minAgentVersion: "1.33"
+    requireRunCommandHandlerEnabled: true
 preconditions:
   notDrainedByOthers: true
   restoreDrainStateFound: true

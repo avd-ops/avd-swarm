@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import sys
@@ -32,10 +33,16 @@ from .confinement import canonical_vault_path_sha256
 
 RAW_LOCAL_ENV_VAR = "AVD_SWARM_MCP_RAW_LOCAL_VAULT_SHA256"
 RAW_LOCAL_HEADER = "[RAW-LOCAL UNREDACTED - host locality cannot be verified by the server]"
+MAX_ARC_OUTPUT_BYTES = 4096
+_TRUNCATED_MARKER = "...[truncated]"
+_ARC_EXECUTION_STATES = frozenset({"Succeeded", "Failed", "Canceled", "Running", "Unknown"})
 
 # Characters stripped during NFKC untrusted-data framing (and REJECTED by F1 snippet check).
 _STRIP_CTRL_RE = re.compile(
     "["
+    "\u00ad"         # soft hyphen
+    "\u034f"         # combining grapheme joiner
+    "\u180e"         # Mongolian vowel separator
     "\u200b-\u200f"  # zero-width + LRM/RLM
     "\u202a-\u202e"  # bidi embedding/override
     "\u2060-\u2069"  # word joiner + bidi isolates
@@ -61,7 +68,9 @@ _F1_FORBIDDEN_RE = re.compile(
 _DELIMITER_TAG_RE = re.compile(r"</?\s*untrusted_avd_data\b[^>]*>", re.IGNORECASE)
 
 # Scrubbing patterns for redacted mode.
-_IPV4_RE = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
+_IPV4_RE = re.compile(
+    r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d{1,5})?\b(?!\.\d)"
+)
 _IPV6_RE = re.compile(
     r"(?<![0-9a-fA-F:])(?:"
     r"(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}"
@@ -75,16 +84,74 @@ _IPV6_RE = re.compile(
     r"|:(?::[0-9a-fA-F]{1,4}){1,7}"
     r")(?![0-9a-fA-F:])"
 )
+_IPV6_BRACKETED_RE = re.compile(r"\[([0-9a-fA-F:]+)\](?::\d{1,5})?")
 _GUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*")
+_TOKEN_PREFIX_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:ghp_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|sk-ant-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{16})(?![A-Za-z0-9_-])"
+)
 _SAS_RE = re.compile(r"(?i)(^|[\s?&;])(sig|se|sv|sp|sr|st|skoid|sktid|skt|ske)=([^&\s;\"']+)")
+_URL_QUERY_SECRET_RE = re.compile(
+    r"(?i)([?&])(token|code|api-key|secret|access_token|x-functions-key)=([^&\s;\"']+)"
+)
+_SECRET_KV_KEYS = (
+    "DefaultEndpointsProtocol|AccountKey|SharedAccessSignature|SharedAccessKeyName|SharedAccessKey"
+    "|ClientSecret|client_secret|ApiKey|api_key|SasToken|sas_token|PrivateKey|private_key"
+    "|RunAsPassword|Password|Pwd|Secret|AccessToken|access_token|Token"
+)
 _CONN_STR_RE = re.compile(
-    r"(?i)(DefaultEndpointsProtocol|AccountKey|SharedAccessSignature|SharedAccessKey|Password|Pwd)\s*=\s*[^;\s\"']+"
+    rf"""(?i)\b({_SECRET_KV_KEYS})\s*=\s*(?:"[^"]*"|'[^']*'|[^;&\s"']+)"""
+)
+_COLON_SECRET_RE = re.compile(
+    rf"""(?i)(?<![A-Za-z0-9_-])(["']?)({_SECRET_KV_KEYS})\1\s*:\s*(?:"[^"]*"|'[^']*'|[^\s,;}}\]"']+)"""
 )
 _SUB_ID_RE = re.compile(r"(?i)(/subscriptions/)([0-9a-f-]{8,36}|[A-Za-z0-9_-]{8,})")
 _STORAGE_KEY_RE = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{86}==(?![A-Za-z0-9+/=])")
 _REG_TOKEN_RE = re.compile(r"(?i)(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})")
+
+# SMB / UNC paths (backslash and forward-slash, excluding http(s):// etc.).
+_UNC_BS_RE = re.compile(r"\\\\[^\s\\/\"'<>;,|)\]]+\\[^\s\\/\"'<>;,|)\]]+(?:\\[^\s\"'<>;,|)\]]*)*")
+_UNC_FS_RE = re.compile(
+    r"(?:(?i:smb:)(?=//)|(?<![A-Za-z0-9+.:/-]))//[^\s/\\\"'<>;,|)\]]+/[^\s/\\\"'<>;,|)\]]+(?:/[^\s\"'<>;,|)\]]*)*"
+)
+
+# Sovereign and Vault endpoints (stripped BEFORE generic hostnames).
+_SOVEREIGN_CORE_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9_.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+core\.(?:usgovcloudapi\.net|microsoft\.scloud|eaglex\.ic\.gov)(?![A-Za-z0-9_.-])"
+)
+_VAULT_ENDPOINT_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9_.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+vault\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z]{2,63}(?![A-Za-z0-9_.-])"
+)
+_SOVEREIGN_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9_.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:usgovcloudapi\.net|microsoft\.scloud|eaglex\.ic\.gov)(?![A-Za-z0-9_.-])"
+)
+
+# Hostname KV declarations and multi-label FQDN patterns.
+_HOST_KV_KEYS = "hostname|hostName|computerName|machineName|nodeName|serverName|fqdn|dnsHostName"
+_HOST_KV_EQ_RE = re.compile(
+    rf"""(?i)\b({_HOST_KV_KEYS})\s*=\s*(?:"[^"]*"|'[^']*'|[^\s,;"'&]+)"""
+)
+_HOST_KV_COLON_RE = re.compile(
+    rf"""(?i)(?<![A-Za-z0-9_-])(["']?)({_HOST_KV_KEYS})\1\s*:\s*(?:"[^"]*"|'[^']*'|[^\s,;}}\]"']+)"""
+)
+_FQDN_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])"
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"[A-Za-z]{2,63}"
+    r"(?![A-Za-z0-9_.-])"
+)
+_INTERNAL_HOST_TLDS = frozenset(
+    {"local", "internal", "corp", "lan", "home", "arpa", "localdomain", "intranet", "ad"}
+)
+_CLOUD_HOST_SUFFIXES = ("cloudapp.azure.com", "azurewebsites.net", "windows.net")
+_ALLOWED_PUBLIC_DOMAINS = frozenset(
+    {"learn.microsoft.com", "avd-ops.dev", "avd-ops.app", "github.com"}
+)
+_ALLOWED_FILE_EXTENSIONS = frozenset(
+    {"yml", "yaml", "json", "ps1", "py", "md", "bicep", "sh", "js", "css", "html", "sqlite"}
+)
+_ALLOWED_NAMESPACE_PREFIXES = frozenset({"host", "microsoft", "system", "c11", "c12"})
 
 
 class EgressPolicyError(ValueError):
@@ -199,6 +266,60 @@ def apply_f4_guard(text: str, verdict_phrases: list[str]) -> str:
     return out
 
 
+def _replace_bracketed_ipv6(match: re.Match[str]) -> str:
+    inner = match.group(1)
+    if _IPV6_RE.fullmatch(inner):
+        return "<redacted-ip6>"
+    return match.group(0)
+
+
+def _replace_fqdn(match: re.Match[str]) -> str:
+    host = match.group(0)
+    lower = host.lower()
+    labels = lower.split(".")
+    tld = labels[-1]
+    first = labels[0]
+    if tld in _INTERNAL_HOST_TLDS or any(
+        lower == suffix or lower.endswith("." + suffix) for suffix in _CLOUD_HOST_SUFFIXES
+    ):
+        return "<redacted-host>"
+    if lower in _ALLOWED_PUBLIC_DOMAINS:
+        return host
+    if tld in _ALLOWED_FILE_EXTENSIONS:
+        return host
+    if first in _ALLOWED_NAMESPACE_PREFIXES:
+        return host
+    return "<redacted-host>"
+
+
+def _serialize_untrusted_field(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, (dict, list)):
+        try:
+            return json.dumps(val, ensure_ascii=False)
+        except (TypeError, ValueError):
+            return str(val)
+    return str(val)
+
+
+def truncate_utf8_bytes(text: str, max_bytes: int = MAX_ARC_OUTPUT_BYTES) -> tuple[str, bool]:
+    """Truncate `text` to at most `max_bytes` UTF-8 bytes without splitting multi-byte code points."""
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 0:
+        raise ValueError("max_bytes must be a non-negative integer.")
+    raw = str(text or "")
+    encoded = raw.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return raw, False
+    if max_bytes == 0:
+        return "", True
+    if max_bytes < len(_TRUNCATED_MARKER):
+        return "..."[:max_bytes], True
+    budget = max_bytes - len(_TRUNCATED_MARKER)
+    prefix = encoded[:budget].decode("utf-8", errors="ignore")
+    return prefix + _TRUNCATED_MARKER, True
+
+
 class EgressChokepoint:
     """Session-scoped scrubber and framer applying allowlist egress, HMAC pseudonyms, F4, and nonce framing."""
 
@@ -212,21 +333,152 @@ class EgressChokepoint:
         digest = hmac.new(self._hmac_key, str(value).encode("utf-8"), hashlib.sha256).hexdigest()[:12]
         return f"{prefix}-{digest}"
 
+    def _scrub_redacted(
+        self,
+        norm: str,
+        *,
+        known_hostnames: tuple[str, ...] | list[str] | set[str] = (),
+    ) -> str:
+        out = _BEARER_RE.sub("Bearer <redacted-token>", norm)
+        out = _REG_TOKEN_RE.sub("<redacted-jwt>", out)
+        out = _TOKEN_PREFIX_RE.sub("<redacted-token>", out)
+        out = _STORAGE_KEY_RE.sub("<redacted-key>", out)
+        out = _CONN_STR_RE.sub(lambda m: f"{m.group(1)}=<redacted>", out)
+        out = _COLON_SECRET_RE.sub(
+            lambda m: f"{m.group(1)}{m.group(2)}{m.group(1)}: {m.group(1)}<redacted>{m.group(1)}"
+            if m.group(1)
+            else f"{m.group(2)}: <redacted>",
+            out,
+        )
+        out = _SAS_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}=<redacted>", out)
+        out = _URL_QUERY_SECRET_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}=<redacted>", out)
+        out = _SUB_ID_RE.sub(lambda m: f"{m.group(1)}{self.pseudonymize(m.group(2), 'sub')}", out)
+        out = _EMAIL_RE.sub(lambda m: self.pseudonymize(m.group(0), "usr"), out)
+        out = _GUID_RE.sub(lambda m: self.pseudonymize(m.group(0), "guid"), out)
+        out = _UNC_BS_RE.sub("<redacted-unc>", out)
+        out = _UNC_FS_RE.sub("<redacted-unc>", out)
+        out = _SOVEREIGN_CORE_RE.sub("<redacted-sovereign-endpoint>", out)
+        out = _VAULT_ENDPOINT_RE.sub("<redacted-vault-endpoint>", out)
+        out = _SOVEREIGN_RE.sub("<redacted-sovereign-endpoint>", out)
+        out = _IPV4_RE.sub("<redacted-ip4>", out)
+        out = _IPV6_BRACKETED_RE.sub(_replace_bracketed_ipv6, out)
+        out = _IPV6_RE.sub("<redacted-ip6>", out)
+        out = _HOST_KV_EQ_RE.sub(lambda m: f"{m.group(1)}=<redacted-host>", out)
+        out = _HOST_KV_COLON_RE.sub(lambda m: f"{m.group(2)}=<redacted-host>", out)
+        unique_hosts = sorted(
+            {
+                normalize_untrusted_text(str(h)).strip()
+                for h in known_hostnames
+                if str(h or "").strip()
+            },
+            key=len,
+            reverse=True,
+        )
+        for host in unique_hosts:
+            if len(host) < 2 or host.lower() in _ALLOWED_PUBLIC_DOMAINS:
+                continue
+            pat = re.compile(rf"(?i)(?<![A-Za-z0-9_-]){re.escape(host)}(?![A-Za-z0-9_-])")
+            out = pat.sub("<redacted-host>", out)
+        out = _FQDN_RE.sub(_replace_fqdn, out)
+        return out
+
     def scrub_string(self, text: str) -> str:
         norm = normalize_untrusted_text(text)
         if self.egress_mode == "raw-local":
             return norm
-        out = _BEARER_RE.sub("Bearer <redacted-token>", norm)
-        out = _REG_TOKEN_RE.sub("<redacted-jwt>", out)
-        out = _STORAGE_KEY_RE.sub("<redacted-key>", out)
-        out = _CONN_STR_RE.sub(lambda m: f"{m.group(1)}=<redacted>", out)
-        out = _SAS_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}=<redacted>", out)
-        out = _SUB_ID_RE.sub(lambda m: f"{m.group(1)}{self.pseudonymize(m.group(2), 'sub')}", out)
-        out = _EMAIL_RE.sub(lambda m: self.pseudonymize(m.group(0), "usr"), out)
-        out = _GUID_RE.sub(lambda m: self.pseudonymize(m.group(0), "guid"), out)
-        out = _IPV4_RE.sub("<redacted-ip4>", out)
-        out = _IPV6_RE.sub("<redacted-ip6>", out)
-        return out
+        return self._scrub_redacted(norm)
+
+    def _scrub_and_truncate_internal(
+        self,
+        text: str,
+        *,
+        max_bytes: int = MAX_ARC_OUTPUT_BYTES,
+        known_hostnames: tuple[str, ...] | list[str] | set[str] = (),
+        force_redact: bool = False,
+    ) -> tuple[str, bool]:
+        norm = normalize_untrusted_text(text)
+        if self.egress_mode == "raw-local" and not force_redact:
+            scrubbed = norm
+        else:
+            scrubbed = self._scrub_redacted(norm, known_hostnames=known_hostnames)
+        return truncate_utf8_bytes(scrubbed, max_bytes=max_bytes)
+
+    def scrub_and_truncate(
+        self,
+        text: str,
+        *,
+        max_bytes: int = MAX_ARC_OUTPUT_BYTES,
+        known_hostnames: tuple[str, ...] | list[str] | set[str] = (),
+    ) -> tuple[str, bool]:
+        """Redact untrusted text BEFORE truncating to at most `max_bytes` UTF-8 bytes."""
+        return self._scrub_and_truncate_internal(
+            text,
+            max_bytes=max_bytes,
+            known_hostnames=known_hostnames,
+            force_redact=False,
+        )
+
+    def sanitize_arc_instance_view(
+        self,
+        instance_view: Any,
+        *,
+        max_output_bytes: int = MAX_ARC_OUTPUT_BYTES,
+        known_hostnames: tuple[str, ...] | list[str] | set[str] = (),
+    ) -> dict[str, Any]:
+        """Treat Arc `instanceView` output strictly as untrusted data; always redact-before-truncate."""
+        if isinstance(max_output_bytes, bool) or not isinstance(max_output_bytes, int) or max_output_bytes < 0:
+            raise ValueError("max_output_bytes must be a non-negative integer.")
+        cap = min(max_output_bytes, MAX_ARC_OUTPUT_BYTES)
+
+        if isinstance(instance_view, dict):
+            iv = instance_view
+            if (
+                "instanceView" in iv
+                and isinstance(iv["instanceView"], dict)
+                and "executionState" not in iv
+                and "output" not in iv
+            ):
+                iv = iv["instanceView"]
+            raw_state = iv.get("executionState")
+            exec_state = raw_state if isinstance(raw_state, str) and raw_state in _ARC_EXECUTION_STATES else "Unknown"
+            raw_exit = iv.get("exitCode")
+            exit_code = int(raw_exit) if isinstance(raw_exit, int) and not isinstance(raw_exit, bool) else None
+            raw_out = _serialize_untrusted_field(iv.get("output") if "output" in iv else iv.get("stdout", ""))
+            raw_err = _serialize_untrusted_field(iv.get("error") if "error" in iv else iv.get("stderr", ""))
+        elif instance_view is None:
+            exec_state = "Unknown"
+            exit_code = None
+            raw_out = ""
+            raw_err = ""
+        else:
+            exec_state = "Unknown"
+            exit_code = None
+            raw_out = _serialize_untrusted_field(instance_view)
+            raw_err = ""
+
+        redacted_out, out_trunc = self._scrub_and_truncate_internal(
+            raw_out,
+            max_bytes=cap,
+            known_hostnames=known_hostnames,
+            force_redact=True,
+        )
+        redacted_err, err_trunc = self._scrub_and_truncate_internal(
+            raw_err,
+            max_bytes=cap,
+            known_hostnames=known_hostnames,
+            force_redact=True,
+        )
+        return {
+            "executionState": exec_state,
+            "exitCode": exit_code,
+            "redactedOutput": redacted_out,
+            "redactedError": redacted_err,
+            "outputBytes": len(redacted_out.encode("utf-8")),
+            "errorBytes": len(redacted_err.encode("utf-8")),
+            "truncated": bool(out_trunc or err_trunc),
+            "redacted": True,
+            "_untrusted": True,
+        }
 
     def filter_and_scrub(self, value: Any, *, allow_keys: set[str] | None = None) -> Any:
         """Recursively scrub strings and optionally enforce `llmEgress: allowed` field allowlists on dicts."""
