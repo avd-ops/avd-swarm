@@ -3,8 +3,8 @@
 """Cheap, redacted, 90-day-retained transcript store for avd-assistant (docs/assistant-spec.md, F17).
 
 Stores generalized/redacted turns as compact JSONL (or gzipped JSONL / Blob in prod) with zero
-GUIDs, emails, IPs, subscription paths, or raw estate names so transcripts can safely feed
-offline validation and the Improve workflow.
+GUIDs, emails, tenant domains, IPs, subscription paths, SAS tokens, API keys, UNC paths, or raw
+estate names so transcripts can safely feed offline validation and the Improve workflow.
 """
 
 from __future__ import annotations
@@ -20,9 +20,13 @@ RETENTION_DAYS = 90
 RETENTION_SECONDS = RETENTION_DAYS * 86400
 MAX_RECORDS_PER_OPERATOR = 500
 
-_GUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+_SAS_TOKEN_RE = re.compile(r"[?&](?:sig|sv)=[^&\s]+", re.IGNORECASE)
+_API_KEY_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})\b")
 _SUB_PATH_RE = re.compile(r"/subscriptions/[^\s\"'`]+", re.IGNORECASE)
+_UNC_PATH_RE = re.compile(r"\\\\[A-Za-z0-9._-]+\\[^\s\"'`]*")
+_GUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_TENANT_DOMAIN_RE = re.compile(r"\b[A-Za-z0-9-]+\.onmicrosoft\.com\b", re.IGNORECASE)
 _IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b")
 _ESTATE_PREFIX_RE = re.compile(r"\b(hp|sh|rg|vnet|snet|kv|st)-[A-Za-z0-9-]+\b", re.IGNORECASE)
 
@@ -33,12 +37,17 @@ def _pseudo_tag(prefix: str, value: str) -> str:
 
 
 def redact_text(text: str) -> str:
-    """Generalize and redact IDs, emails, IPs, resource paths, and estate names at 0 tokens."""
+    """Generalize and redact SAS tokens, API keys, resource paths, UNC paths, GUIDs, emails,
+    tenant domains, IPs, and estate names at 0 tokens."""
     if not text:
         return ""
-    out = _SUB_PATH_RE.sub("<resource-id>", text)
+    out = _SAS_TOKEN_RE.sub("<sas-token>", text)
+    out = _API_KEY_RE.sub("<api-key>", out)
+    out = _SUB_PATH_RE.sub("<resource-id>", out)
+    out = _UNC_PATH_RE.sub("<unc-path>", out)
     out = _GUID_RE.sub("<guid>", out)
     out = _EMAIL_RE.sub("<operator>", out)
+    out = _TENANT_DOMAIN_RE.sub("<tenant-domain>", out)
     out = _IPV4_RE.sub("<ip>", out)
     out = _ESTATE_PREFIX_RE.sub(lambda m: _pseudo_tag(m.group(1), m.group(0)), out)
     return out

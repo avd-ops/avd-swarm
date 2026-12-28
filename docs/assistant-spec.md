@@ -14,8 +14,8 @@
 `avd-assistant` (UI short name: **Assistant**) replaces `avd-buddy` as the installable PWA front end and interactive assistant for `avd-swarm`.
 
 Two core shifts drive this redesign:
-1. **Multi-mode interactive assistant:** Instead of a single fixed persona, Assistant provides four user-selectable lenses (**Chief of Staff**, **Red Team**, **Guru**, **Buddy**). **Buddy** becomes one mode rather than the product identity.
-2. **Deterministic-first, LLM-as-last-resort:** Assistant is laser-focused on mechanical `avd-ops` operations and organizational second-brain (`avd-second-brain`) queries. It answers as much as possible at **0 tokens** using deterministic code, pinned local indexing, and structured plan/status data; rejects off-topic general chat without calling an LLM; and invokes an LLM **only** when explicitly warranted.
+1. **Single Chief of Staff role with adaptive stances:** Instead of asking operators to pick between four manual personas (`chief_of_staff`, `red_team`, `guru`, `buddy`), **AVD Assistant** keeps one **Chief of Staff** role and selects between **3 deterministic adaptive stances** (`brief`, `challenge`, `explain`) in code before any model call. The UI shows a retroactive stance pill (**Brief** · **Review** · **Deep dive**) with 1-click pivot chips, and locks `light` calm-register dry wit on routine turns (`avd-ops` ADR 0073).
+2. **Deterministic-first, LLM-as-last-resort:** Assistant is laser-focused on mechanical `avd-ops` operations and pinned organizational knowledge-base queries (`avd-second-brain` is now an archived read-only reference superseded by `avd-assess` and the `avd-ops` KB per `avd-ops` ADRs 0053/0071; pinned FTS5 index configuration stays in `governance/assistant-index.yml`). It answers as much as possible at **0 tokens** using deterministic code, pinned local indexing, and structured plan/status data; rejects off-topic general chat without calling an LLM; and invokes an LLM **only** when explicitly warranted.
 
 ---
 
@@ -44,21 +44,20 @@ All invariants from [`buddy-app.md`](buddy-app.md) §2 and [`buddy-voice.md`](bu
 
 ---
 
-## 4. The Four Interactive Modes
+## 4. Adaptive Stances (ADR 0073)
 
-The operator selects a mode in the **composer bar** (default: **Chief of Staff**) and can switch modes mid-conversation. Each turn records `mode` (`chief_of_staff | red_team | guru | buddy`).
+**AVD Assistant** operates as a single **Chief of Staff** role with **3 deterministic adaptive stances** (`brief`, `challenge`, `explain`) selected in code before any model call (`buddy/assistant_router.py:resolve_stance()`). The composer shows a retroactive stance pill (**Brief** · **Review** · **Deep dive**) plus 1-click pivot chips (*"Challenge this"*, *"Explain why"*, *"Back to priorities"*). Each turn records `stance` (`brief | challenge | explain`) and `stanceSource` (`server-lock | slash | chip | legacy-alias | artifact-hint | keyword | default`). Setting `AVD_ADAPTIVE_STANCES=0` falls back to slash-only routing while keeping server-locked `challenge` active.
 
-| Mode | Role & Lens | Deterministic Stage 1 Backend (0 Tokens) | Output Structure & Guardrails | Aside / Humor |
+| Stance | UI Pill / Role | Deterministic Stage 1 Backend (0 Tokens) | Output Structure & Guardrails | Aside / Humor |
 | :--- | :--- | :--- | :--- | :--- |
-| **Chief of Staff** *(default)* | Triage, prioritize, coordinate | `GET /api/status` ranked by **`governance/assistant-triage.yml`** (protected): switch != `run` -> plans awaiting operator -> spend alerts -> overdue teardowns -> findings by severity -> oldest open item (`F13`) | Bottom line first -> Top items needing attention -> Deterministic next step (Stage 3 text never sits in the "next step" slot and is labeled `AI synthesis`) | Never (`F16`) |
-| **Red Team** | Challenge assumptions, surface risk | Static audit against `governance/policy.yml` + active plan checks (missing rollback, broad blast radius, unpriced spend, gate failures). Available on pending plans in `hard_steady` | **No pass state (`F4`).** Fixed footer: *"These N checks found nothing. This is not a gate result."* + Layer 0 gate results & plan hash. Stage 3 output is structured (`risks[]`, `assumptions[]`, `questions[]`) with no free-text summary | Never (`F16`) |
-| **Guru** | Deep technical & architectural teacher | Read-only SQLite FTS5 index built from **pinned commit SHAs** of `avd-second-brain` and `avd-assess` in **`governance/assistant-index.yml`** (protected; build fails if pins move without a PR) (`F1`) | Direct answer -> Why it works -> Primary source citations (`0 tokens · brain @<sha7>`). **Snippet gate (`F1`):** Code blocks render as runnable/copyable **only** if `snippet_sha256` is in `catalog/snippets/` (protected); all others render as quoted text labeled *"unverified, not for pasting"* with no copy button. Learn links show full host before opening | Never (`F16`) |
-| **Buddy** | Warm, dry-wit companion | Curated onboarding, navigation, and plain-English status templates (same snippet/link rules as Guru) | Answer first -> Brief why + link -> Optional `aside` | Only in `light` (or invited `soft_steady`); never in `hard_steady` (`F2`, `F16`) |
+| **`brief`** *(default)* | **Brief** — triage, prioritize, coordinate | `GET /api/status` ranked by **`governance/assistant-triage.yml`** (protected): switch != `run` -> plans awaiting operator -> spend alerts -> overdue teardowns -> findings by severity -> oldest open item (`F13`) | Bottom line first -> Top items needing attention -> Deterministic next step (Stage 3 text never sits in the "next step" slot and is labeled `AI synthesis`) | `light` dry wit on routine turns only (`F16`); never in `soft-steady` or `hard_steady` (`F2`) |
+| **`challenge`** | **Review** — challenge assumptions, surface risk | Static audit against `governance/policy.yml` + active plan checks (missing rollback, broad blast radius, unpriced spend, gate failures), or FTS5 fallback when no server plan exists. Server-locked on every `hard_steady` event | **No pass state (`F4`).** Fixed footer: *"These N checks found nothing. This is not a gate result."* + Layer 0 gate results & full 64-hex plan hash. Stage 3 output is structured (`risks[]`, `assumptions[]`, `questions[]`) with no free-text summary | Never (`F16`, forces `hard-steady`) |
+| **`explain`** | **Deep dive** — technical & architectural teacher | Read-only SQLite FTS5 index built from **pinned commit SHAs** in **`governance/assistant-index.yml`** (protected; build fails if pins move without a PR) (`F1`) | Direct answer -> Why it works -> Primary source citations (`0 tokens · brain @<sha7>`). **Snippet gate (`F1`):** Code blocks render as runnable/copyable **only** if `snippet_sha256` is in `catalog/snippets/` (protected); all others render as quoted text labeled *"unverified, not for pasting"* with no copy button. Learn links show full host before opening | `light` dry wit on routine turns only (`F16`); never in `soft-steady` or `hard_steady` (`F2`) |
 
-### Mode & Verdict Guardrails
-- **Code-enforced `aside` drop (`F16`):** Before `voice_check.check_reply` runs, the server deletes `aside` unless `mode == "buddy"`, logging any drop by finding name.
+### Stance & Verdict Guardrails
+- **Code-enforced `aside` drop (`F16`):** `light` dry wit is locked on routine `brief` and `explain` turns free of stress signals. `challenge` and any server-derived `hard_steady` (or `soft-steady`) turn unconditionally drop `aside` before `voice_check.check_reply` runs, logging any drop by finding name.
 - **Verdict-phrase filter (`F4`):** A protected list in `governance/buddy-voice.yml` (narrowed from standalone `"safe"` to `"safe to approve"`, `"safe to proceed"`, `"safe to run"`, `"safe to deploy"`, `"is safe"`, `"looks safe"`, alongside `"approved"`, `"approve it"`, `"ok to approve"`, `"no issues"`, `"no significant risks"`, `"looks good"`, `"go ahead"`) applies NFKC + confusable normalization and span redaction (`[verdict-withheld]` + non-approval reminder) across all stances.
-- **Mixed-mode history (`F14`):** Window entries are tagged with `mode`; Stage 3 receives rendered answers prefixed by mode name, and protected voice instructions specify that prior Red Team entries are questions, not evidence.
+- **Mixed-stance history (`F14`):** Window entries are tagged with `[stance]`; Stage 3 receives rendered answers prefixed by stance name, and protected voice instructions specify that prior `challenge` entries are questions, not evidence.
 
 ---
 
@@ -71,8 +70,8 @@ Every `POST /api/turns` request passes through four stages in order and stops as
 - **Positive off-topic match only:** Refuses only on positive match to an off-topic class (non-AVD code, creative writing, trivia, banned-topic joke request) or input > `1,000` chars. Everything else falls through to Stage 1's safe fallback.
 - **Vendor-neutral referral (`F12`):** *"I only cover this estate and its knowledge base. For general questions use a general-purpose assistant, and don't paste estate names or IDs into it."*
 
-### Stage 1 — Mode-Specific Mechanical Lookup (`0 tokens`)
-- Executes the mode's deterministic handler (`Chief of Staff` triage, `Red Team` static plan/policy audit, `Guru` pinned FTS5 lookup, `Buddy` curated templates).
+### Stage 1 — Stance-Specific Mechanical Lookup (`0 tokens`)
+- Executes the resolved stance's deterministic handler (`brief` triage/status, `challenge` static plan/policy audit with FTS5 fallback, `explain` pinned FTS5 lookup).
 - Returns immediately with a visible source badge (e.g. `0 tokens · brain @<sha7>` or `0 tokens · rule-based`).
 
 ### Stage 2 — Fact Retrieval + Explicit Synthesis Opt-In (`0 tokens` default, `F5`)
@@ -87,9 +86,9 @@ Invoked **only** when:
 4. The per-operator, per-day **Assistant sub-cap** in `governance/model-prices.yml` approves the reservation.
 
 - **Isolated budget (`F5`):** Hitting the Assistant daily sub-cap pauses Stage 3 (*"AI synthesis is paused until tomorrow"*) and **never** trips the swarm's `halt-agents` watchdog.
-- **Server-pinned model & effort (`F10`):** `governance/model-prices.yml` (protected) maps each mode to its `model_id`, `effort`, `max_tokens`, and daily sub-cap. Requests containing client-supplied `model` or `effort` fields are rejected with `400`.
-- **Prompt caching off by default (`F10`):** Remains disabled until evals demonstrate a `> 50%` `cache_read_input_tokens` hit rate for a given mode.
-- **Bounded sliding window (`F11`):** Holds the last 6–8 turns of **operator text and rendered answers only**. Retrieved bodies (capped at 6 KB), `aside` text, Red Team assumption lists, and Stage 1 cards are excluded from the window.
+- **Server-pinned model, effort & compute tier (`F10`):** `governance/model-prices.yml` (protected) defines `compute_tiers` (`fast` and `deep`, ADR 0073 §3.1) mapping each tier to its `model_id`, `effort`, `max_tokens`, and daily sub-cap; untrusted keywords, chips, artifact hints, and deprecated `mode` aliases default to `fast`. Client-supplied `model`, `effort`, `compute_tier`, `computeTier`, `maxTokens`, `identity`, `tools`, or unknown keys are rejected recursively (case-insensitively) with HTTP `400`.
+- **Prompt caching off by default (`F10`):** Remains disabled until evals demonstrate a `> 50%` `cache_read_input_tokens` hit rate for a given tier.
+- **Bounded sliding window (`F11`):** Holds the last 6–8 turns of **operator text and rendered answers only** (tagged with `[stance]`). Retrieved bodies (capped at 6 KB), `aside` text, `challenge` assumption lists, and Stage 1 cards are excluded from the window.
 
 ---
 
