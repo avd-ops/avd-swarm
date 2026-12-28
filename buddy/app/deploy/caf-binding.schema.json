@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://assess.avd-ops.dev/schemas/avd-caf-binding/v1.json",
+  "title": "avd-caf-binding/v1: local-only CAF naming, tagging, RG, and platform binding",
+  "description": "Contract C37. Local/private binding for org naming, ASCII tag taxonomy, RG overrides, and multi-sub references. Supports org + stamp merge. NEVER import into estate_rag or public reports. Zero secrets.",
+  "type": "object",
+  "required": ["schema", "layer"],
+  "additionalProperties": false,
+  "$defs": {
+    "guid": { "type": "string", "maxLength": 36, "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" },
+    "region": { "type": "string", "maxLength": 32, "pattern": "^[a-z0-9]{2,32}$" },
+    "rgName": { "type": "string", "minLength": 1, "maxLength": 90, "pattern": "^(?!\\.\\.?$)[A-Za-z0-9._()-]{0,89}[A-Za-z0-9_()-]$" },
+    "armResourceId": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^/[sS][uU][bB][sS][cC][rR][iI][pP][tT][iI][oO][nN][sS]/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[rR][eE][sS][oO][uU][rR][cC][eE][gG][rR][oO][uU][pP][sS]/[A-Za-z0-9._()-]{1,90}(?:/[pP][rR][oO][vV][iI][dD][eE][rR][sS]/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._()-]+)+)?$"
+    },
+    "token": { "type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[a-z0-9][a-z0-9-]{0,15}$" },
+    "tagKeyAscii": { "type": "string", "minLength": 1, "maxLength": 512, "pattern": "^[\\x20-\\x24\\x27-\\x2e\\x30-\\x3b=\\x40-\\x5b\\x5d-\\x7e]{1,512}$" },
+    "tagValueSafe": { "type": "string", "maxLength": 256, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]{0,256}$" },
+    "namingComponent": { "enum": ["resourceType", "workload", "purpose", "environment", "location", "customToken1", "customToken2"] },
+    "namingConvention": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "components": { "type": "array", "minItems": 2, "maxItems": 7, "uniqueItems": true, "items": { "$ref": "#/$defs/namingComponent" } },
+        "delimiter": { "enum": ["-", "_", ""] },
+        "workload": { "$ref": "#/$defs/token" },
+        "environment": { "$ref": "#/$defs/token" },
+        "customToken1": { "$ref": "#/$defs/token" },
+        "customToken2": { "$ref": "#/$defs/token" },
+        "resourceTypeCodes": {
+          "type": "object",
+          "maxProperties": 40,
+          "propertyNames": {
+            "enum": [
+              "applicationInsights", "appServicePlans", "automationAccounts", "availabilitySets",
+              "computeGalleries", "dataCollectionEndpoints", "dataCollectionRules", "desktopApplicationGroups",
+              "diskAccesses", "diskEncryptionSets", "functionApps", "hostPools", "imageDefinitions",
+              "keyVaults", "logAnalyticsWorkspaces", "natGateways", "netAppAccounts", "netAppCapacityPools",
+              "networkInterfaces", "networkSecurityGroups", "osdisks", "privateEndpoints", "privateLinkScopes",
+              "publicIPAddresses", "recoveryServicesVaults", "remoteApplicationGroups", "resourceGroups",
+              "routeTables", "scalingPlans", "storageAccounts", "subnets", "templateSpecs",
+              "userAssignedIdentities", "virtualMachines", "virtualNetworks", "workspaces"
+            ]
+          },
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 12, "pattern": "^[a-z0-9]{1,12}$" }
+        },
+        "locationAbbreviation": { "$ref": "#/$defs/token" },
+        "cpLocationAbbreviation": { "$ref": "#/$defs/token" },
+        "vmsLocationAbbreviation": { "$ref": "#/$defs/token" },
+        "fslogixProfileStoragePrefix": { "type": "string", "minLength": 1, "maxLength": 13, "pattern": "^[a-z0-9]{1,13}$" },
+        "fslogixOfficeStoragePrefix": { "type": "string", "minLength": 1, "maxLength": 13, "pattern": "^[a-z0-9]{1,13}$" },
+        "imageManagementStoragePrefix": { "type": "string", "minLength": 1, "maxLength": 5, "pattern": "^[a-z0-9]{1,5}$" },
+        "keyVaultNameOverride": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-zA-Z](?!.*--)[a-zA-Z0-9-]{1,22}[a-zA-Z0-9]$" },
+        "virtualMachineNameConvOverride": { "type": "string", "minLength": 6, "maxLength": 15, "pattern": "^(?=.*SHNAME)[A-Za-z0-9][A-Za-z0-9-]{4,13}[A-Za-z0-9]$" },
+        "virtualMachineDiskNameConvOverride": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[A-Za-z0-9._-]{1,80}$" },
+        "virtualMachineNicNameConvOverride": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[A-Za-z0-9._-]{1,80}$" }
+      }
+    },
+    "subscriptionRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subscriptionId"],
+      "properties": {
+        "subscriptionId": { "$ref": "#/$defs/guid" },
+        "readOnlyPlatformSubscription": { "type": "boolean", "default": false }
+      }
+    }
+  },
+  "properties": {
+    "$schema": { "type": "string", "maxLength": 256 },
+    "schema": { "const": "avd-caf-binding/v1" },
+    "layer": { "enum": ["org", "stamp"] },
+    "profileName": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" },
+    "tenantId": { "$ref": "#/$defs/guid" },
+    "approvedSubscriptions": { "type": "array", "minItems": 1, "maxItems": 50, "uniqueItems": true, "items": { "$ref": "#/$defs/guid" } },
+    "targetSubscriptionId": { "$ref": "#/$defs/guid" },
+    "monitoringSubscription": { "$ref": "#/$defs/subscriptionRef" },
+    "privateDnsZonesSubscription": { "$ref": "#/$defs/subscriptionRef" },
+    "connectivitySubscription": { "$ref": "#/$defs/subscriptionRef" },
+    "identifier": { "type": "string", "maxLength": 16, "pattern": "^[a-zA-Z][a-zA-Z0-9-]{1,15}$" },
+    "virtualMachineNamePrefix": { "type": "string", "maxLength": 16, "pattern": "^[a-zA-Z][a-zA-Z0-9-]{1,15}$" },
+    "naming": { "$ref": "#/$defs/namingConvention" },
+    "tagging": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requiredTagKeys": { "type": "array", "maxItems": 50, "uniqueItems": true, "items": { "$ref": "#/$defs/tagKeyAscii" } },
+        "standardTags": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "environment": { "$ref": "#/$defs/tagValueSafe" },
+            "workload": { "$ref": "#/$defs/tagValueSafe" },
+            "owner": { "$ref": "#/$defs/tagValueSafe" },
+            "costCenter": { "$ref": "#/$defs/tagValueSafe" },
+            "dataClassification": { "$ref": "#/$defs/tagValueSafe" },
+            "criticality": { "$ref": "#/$defs/tagValueSafe" },
+            "managedBy": { "$ref": "#/$defs/tagValueSafe" }
+          }
+        },
+        "customTags": { "type": "object", "maxProperties": 50, "propertyNames": { "$ref": "#/$defs/tagKeyAscii" }, "additionalProperties": { "$ref": "#/$defs/tagValueSafe" } },
+        "costAllocationStrategy": { "enum": ["direct-tags", "cm-resource-parent", "both"] },
+        "scalingPlanExclusionTag": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[\\x20-\\x24\\x27-\\x2e\\x30-\\x3b=\\x40-\\x5b\\x5d-\\x7e]{1,128}$", "default": "ScalingPlanExclusion" }
+      }
+    },
+    "resourceGroups": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "strategy": { "enum": ["layered", "consolidated", "existing-precreated", "undecided"] },
+        "overrides": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "consolidatedResourceGroupName": { "$ref": "#/$defs/rgName" },
+            "avdControlPlaneResourceGroupNameOverride": { "$ref": "#/$defs/rgName" },
+            "globalFeedResourceGroupNameOverride": { "$ref": "#/$defs/rgName" },
+            "vnetResourceGroupName": { "$ref": "#/$defs/rgName" },
+            "privateDNSZonesResourceGroupName": { "$ref": "#/$defs/rgName" }
+          }
+        }
+      }
+    },
+    "platformReferences": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingVnetResourceId": { "$ref": "#/$defs/armResourceId" },
+        "existingSubnetResourceId": { "$ref": "#/$defs/armResourceId" },
+        "hubVnetResourceId": { "$ref": "#/$defs/armResourceId" },
+        "existingLogAnalyticsWorkspaceResourceId": { "$ref": "#/$defs/armResourceId" },
+        "existingKeyVaultResourceId": { "$ref": "#/$defs/armResourceId" },
+        "managementGroupScopeNote": { "type": "string", "maxLength": 240, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]{1,240}$" }
+      }
+    },
+    "subscriptionGovernance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enablePolicyGuardrails": { "type": "boolean" },
+        "allowedLocations": { "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/region" } },
+        "deployActivityLog": { "type": "boolean" },
+        "monthlyBudgetAmount": { "type": "integer", "minimum": 1, "maximum": 10000000 },
+        "budgetActionGroupId": { "$ref": "#/$defs/armResourceId" },
+        "autoShutdownBudgetPercent": { "type": "integer", "minimum": 1, "maximum": 200 }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "layer": { "const": "org" } }, "required": ["layer"] },
+      "then": { "required": ["tenantId", "approvedSubscriptions"] }
+    },
+    {
+      "if": { "properties": { "layer": { "const": "stamp" } }, "required": ["layer"] },
+      "then": { "required": ["identifier", "virtualMachineNamePrefix", "targetSubscriptionId"] }
+    },
+    {
+      "if": { "required": ["subscriptionGovernance"] },
+      "then": {
+        "properties": {
+          "subscriptionGovernance": {
+            "if": { "required": ["autoShutdownBudgetPercent"] },
+            "then": { "required": ["budgetActionGroupId"] }
+          }
+        }
+      }
+    }
+  ]
+}

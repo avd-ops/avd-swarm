@@ -12,17 +12,17 @@
 <link rel="canonical" href="https://avd-ops.app/deploy/">
 <meta name="description" content="Zero-credential, zero-network paste-back deployment stepper for Azure/FederalAVD. Runs commands in your own shell; nothing leaves this browser.">
 <link rel="icon" href="../assets/brand/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="../assets/avd-ops.css">
-<link rel="stylesheet" href="../assets/avd-ops-portal.css">
-<link rel="stylesheet" href="../assets/avd-ops-shell.css">
-<link rel="stylesheet" href="deploy.css">
-<script src="deploy-theme.js"></script>
+<link rel="stylesheet" href="../assets/avd-ops.css" integrity="sha384-+UAdvbRtvst91Drml0O5DZw9T+/Qo6U/iZlrZKG0qUucYcdwhPDB0cyR/EwF/WAK" crossorigin="anonymous">
+<link rel="stylesheet" href="../assets/avd-ops-portal.css" integrity="sha384-g1YppSrdNzVSceJUwRMhW4oZB85hzNV/vYhXptwkedIsF+tYbTUJbuLnUYYmQ/NU" crossorigin="anonymous">
+<link rel="stylesheet" href="../assets/avd-ops-shell.css" integrity="sha384-Jhqk+2MNcvN1FkOCjmYnBw3AYYkAOc6mbwrzifnsEz8l3VW+NILdw4Dyalc11o/4" crossorigin="anonymous">
+<link rel="stylesheet" href="deploy.css" integrity="sha384-0Qc+za2Vz0Y3QmQWkKW3pLgel7E2rElSHin6FDPYs720i2Ah6lIrbbLx+R//xo+O" crossorigin="anonymous">
+<script src="deploy-theme.js" integrity="sha384-VO05lrCWJWeIb4HyUAAOwRBqbJSBiSZ6Wvlk5MC6TPXEVwKr+bTvqJaJ+xInOiYz" crossorigin="anonymous"></script>
 </head>
 <body class="portal shell">
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="../assets/brand/mark.svg" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">See, then act</span></span></a>
-<nav class="switcher" aria-label="avd-ops tools"><a href="https://avd-ops.dev/">Docs</a><a href="../">Workbench</a><a href="./" aria-current="true">Deploy</a><a href="https://avd-ops.app/assess/">Assess</a><a href="https://avd-ops.app/benchmark/">Benchmark</a><a href="https://avd-ops.dev/blog/index.html">Blog</a><a href="https://avd-ops.app/status/">Status</a></nav>
+<nav class="switcher" aria-label="avd-ops tools"><a href="https://avd-ops.dev/">Docs</a><a href="../">Workbench</a><a href="./" aria-current="true">Deploy</a><a href="../assess/">Assess</a><a href="https://avd-ops.app/benchmark/">Benchmark</a><a href="https://avd-ops.dev/blog/index.html">Blog</a><a href="../status/">Status</a></nav>
 <!-- shell:notice -->
 <details class="notice" id="disclaimer"><summary><strong class="long">Community research project. Use at your own risk. No warranty.</strong><strong class="short">Use at your own risk</strong></summary>
 <div class="full"><ul><li>Built on my own time for research and learning. Not affiliated with, endorsed by or supported by my employer or Microsoft.</li>
@@ -78,6 +78,33 @@
         </div>
       </div>
 
+      <fieldset class="gap">
+        <legend>CAF governance &amp; bindings (<code>C37</code>, local-only)</legend>
+        <p class="form-note">Optionally import local <code>avd-caf-binding/v1</code> org and/or stamp JSON files in browser memory only. Never written to <code>localStorage</code> and scrubbed on <code>public-redacted</code> exports and <code>pagehide</code>.</p>
+        <div class="stage-grid">
+          <label class="filedrop" id="caf-org-drop" for="caf-org-file">
+            <input type="file" id="caf-org-file" accept=".json,application/json">
+            <span class="what">Org C37 binding JSON (<code>layer: "org"</code>)</span>
+            <span class="hint">Tenant, approved subscriptions, org naming and tagging (&lt;= 512 KB, depth &lt;= 12).</span>
+            <span class="file" id="caf-org-file-name"></span>
+          </label>
+          <label class="filedrop" id="caf-stamp-drop" for="caf-stamp-file">
+            <input type="file" id="caf-stamp-file" accept=".json,application/json">
+            <span class="what">Stamp C37 binding JSON (<code>layer: "stamp"</code>)</span>
+            <span class="hint">Target subscription, identifier, VM prefix, stamp naming/RG overrides.</span>
+            <span class="file" id="caf-stamp-file-name"></span>
+          </label>
+        </div>
+        <p class="caf-error" id="caf-error" role="alert"></p>
+        <div id="caf-preview" class="panel gap-sm hidden">
+          <h3>Imported CAF bindings (masked, in-memory only)</h3>
+          <div class="kv-grid" id="caf-kv"></div>
+          <div class="actions">
+            <button type="button" class="secondary" id="caf-clear">Clear CAF bindings</button>
+          </div>
+        </div>
+      </fieldset>
+
       <details class="more">
         <summary>About pinned Azure/FederalAVD version and zero-network boundary</summary>
         <p>Commands pin an exact immutable 40-character commit SHA from <code>Azure/FederalAVD</code> (<code id="pinned-sha-label">loading</code>) matching the bundled offline schema snapshot. This page makes zero HTTP requests (<code>connect-src 'none'</code>), never stores your IDs in <code>localStorage</code>, and excludes browser network probe modules (use <a href="https://avd-ops.app/linecheck/">avd-linecheck</a> separately for client network checks).</p>
@@ -111,6 +138,17 @@
       </fieldset>
 
       <div class="stage-grid">
+        <label class="field" for="cfg-host-placement">
+          <span>Host placement</span>
+          <select id="cfg-host-placement">
+            <option value="azure" selected>Azure IaaS (FederalAVD v1)</option>
+            <option value="azure-local">Azure Local (BYO-Deployer L1/L2)</option>
+            <option value="avd-hybrid">AVD Hybrid via Azure Arc (BYO-Deployer)</option>
+            <option value="mixed">Mixed placement (split required, BYO-Deployer)</option>
+          </select>
+          <small id="host-placement-help">Non-Azure placements emit Option 1 <code>byo-deployer-handoff/v1</code> (<code>deployerContract: "none"</code>) and lock out FederalAVD Bicep steps.</small>
+        </label>
+
         <label class="field" for="cfg-cloud">
           <span>Cloud environment</span>
           <select id="cfg-cloud">
@@ -182,6 +220,28 @@
 
       <div class="callout hidden" id="poc-note" role="note">
         <p><strong>PoC fast-path:</strong> Networking (Step 3) and Shared Services (Step 4) are built into <code>hostpoolPoc.json</code> and will be skipped automatically. Default <code>deployFSLogixStorage: true</code> provisions 2 session hosts and a NAT Gateway.</p>
+      </div>
+
+      <div class="panel hidden" id="byo-handoff-panel">
+        <div class="actions">
+          <h3>Option 1 BYO-Deployer handoff (<code id="byo-deployer-contract">deployerContract: "none"</code>)</h3>
+          <span class="pill warn-pill" id="byo-placement-pill">byo-deployer-handoff/v1</span>
+        </div>
+        <p class="form-note" id="byo-reason-text">FederalAVD v1 templates target Azure IaaS only. Steps 3–5 and deploy-config/v2 are locked for non-Azure placements.</p>
+        <div class="callout danger hidden" id="byo-l3-error" role="alert"></div>
+        <h4>Non-Azure billing disclosures (unknown / manual ceiling; never $0)</h4>
+        <ul class="reply-list" id="byo-billing-list"></ul>
+        <h4>Azure Local &amp; Arc teardown disclosures (10 residual-billing checks)</h4>
+        <ul class="reply-list" id="byo-teardown-list"></ul>
+        <h4>Arc onboarding checklist</h4>
+        <ul class="reply-list" id="byo-arc-checklist"></ul>
+        <h4>Official Microsoft Learn references</h4>
+        <ul class="reply-list" id="byo-learn-links"></ul>
+        <div class="actions">
+          <button type="button" id="dl-byo-handoff">Download byo-deployer-handoff.json</button>
+          <span class="muted" id="byo-handoff-status" role="status"></span>
+        </div>
+        <pre class="handoff-pre" id="byo-handoff-preview" tabindex="0"></pre>
       </div>
     </section>
 
@@ -294,6 +354,74 @@
             <input type="number" id="cfg-hsm-days" min="7" max="90" value="90">
           </label>
         </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>CAF governance &amp; bindings (<code>C37</code>, local-only)</legend>
+        <p class="form-note">Optional CAF naming, tagging, RG overrides, cross-subscription bindings, and retention gate. Scrubbed on <code>public-redacted</code> exports and wiped on <code>pagehide</code>.</p>
+        <div class="stage-grid">
+          <label class="field" for="cfg-caf-workload">
+            <span>CAF workload token</span>
+            <input type="text" id="cfg-caf-workload" autocomplete="off" spellcheck="false" placeholder="avd">
+            <small>1–16 lowercase alphanumeric/hyphen chars (<code>cafToken</code>).</small>
+          </label>
+          <label class="field" for="cfg-caf-env">
+            <span>CAF environment token</span>
+            <input type="text" id="cfg-caf-env" autocomplete="off" spellcheck="false" placeholder="prod">
+            <small>1–16 lowercase alphanumeric/hyphen chars (<code>cafToken</code>).</small>
+          </label>
+          <label class="field" for="cfg-caf-delimiter">
+            <span>CAF naming delimiter</span>
+            <select id="cfg-caf-delimiter">
+              <option value="__unset__" selected>(default / from binding)</option>
+              <option value="-">- (hyphen)</option>
+              <option value="_">_ (underscore)</option>
+              <option value="">(no delimiter)</option>
+            </select>
+          </label>
+          <label class="field" for="cfg-caf-req-tags">
+            <span>Required tag keys (comma-separated)</span>
+            <input type="text" id="cfg-caf-req-tags" autocomplete="off" spellcheck="false" placeholder="environment, workload, owner">
+            <small>Reserved lab keys (<code>avdops-lab-run</code>, <code>teardownDeadlineUtc</code>) are rejected.</small>
+          </label>
+        </div>
+        <div class="stage-grid">
+          <label class="field" for="cfg-caf-tags">
+            <span>Resource tags (<code>key=value</code> per line or JSON object)</span>
+            <textarea class="prose" id="cfg-caf-tags" rows="2" autocomplete="off" spellcheck="false" placeholder="owner=platform-team&#10;costCenter=cc-1000"></textarea>
+            <small>Max 45 tags in lab mode, 50 in non-lab mode.</small>
+          </label>
+          <label class="field" for="cfg-rg-overrides">
+            <span>Resource group overrides (<code>key=rgName</code> per line or JSON object)</span>
+            <textarea class="prose" id="cfg-rg-overrides" rows="2" autocomplete="off" spellcheck="false" placeholder="vnetResourceGroupName=rg-avd-net"></textarea>
+            <small>Allowed keys: <code>consolidatedResourceGroupName</code>, <code>avdControlPlaneResourceGroupNameOverride</code>, <code>globalFeedResourceGroupNameOverride</code>, <code>vnetResourceGroupName</code>, <code>privateDNSZonesResourceGroupName</code>.</small>
+          </label>
+        </div>
+        <div class="stage-grid">
+          <label class="field" for="cfg-mon-sub">
+            <span>Monitoring subscription ID</span>
+            <input type="text" id="cfg-mon-sub" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000">
+          </label>
+          <label class="field" for="cfg-dns-sub">
+            <span>Private DNS Zones subscription ID</span>
+            <input type="text" id="cfg-dns-sub" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000">
+          </label>
+          <label class="field" for="cfg-audit-retention">
+            <span>Audit retention days (0–4383)</span>
+            <input type="number" id="cfg-audit-retention" min="0" max="4383" autocomplete="off" placeholder="30">
+            <small>Lab mode rejects &gt; 31 days; non-lab &gt; 31 days requires monthly ingestion GB.</small>
+          </label>
+          <label class="field" for="cfg-ingestion-gb">
+            <span>Est. monthly Log Analytics ingestion (GB)</span>
+            <input type="number" id="cfg-ingestion-gb" min="0" step="0.1" autocomplete="off" placeholder="10">
+            <small>Required when non-lab audit retention exceeds 31 days.</small>
+          </label>
+        </div>
+        <label class="field gap-sm" for="cfg-ro-subs">
+          <span>Read-only platform subscriptions (comma or newline separated GUIDs)</span>
+          <textarea class="prose" id="cfg-ro-subs" rows="2" autocomplete="off" spellcheck="false" placeholder="Disjoint from approvedSubscriptions allowlist."></textarea>
+        </label>
+        <p class="caf-error" id="caf-config-error" role="alert"></p>
       </fieldset>
 
       <div class="panel" id="cost-panel">
@@ -662,6 +790,59 @@ pwsh -NoProfile -File $scriptPath -ConfigFile $cfgPath</pre>
       </div>
 
       <div class="panel">
+        <h3>Wave 1 stakeholder &amp; deployment exports (local only)</h3>
+        <div class="stage-grid gap-sm">
+          <label class="field" for="cfg-vnet-cidr">
+            <span>VNet CIDR (greenfield RFC1918)</span>
+            <input type="text" id="cfg-vnet-cidr" autocomplete="off" spellcheck="false" placeholder="e.g. 10.20.0.0/22">
+          </label>
+          <label class="field" for="cfg-existing-subnet-cidr">
+            <span>Existing subnet CIDR (brownfield)</span>
+            <input type="text" id="cfg-existing-subnet-cidr" autocomplete="off" spellcheck="false" placeholder="e.g. 10.20.1.0/26">
+          </label>
+          <label class="field" for="cfg-hub-vnet-id">
+            <span>Hub VNet resource ID (optional)</span>
+            <input type="text" id="cfg-hub-vnet-id" autocomplete="off" spellcheck="false" placeholder="/subscriptions/.../virtualNetworks/hub">
+          </label>
+          <label class="field" for="cfg-expected-hrs">
+            <span>Expected monthly active hrs/host</span>
+            <input type="number" id="cfg-expected-hrs" min="1" max="744" step="1" placeholder="220">
+          </label>
+          <label class="field" for="cfg-disk-sku">
+            <span>OS disk SKU</span>
+            <select id="cfg-disk-sku">
+              <option value="Premium_LRS">Premium_LRS (P10)</option>
+              <option value="StandardSSD_LRS">StandardSSD_LRS (E10)</option>
+              <option value="Standard_LRS">Standard_LRS (HDD, retires Sep 8, 2028)</option>
+            </select>
+          </label>
+          <label class="field" for="cfg-sub-topology">
+            <span>Subscription topology</span>
+            <select id="cfg-sub-topology">
+              <option value="single-sub">Single subscription</option>
+              <option value="alz-three-sub">ALZ 3-sub split</option>
+            </select>
+          </label>
+          <label class="field" for="cfg-deploy-method">
+            <span>Deployment method</span>
+            <select id="cfg-deploy-method">
+              <option value="interactive">Interactive (local pwsh / Cloud Shell)</option>
+              <option value="github-actions-oidc">GitHub Actions OIDC (two-job, private repo)</option>
+            </select>
+          </label>
+        </div>
+        <div class="actions">
+          <button type="button" class="secondary" id="dl-exec-summary">EXECUTIVE-SUMMARY.md</button>
+          <button type="button" class="secondary" id="dl-cost-comparison">cost-comparison.json</button>
+          <button type="button" class="secondary" id="dl-pricing-csv">azure-pricing-calculator-inputs.csv</button>
+          <button type="button" class="secondary" id="dl-deployment-guide">DEPLOYMENT-GUIDE.md</button>
+          <button type="button" class="secondary hidden" id="dl-oidc-workflow">deploy-federalavd.yml</button>
+          <button type="button" class="secondary hidden" id="dl-oidc-checklist">OIDC-BOOTSTRAP-CHECKLIST.md</button>
+          <span class="muted" id="wave1-export-status" role="status"></span>
+        </div>
+      </div>
+
+      <div class="panel">
         <h3>Export <code>federalavd-handoff/v1</code></h3>
         <div class="stage-grid gap-sm">
           <label class="field" for="cfg-export-mode">
@@ -760,6 +941,7 @@ pwsh -NoProfile -File $scriptPath -ConfigFile $cfgPath</pre>
     <p><!-- shell:disclaimer-footer -->
 Community research project. Use at your own risk. No warranty. Built on my own time for research and learning. Not affiliated with, endorsed by or supported by my employer or Microsoft. Provided "as is", without warranty of any kind, under each repo's license. You use it at your own risk and own the Azure charges it incurs. Zero network egress (<code>connect-src 'none'</code>). <a href="https://avd-ops.github.io/avd-landing-zone/portal/">Legacy avd-landing-zone portal</a> &middot; <a href="https://avd-ops.dev/docs/decisions/0064-federalavd-paste-back-deploy-stepper.html">ADR 0064</a>.
 <!-- /shell:disclaimer-footer --></p>
+    <p><a href="https://avd-ops.dev/legal.html">Legal</a> &middot; <a href="https://avd-ops.dev/privacy.html">Privacy</a></p>
   </div>
 </footer>
 
@@ -864,13 +1046,13 @@ Community research project. Use at your own risk. No warranty. Built on my own t
 
 <div id="aria-announcer" class="visually-hidden" aria-live="polite"></div>
 
-<script src="../assets/engine/core.js"></script>
-<script src="../assets/engine/blocks.js"></script>
-<script src="../assets/engine/runin.js"></script>
-<script src="../assets/engine/statelines.js"></script>
-<script src="../assets/engine/redact.js"></script>
-<script src="deploy-data.js"></script>
-<script src="deploy-core.js"></script>
-<script src="deploy-page.js"></script>
+<script src="../assets/engine/core.js" integrity="sha384-Ji0iUgNWDekKCwaCnErGSID5JtoCxPj6AGx+twPVyan0J6cluGLrrA75H7cGTQ0B" crossorigin="anonymous"></script>
+<script src="../assets/engine/blocks.js" integrity="sha384-BvX3z7LoYw19WC5jyA9fWOY0eO9je2Jy90MtB0rp4J1KoyyCYqMiOavxDnSVBRYX" crossorigin="anonymous"></script>
+<script src="../assets/engine/runin.js" integrity="sha384-corKU8vzm4rewCVDSqD0+L4z9pdDDSD4GzBwHTkYrfykXS/RX8dK9UNKFiL9n4WM" crossorigin="anonymous"></script>
+<script src="../assets/engine/statelines.js" integrity="sha384-5OQaE1B222ua+weo3+8GFvzIzaVLhB5xrxEJqtD6Goqcst3ow8jyGuBPNHGPb41p" crossorigin="anonymous"></script>
+<script src="../assets/engine/redact.js" integrity="sha384-7RWiABseNT6O9+UCqZGSoJqrbDIfcfbqJsfK/FshbzQfH5XTIE0oY2rz3MSY41CH" crossorigin="anonymous"></script>
+<script src="deploy-data.js" integrity="sha384-GKnigZFarRWywwFPswvnMV4R6iLPvN7VrSe2DqnWAOUurzLPrGrwbQd++yaKhUoG" crossorigin="anonymous"></script>
+<script src="deploy-core.js" integrity="sha384-qvzjqvTW4Z+xlN5DZtqO6rS4ZBzxmLfwdb1L0s+QjCJ42T9Sfs4RVKHWpQ1AWj01" crossorigin="anonymous"></script>
+<script src="deploy-page.js" integrity="sha384-U3BGuJ5j7ngmXrah+f2UduLLrpIPusGIqqfeQ1mXEsa2D6ZlQC6gQn1L3XnvxuRw" crossorigin="anonymous"></script>
 </body>
 </html>

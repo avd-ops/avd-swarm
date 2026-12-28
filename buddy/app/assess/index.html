@@ -9,17 +9,18 @@
 <link rel="stylesheet" href="../assets/avd-ops.css" integrity="sha384-+UAdvbRtvst91Drml0O5DZw9T+/Qo6U/iZlrZKG0qUucYcdwhPDB0cyR/EwF/WAK" crossorigin="anonymous">
 <link rel="stylesheet" href="../assets/avd-ops-portal.css" integrity="sha384-g1YppSrdNzVSceJUwRMhW4oZB85hzNV/vYhXptwkedIsF+tYbTUJbuLnUYYmQ/NU" crossorigin="anonymous">
 <link rel="stylesheet" href="../assets/avd-ops-shell.css" integrity="sha384-Jhqk+2MNcvN1FkOCjmYnBw3AYYkAOc6mbwrzifnsEz8l3VW+NILdw4Dyalc11o/4" crossorigin="anonymous">
-<link rel="stylesheet" href="portal.css" integrity="sha384-JemPGLppBHZtNvCs3IDd118uhNwOfFAyXfhWPsmHJGtMS25g0spl7Ni5bIMRy1iV" crossorigin="anonymous">
+<link rel="stylesheet" href="portal.css" integrity="sha384-1SeSna/TK7jnIjWJj8gWbeWFVdo2o55dQ8m6vopHyNbHeznBpKirD8waAv3/epph" crossorigin="anonymous">
 <script src="../assets/portal-theme.js" integrity="sha384-kA2WTq7T80rdjdz/Zo90YEc7hK7zFP11biU5dtGWaVHoTtFvh6p9YFO0mVB/xWRd" crossorigin="anonymous"></script>
 </head>
 <body class="portal shell">
 <!-- The avd-ops shell (avd-ops docs/design-system.md, "Shell"): the brand bar and switcher shared with avd-ops.dev and the deployment portal. -->
 <header class="bar"><div class="bar-in"><a class="brand" href="https://avd-ops.dev/"><img class="mark" src="../assets/brand/mark.svg" alt="" width="44" height="44"><span class="name"><span class="word">avd-ops</span><span class="tag">See, then act</span></span></a>
 <nav class="switcher" aria-label="avd-ops tools"><a href="https://avd-ops.dev/">Docs</a><a href="../">Workbench</a><a href="../deploy/">Deploy</a><a href="./" aria-current="page">Assess</a><a href="https://avd-ops.app/benchmark/">Benchmark</a><a href="https://avd-ops.dev/blog/index.html">Blog</a><a href="../status/">Status</a></nav>
-<details class="notice" id="disclaimer"><summary><strong class="long">Personal project. Not for production. No warranty.</strong><strong class="short">Not for production</strong></summary>
-<div class="full"><ul><li><strong>Personal project, not for production.</strong> Provided as is, without warranty of any kind (<a href="https://github.com/avd-ops/avd-current-state/blob/main/LICENSE">MIT License</a>).</li>
-<li>Not affiliated with, endorsed by or supported by the author's employer, and not an official Microsoft product.</li>
-<li>Not a certification, a compliance attestation or a security audit.</li></ul></div></details>
+<!-- shell:notice --><details class="notice" id="disclaimer"><summary><strong class="long">Read-only community tool. Use at your own risk. No warranty.</strong><strong class="short">Use at your own risk</strong></summary>
+<div class="full"><ul><li>Built on my own time as an open-source community tool. Not affiliated with, endorsed by or supported by my employer or Microsoft.</li>
+<li>Designed for read-only inspection of live or lab AVD estates. This output is read-only evidence, not a production-readiness certification, a compliance attestation or a security audit.</li>
+<li>Provided &quot;as is&quot;, without warranty of any kind, under the <a href="https://github.com/avd-ops/avd-current-state/blob/main/LICENSE">MIT License</a>. You use it at your own risk and own any Azure charges incurred.</li>
+<li>Reports hold details read from your subscription. Share or store them only where that subscription's details may go.</li></ul></div></details><!-- /shell:notice -->
 <div class="tools"><button class="iconbtn dev" type="button" aria-pressed="false" aria-label="Show contract and decision IDs (dev mode)" title="Show contract and decision IDs (dev mode)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5 3 10l3.5 3.5M13.5 6.5 17 10l-3.5 3.5M11.2 4.5 8.8 15.5"/></svg></button><button class="iconbtn theme" type="button" aria-label="Switch theme"><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.8v2.2M10 16v2.2M1.8 10H4M16 10h2.2M4.2 4.2l1.6 1.6M14.2 14.2l1.6 1.6M4.2 15.8l1.6-1.6M14.2 5.8l1.6-1.6"/></svg><svg class="moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 12.4A7 7 0 0 1 7.6 3.5a7 7 0 1 0 8.9 8.9Z"/></svg></button></div></div></header>
 <!-- Settings and Report a problem open as sheets over the step (avd-ops docs/design-system.md, "Sheet"); Escape or the backdrop closes them. -->
 <button type="button" class="sheet-backdrop hidden" id="sheet-backdrop" aria-label="Close" tabindex="-1"></button>
@@ -211,6 +212,8 @@
       <div class="result-line" id="review-summary"></div>
       <div class="result-line" id="review-planes"></div>
       <div class="result-line hidden" id="review-sentiment"></div>
+      <section class="design-panel hidden" id="review-design" aria-label="Design scopes and constraints"></section>
+      <p class="muted hidden" id="review-interrogate-hint">This report has no scoped design metadata. Run the <a href="https://avd-ops.app/interrogate/">AVD Interrogate interview</a> to generate <code>avd-intake/v2</code> and re-run <code>-Assess</code>.</p>
       <details class="more" id="review-diagram-panel">
         <summary>As-is architecture &amp; network diagram</summary>
         <p class="muted">Generated from your Assessment Report (<code>assessment.json</code><span class="dev-id">, C21</span>) findings and Discovery Intake (<code>intake.json</code><span class="dev-id">, C19</span>) answers across all five control planes and four Azure architecture zones.</p>
@@ -222,7 +225,7 @@
         </div>
       </details>
       <div class="row">
-        <label class="switch"><input type="checkbox" id="hide-pass" checked><span><strong>Hide passing checks</strong></span></label>
+        <label class="switch"><input type="checkbox" id="hide-pass" checked><span><strong>Hide passing &amp; structural N/A checks</strong></span></label>
         <label class="field"><span>Reviewed on</span><input type="text" id="reviewedOn" autocomplete="off" placeholder="2026-10-21"></label>
       </div>
       <div class="table-wrap findings-wrap" tabindex="0" role="region" aria-label="Findings, worst first">
@@ -284,7 +287,7 @@
   <button type="button" id="next">Next &rarr;</button>
 </div></nav>
 <div class="after">
-  <footer class="disclaimer">Personal project, not for production. Provided as is, without warranty of any kind, under the <a href="https://github.com/avd-ops/avd-current-state/blob/main/LICENSE">MIT License</a>. Not affiliated with, endorsed by or supported by the author's employer or Microsoft. Contributions and forks are welcome: <a href="https://github.com/avd-ops/avd-current-state">avd-current-state on GitHub</a>.</footer>
+  <!-- shell:disclaimer-footer --><footer class="disclaimer">Read-only community tool. Use at your own risk. No warranty. Provided &quot;as is&quot;, without warranty of any kind, under the <a href="https://github.com/avd-ops/avd-current-state/blob/main/LICENSE">MIT License</a>. You use it at your own risk and own any Azure charges incurred. Built on my own time as an open-source community tool. Not affiliated with, endorsed by or supported by my employer or Microsoft. Contributions and forks are welcome and encouraged. <a href="https://github.com/avd-ops/avd-current-state">avd-current-state on GitHub</a>.</footer><!-- /shell:disclaimer-footer -->
   <p class="credit">A <a href="https://prignano.ai/">prignano.ai</a> production</p>
 </div>
 <datalist id="zones"><option value="UTC"><option value="America/New_York"><option value="America/Chicago"><option value="America/Denver"><option value="America/Los_Angeles"><option value="America/Toronto"><option value="America/Sao_Paulo"><option value="Europe/London"><option value="Europe/Dublin"><option value="Europe/Amsterdam"><option value="Europe/Berlin"><option value="Europe/Paris"><option value="Asia/Singapore"><option value="Asia/Tokyo"><option value="Asia/Kolkata"><option value="Australia/Sydney"></datalist>
@@ -294,8 +297,8 @@
 <script defer src="../assets/engine/runin.js" integrity="sha384-corKU8vzm4rewCVDSqD0+L4z9pdDDSD4GzBwHTkYrfykXS/RX8dK9UNKFiL9n4WM" crossorigin="anonymous"></script>
 <script defer src="../assets/engine/statelines.js" integrity="sha384-5OQaE1B222ua+weo3+8GFvzIzaVLhB5xrxEJqtD6Goqcst3ow8jyGuBPNHGPb41p" crossorigin="anonymous"></script>
 <script defer src="../assets/engine/redact.js" integrity="sha384-7RWiABseNT6O9+UCqZGSoJqrbDIfcfbqJsfK/FshbzQfH5XTIE0oY2rz3MSY41CH" crossorigin="anonymous"></script>
-<script defer src="assess-catalog.js" integrity="sha384-4zC6/dkTSXb7vndg7hCtdQabV7+sQk0t5LOxdrkpT5kXC58d6GI/pYVR86WH9heI" crossorigin="anonymous"></script>
-<script defer src="assess-core.js" integrity="sha384-O7JrhjSiNbM1Z6n8+TiX7jrbABPQrFkT0xYEddXN5hYuRODMbwLgvMfYlpJbXzGY" crossorigin="anonymous"></script>
-<script defer src="portal.js" integrity="sha384-iAnoqVuvs4MVpYm+CDPhTPTgSK9tZ26zvASkwGcwtdNRjkF02nwJNubOQ/sn5gEh" crossorigin="anonymous"></script>
+<script defer src="assess-catalog.js" integrity="sha384-N2yqXmsSaXto1/ujcUigMTyOO29vCEBv5IX3ijxuXbzpXpCOfMKAf8+fiPK7uOYl" crossorigin="anonymous"></script>
+<script defer src="assess-core.js" integrity="sha384-zfDiVwz0sLMEKTd7Jv2jQUuHkGrAEIbweLtWYu2qppaTLtpKqG10qo4brZG4aygU" crossorigin="anonymous"></script>
+<script defer src="portal.js" integrity="sha384-qFBAM8J2bnkJSXK8SOHZA02f2vnevpD4PvaMoCoFDlff33NxVEGiesoFvIL8UkBi" crossorigin="anonymous"></script>
 </body>
 </html>

@@ -70,22 +70,25 @@
         "ref:watermarking#needs-capture-protection"
       ],
       "win365AzureNetworkConnection": [
-        "ref:win365-gov#anc-required-no-mhn"
+        "ref:win365-gov-requirements#mhn-no-azure-sub-required"
       ],
       "win365CrossCloudAnc": [
         "ref:win365-gov#cross-cloud-anc"
       ],
       "win365Frontline": [
-        "ref:win365-gov#anc-required-no-mhn"
+        "ref:win365-gov-overview#gcch-offerings-il4",
+        "ref:win365-gov-requirements#gcc-gcch-regions-enterprise-flex-dedicated"
       ],
       "win365MicrosoftHostedNetwork": [
-        "ref:win365-gov#anc-required-no-mhn"
+        "ref:win365-whats-new-gov-mhn#gcch-mhn-multi-region",
+        "ref:win365-gov-requirements#mhn-no-azure-sub-required"
       ],
       "win365RequiresAnc": [
-        "ref:win365-gov#anc-required-no-mhn"
+        "ref:win365-gov-requirements#mhn-no-azure-sub-required"
       ],
       "win365Supported": [
-        "ref:win365-gov#anc-required-no-mhn"
+        "ref:win365-gov-overview#gcch-offerings-il4",
+        "ref:win365-gov-requirements#gcc-gcch-regions-enterprise-flex-dedicated"
       ]
     }
   }

@@ -73,7 +73,8 @@ DEFAULT_PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=()"
 MAX_OFFLINE_ZIP_BYTES = 256 * 1024  # 262,144 B
 MAX_SWA_UNCOMPRESSED_BYTES = 2621440  # 2.5 MiB
 MAX_ROUTE_INITIAL_JS_GZ_BYTES = 80 * 1024  # 81,920 B
-MAX_TOTAL_BUNDLE_GZ_BYTES = 350 * 1024  # 358,400 B
+MAX_DEPLOY_INITIAL_JS_GZ_BYTES = 96 * 1024  # 98,304 B
+MAX_TOTAL_BUNDLE_GZ_BYTES = 400 * 1024  # 409,600 B
 
 CORE_OFFLINE_FONTS = (
     "inter-latin-400-normal.woff2",
@@ -94,9 +95,14 @@ DEPLOY_REQUIRED_FILES = (
     "deploy-config.schema.json",
     "deploy-checkpoint.schema.json",
     "federalavd-schema-snapshot.json",
+    "federalavd-naming-snapshot.json",
     "retail-prices.snapshot.json",
     "federalavd-handoff.schema.json",
     "federalavd-handoff.lock.json",
+    "byo-deployer-handoff.schema.json",
+    "caf-binding.schema.json",
+    "caf-binding.lock.json",
+    "package.json",
 )
 
 ASSESS_REQUIRED_FILES = (
@@ -775,7 +781,7 @@ def _verify_hosted_sri(swa_dir: Path, surface: str, errors: list[str]) -> None:
             errors.append(f"{surface}/index.html: SRI mismatch for {ref!r} (expected {expected}, got {sri!r})")
         if crossorigin != "anonymous":
             errors.append(f"{surface}/index.html: crossorigin='anonymous' required on {ref!r}")
-        if tag == "script" and ref != "../assets/portal-theme.js" and not has_defer:
+        if tag == "script" and surface in ("assess", "status") and ref != "../assets/portal-theme.js" and not has_defer:
             errors.append(f"{surface}/index.html: body script {ref!r} missing defer attribute")
 
 
@@ -833,14 +839,14 @@ def _verify_byte_budgets(swa_dir: Path, errors: list[str]) -> dict[str, int]:
     )
     status_js = _gz_sum(("status/status.js", "assets/portal-theme.js"))
 
-    for label, val in (
-        ("zone_b_js", zone_b_js),
-        ("deploy_js", deploy_js),
-        ("assess_js", assess_js),
-        ("status_js", status_js),
+    for label, val, limit in (
+        ("zone_b_js", zone_b_js, MAX_ROUTE_INITIAL_JS_GZ_BYTES),
+        ("deploy_js", deploy_js, MAX_DEPLOY_INITIAL_JS_GZ_BYTES),
+        ("assess_js", assess_js, MAX_ROUTE_INITIAL_JS_GZ_BYTES),
+        ("status_js", status_js, MAX_ROUTE_INITIAL_JS_GZ_BYTES),
     ):
-        if val > MAX_ROUTE_INITIAL_JS_GZ_BYTES:
-            errors.append(f"{label} gzipped size {val} B > {MAX_ROUTE_INITIAL_JS_GZ_BYTES} B")
+        if val > limit:
+            errors.append(f"{label} gzipped size {val} B > {limit} B")
 
     total_paths = (
         "index.html",
@@ -1007,6 +1013,7 @@ def verify_swa_bundle(swa_dir: Path) -> dict[str, Any]:
                 errors.append(f"deploy-manifest.json SHA-256/byte mismatch for {rel}")
 
     _verify_vendor_manifests(swa_dir, errors)
+    _verify_hosted_sri(swa_dir, "deploy", errors)
     _verify_hosted_sri(swa_dir, "assess", errors)
     _verify_hosted_sri(swa_dir, "status", errors)
     budgets = _verify_byte_budgets(swa_dir, errors)

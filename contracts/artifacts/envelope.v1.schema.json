@@ -23,6 +23,7 @@
       "enum": [
         "estate-posture/v1",
         "deploy-blueprint/v1",
+        "byo-blueprint/v1",
         "plan-gate-inspector/v1",
         "benchmark-optimize/v1",
         "second-brain-lineage/v1",

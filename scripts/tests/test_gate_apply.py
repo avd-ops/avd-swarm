@@ -249,17 +249,37 @@ class GateApplyTests(unittest.TestCase):
         self.assertEqual(bad_oidc["status"], "refused")
         self.assertGreaterEqual(bad_oidc["failedCount"], 4)
 
-        # Unsupported Windows 365 capabilities in usgov (MHN and Frontline) fail closed
+        # Under avd-assess@v5.8.0, usgov has Windows 365 MHN and Frontline parity
+        from copy import deepcopy
+
+        from avd_gate import evidence as gate_evidence
+
         w365_plan = valid_plan(usgov_live)
         w365_plan["cloud"] = "usgov"
         w365_plan["why"]["cloud"] = "usgov"
         w365_plan["targetSurface"] = "win365"
         w365_plan["networkConnectionType"] = "mhn"
         w365_plan["provisioningMode"] = "frontline"
-        w365_check = gate_apply.check_plan(w365_plan)
-        self.assertEqual(w365_check["status"], "refused")
-        self.assertTrue(any("MHN" in r for r in w365_check["reasons"]))
-        self.assertTrue(any("Frontline" in r for r in w365_check["reasons"]))
+        self.assertEqual(gate_evidence.cloud_refusals(w365_plan, usgov_live), [])
+
+        # Disabled capabilities in usgov (confidentialVms, bastionDeveloperSku) fail closed via check_plan
+        for disabled_cap in ("confidentialVms", "bastionDeveloperSku"):
+            cap_plan = valid_plan(usgov_live)
+            cap_plan["cloud"] = "usgov"
+            cap_plan["why"]["cloud"] = "usgov"
+            cap_plan["requiredCapabilities"] = [disabled_cap]
+            cap_check = gate_apply.check_plan(cap_plan)
+            self.assertEqual(cap_check["status"], "refused", disabled_cap)
+            self.assertTrue(any(disabled_cap in r for r in cap_check["reasons"]), cap_check["reasons"])
+
+        # Synthetic cloud_envs where MHN and Frontline are disabled still fail closed
+        disabled_w365_envs = deepcopy(gate_apply.CLOUD_ENVIRONMENTS)
+        disabled_w365_envs["usgov"]["capabilities"]["win365RequiresAnc"] = True
+        disabled_w365_envs["usgov"]["capabilities"]["win365Frontline"] = False
+        disabled_w365_envs["usgov"]["capabilities"]["win365FrontlineSupported"] = False
+        disabled_reasons = gate_evidence.cloud_refusals(w365_plan, cloud_envs=disabled_w365_envs)
+        self.assertTrue(any("MHN" in r or "ANC" in r for r in disabled_reasons), disabled_reasons)
+        self.assertTrue(any("Frontline" in r for r in disabled_reasons), disabled_reasons)
 
         # Missing plan.cloud fails closed (never defaults to commercial)
         no_cloud = valid_plan()

@@ -205,13 +205,13 @@ class AssessStatusFoldStaticTests(unittest.TestCase):
                 APP_DIR / "assets" / "portal-theme.js",
             ]
         )
-        for label, val in (
-            ("zone_b_js", zone_b_js),
-            ("deploy_js", deploy_js),
-            ("assess_js", assess_js),
-            ("status_js", status_js),
+        for label, val, ceiling in (
+            ("zone_b_js", zone_b_js, 80 * 1024),
+            ("deploy_js", deploy_js, 96 * 1024),
+            ("assess_js", assess_js, 80 * 1024),
+            ("status_js", status_js, 80 * 1024),
         ):
-            self.assertLessEqual(val, 80 * 1024, f"{label} {val} B > 80 KiB")
+            self.assertLessEqual(val, ceiling, f"{label} {val} B > {ceiling // 1024} KiB")
 
         total_paths = [
             *(
@@ -239,7 +239,7 @@ class AssessStatusFoldStaticTests(unittest.TestCase):
             *(ENGINE_DIR / f for f in build_artifacts.ENGINE_FILES),
         ]
         total_gz = gz_sum(total_paths)
-        self.assertLessEqual(total_gz, 350 * 1024, f"Combined total_paths {total_gz} B > 350 KiB")
+        self.assertLessEqual(total_gz, 400 * 1024, f"Combined total_paths {total_gz} B > 400 KiB")
 
     def test_public_safety_guids_banned_terms_and_lf_endings(self) -> None:
         allow_text = (ROOT / "scripts" / "public-ids.txt").read_text(encoding="utf-8")

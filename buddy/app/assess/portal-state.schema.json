@@ -64,7 +64,9 @@
               "outcome": { "enum": ["gap", "warn", "unknown", "pass", "not-applicable"] },
               "subjects": { "type": "integer", "minimum": 0 },
               "facts": { "type": "array", "items": { "type": "string" } },
-              "plane": { "$ref": "#/$defs/plane" }
+              "plane": { "$ref": "#/$defs/plane" },
+              "reason": { "enum": ["waived", "substituted-third-party", "satisfied-by-alternate", "not-applicable-declared", "not-applicable-structural"] },
+              "inputProvenance": { "enum": ["observed", "declared-confirmed", "declared-prior", "mixed"] }
             }
           }
         },
@@ -76,13 +78,16 @@
             "gap": { "type": "integer", "minimum": 0 },
             "warn": { "type": "integer", "minimum": 0 },
             "unknown": { "type": "integer", "minimum": 0 },
-            "pass": { "type": "integer", "minimum": 0 }
+            "pass": { "type": "integer", "minimum": 0 },
+            "notApplicable": { "type": "integer", "minimum": 0 }
           }
         },
         "planes": { "type": "object" },
         "designTrack": { "type": "object" },
         "designScopes": { "type": "array" },
         "constraintResults": { "type": "array" },
+        "assessmentScopeDigest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "interrogation": { "type": "object" },
         "trackFingerprint": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
         "provisional": { "type": "boolean" }
       }

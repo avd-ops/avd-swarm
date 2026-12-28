@@ -3,13 +3,13 @@
   "sources": {
     "avd-assess": {
       "url": "https://github.com/avd-ops/avd-assess",
-      "commit": "8102cb1ebf359127fdbc94644c780f85049fb5f9",
+      "commit": "10ac7885e47730c12476f63d413b363d7d9200b0",
       "files": {
-        "fact-register.json": "846a82047d54ccd63c628c1459ddd3af86a15cf4716066de202022f9e3103ad0",
-        "index.json": "f575090ce4b674dd2ee3cc321ffce1f0831ad0bfdecd78ce1e0d926c161d8a45",
-        "map.json": "2edc5c38db907ffddbe1168417968e371bdd6b91a95fe1b9d651b2cd8a23e9cf",
-        "cloud-environments.json": "f1910eae622d2793c8d783a9d5a20aa7a4f184207e3d62468d6e0e44e612bc55",
-        "c26-bindings.json": "536bdd5c0b33360f40921e6183f74d38e5e7f2b4ef9fb14165e2deb4ac0d3197"
+        "fact-register.json": "7af5c3d00a86677ada837eb7b5915f01d8382daf59294a729ad0d86736ab0ec6",
+        "index.json": "889a470c74d44cef75a6c64162f577fb32c235a95767e49f859d0066f300c75e",
+        "map.json": "a63f985af0122a6486919efc767d9cf10726f6ca8f12f725ca9e414b2650303a",
+        "cloud-environments.json": "27dcee23ce0f8bf2bd5aa8acfc7053f62a53c24f3f6efc3d59d6b51b6acbe024",
+        "c26-bindings.json": "aa935085aefcc6485b19ccd2bc477cde92fad7439c8d1f62480b38fbb954953b"
       }
     }
   }

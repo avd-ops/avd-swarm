@@ -173,6 +173,14 @@
 .portal :is(input, select, textarea):is(:user-invalid, .user-invalid-fallback) ~ .field-error {
   display: block;
 }
+.portal .caf-error {
+  color: var(--bad);
+  font-size: .85rem;
+  margin: var(--space-2) 0 0;
+}
+.portal .caf-error:empty {
+  display: none;
+}
 
 /* Inline notice boxes inside stages */
 .portal .callout {
@@ -461,5 +469,28 @@ dialog.sheet::backdrop {
   .portal .copy-tip,
   .portal .path-card {
     transition: none !important;
+  }
+}
+
+/* Wave 1 (ADR 0072): Zero-dependency print-to-PDF layout for stakeholder summaries */
+@media print {
+  .portal header.bar,
+  .portal .host-banner,
+  .portal .wz-rail,
+  .portal .wz-nav,
+  .portal .actions,
+  .portal .term,
+  .portal dialog {
+    display: none !important;
+  }
+  .portal .wz-stage {
+    display: block !important;
+    border: 0;
+    padding: 0;
+  }
+  .portal .panel,
+  .portal .callout,
+  .portal table {
+    break-inside: avoid;
   }
 }

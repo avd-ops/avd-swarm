@@ -570,6 +570,132 @@
     for (const c of children || []) n.append(c);
     return n;
   }
+  function formatNaChip(nb) {
+    if (!nb || !nb.total) return '';
+    const parts = [];
+    if (nb.waived) parts.push(`${nb.waived} waived`);
+    if (nb.attested) parts.push(`${nb.attested} attested`);
+    if (nb.substituted) parts.push(`${nb.substituted} substituted`);
+    if (nb.structural) parts.push(`${nb.structural} structural`);
+    if (nb.other) parts.push(`${nb.other} other`);
+    return parts.length ? `${nb.total} N/A (${parts.join(', ')})` : `${nb.total} N/A`;
+  }
+  function naClassFor(reason) {
+    if (reason === 'waived') return 'na-waived';
+    if (reason === 'not-applicable-declared') return 'na-attested';
+    if (reason === 'substituted-third-party' || reason === 'satisfied-by-alternate') return 'na-substituted';
+    if (reason === 'not-applicable-structural') return 'na-structural';
+    return '';
+  }
+  function renderDesignPanel(summary) {
+    const box = $('review-design');
+    const hint = $('review-interrogate-hint');
+    if (!box) return;
+    box.replaceChildren();
+    if (!summary || !summary.hasData) {
+      box.classList.add('hidden');
+      if (hint) hint.classList.remove('hidden');
+      return;
+    }
+    if (hint) hint.classList.add('hidden');
+    box.classList.remove('hidden');
+    const head = el('div', { className: 'design-head' }, [
+      el('h3', { textContent: 'Scoped design analysis & constraints' })
+    ]);
+    const meta = el('div', { className: 'result-line' });
+    if (summary.isMixed) {
+      const dist = Object.entries(summary.presetDistribution).map(([k, v]) => `${v} ${k}`).join(', ');
+      meta.append(el('span', { className: 'design-chip design-mixed', textContent: dist ? `Mixed (${dist})` : 'Mixed estate' }));
+    } else if (summary.presetLabel) {
+      meta.append(el('span', { className: 'design-chip', textContent: `Track: ${summary.presetLabel}` }));
+    }
+    if (summary.provisional) meta.append(el('span', { className: 'design-chip design-warn', textContent: 'Provisional' }));
+    if (summary.interrogation) {
+      const st = summary.interrogation.status;
+      if (st === 'unsupported-environment') meta.append(el('span', { className: 'design-chip design-bad', textContent: 'Unsupported environment' }));
+      else if (st) meta.append(el('span', { className: 'design-chip', textContent: `Interrogation: ${st}` }));
+      if (summary.interrogation.costGuardOutcome) meta.append(el('span', { className: 'design-chip', textContent: `Cost guard: ${summary.interrogation.costGuardOutcome}` }));
+    }
+    if (summary.scopeDigest) {
+      const short = summary.scopeDigest.length > 19 ? `${summary.scopeDigest.slice(0, 19)}...` : summary.scopeDigest;
+      meta.append(el('code', { className: 'design-chip', textContent: `Digest: ${short}`, title: summary.scopeDigest }));
+    }
+    box.append(head, meta);
+    if (summary.scopes.length) {
+      const grid = el('div', { className: 'scope-grid' });
+      for (const sc of summary.scopes) {
+        const card = el('div', { className: 'scope-card' });
+        const top = el('div', { className: 'scope-top' }, [
+          el('code', { textContent: sc.scopeId }),
+          el('span', { className: 'design-chip', textContent: sc.scopeKind })
+        ]);
+        card.append(top);
+        const facts = [];
+        if (sc.presetLabel) facts.push(`preset: ${sc.presetLabel}`);
+        if (sc.isolationClass) facts.push(`isolation: ${sc.isolationClass}`);
+        if (sc.availabilityClass) facts.push(`availability: ${sc.availabilityClass}`);
+        if (facts.length) card.append(el('small', { textContent: facts.join(' | ') }));
+        if (sc.provisional) card.append(el('span', { className: 'design-chip design-warn', textContent: 'provisional' }));
+        if (sc.earE5) {
+          const d = el('details', { className: 'prior-metrics' });
+          d.append(el('summary', { textContent: 'Uncalibrated prior metrics (prior)' }));
+          const pct = sc.earE5.insufficient ? 'Insufficient (<4 applicable)' : (sc.earE5.score !== null ? `${Math.round(sc.earE5.score * 100)}%` : 'N/A');
+          const cov = sc.earE5.coverage !== null ? `${Math.round(sc.earE5.coverage * 100)}%` : 'N/A';
+          const counts = sc.earE5.active !== null && sc.earE5.applicable !== null ? `${sc.earE5.active}/${sc.earE5.applicable}` : 'n/a';
+          const flags = ['standing: prior (uncalibrated)'];
+          if (sc.earE5.provisional) flags.push('provisional');
+          if (sc.earE5.insufficient) flags.push('insufficient');
+          d.append(
+            el('div', { className: 'prior-row', textContent: `EAR_E5: ${pct} (${counts} active/applicable, coverage ${cov})` }),
+            el('div', { className: 'prior-note', textContent: flags.join(' | ') })
+          );
+          card.append(d);
+        }
+        if (sc.fixedOverheadRatio) {
+          const d = el('details', { className: 'prior-metrics' });
+          d.append(el('summary', { textContent: 'Uncalibrated prior metrics (prior)' }));
+          const fPct = sc.fixedOverheadRatio.ratio !== null ? `${Math.round(sc.fixedOverheadRatio.ratio * 100)}%` : 'N/A';
+          const idle = sc.fixedOverheadRatio.idleMonthlyUsd !== null ? `$${sc.fixedOverheadRatio.idleMonthlyUsd.toFixed(0)}/mo` : 'N/A';
+          d.append(
+            el('div', { className: 'prior-row', textContent: `FOR: ${fPct} (idle fixed: ${idle})` }),
+            el('div', { className: 'prior-note', textContent: `standing: ${sc.fixedOverheadRatio.standing || 'prior'} (uncalibrated)` })
+          );
+          card.append(d);
+        }
+        grid.append(card);
+      }
+      box.append(grid);
+    }
+    if (summary.constraintResults.length) {
+      const wrap = el('div', { className: 'table-wrap design-constraints' });
+      wrap.setAttribute('tabindex', '0');
+      wrap.setAttribute('role', 'region');
+      wrap.setAttribute('aria-label', 'Constraint results');
+      const tbl = el('table');
+      tbl.append(el('thead', {}, [el('tr', {}, [
+        el('th', { scope: 'col', textContent: 'Rule' }),
+        el('th', { scope: 'col', textContent: 'Scope' }),
+        el('th', { scope: 'col', textContent: 'Outcome' }),
+        el('th', { scope: 'col', textContent: 'Class / resolutions' })
+      ])]));
+      const tb = el('tbody');
+      for (const cr of summary.constraintResults) {
+        const out = String(cr.outcome || 'unresolved');
+        const cls = out === 'allowed' ? 'o-pass' : (out === 'blocked' || out === 'violation' ? 'o-gap' : 'o-warn');
+        const resText = [cr.class || '', Array.isArray(cr.resolutions) && cr.resolutions.length ? cr.resolutions.join(', ') : ''].filter(Boolean).join(' - ');
+        tb.append(el('tr', {}, [
+          el('td', {}, [el('code', { textContent: String(cr.ruleId || '') })]),
+          el('td', {}, [el('code', { textContent: String(cr.scopeId || '') })]),
+          el('td', {}, [el('span', { className: `outcome ${cls}`, textContent: out })]),
+          el('td', { textContent: resText || (cr.waivable ? 'waivable' : '-') })
+        ]));
+      }
+      tbl.append(tb);
+      wrap.append(tbl);
+      box.append(wrap);
+    }
+  }
+
   function renderReview() {
     const r = rv();
     $('assessment-name').textContent = r.file || '';
@@ -578,10 +704,16 @@
     if (!r.assessment) return;
     const c = r.assessment.counts;
     const decided = r.rows.filter((x) => x.disposition).length;
-    $('review-summary').replaceChildren(
+    const designSummary = core.summarizeDesignAnalysis(r.assessment);
+    const resByCheck = new Map((r.assessment.results || []).map((x) => [x.check, x]));
+    const summaryNodes = [
       el('span', { className: 'muted', textContent: `${r.assessment.estate}, ${r.rows.length} checks:` }),
-      ...['gap', 'warn', 'unknown', 'pass'].map((o) => el('span', { className: `outcome o-${o}`, textContent: `${c[o]} ${OUTCOME_WORD[o]}` })),
-      el('span', { className: 'muted', textContent: `${decided} decided` }));
+      ...['gap', 'warn', 'unknown', 'pass'].map((o) => el('span', { className: `outcome o-${o}`, textContent: `${c[o]} ${OUTCOME_WORD[o]}` }))
+    ];
+    const naChip = formatNaChip(designSummary.naBreakdown);
+    if (naChip) summaryNodes.push(el('span', { className: 'outcome o-not-applicable', textContent: naChip }));
+    summaryNodes.push(el('span', { className: 'muted', textContent: `${decided} decided` }));
+    $('review-summary').replaceChildren(...summaryNodes);
     const planeBox = $('review-planes');
     if (planeBox) {
       planeBox.replaceChildren();
@@ -612,6 +744,7 @@
         );
       }
     }
+    renderDesignPanel(designSummary);
     const diagBox = $('review-diagram');
     if (diagBox) {
       diagBox.replaceChildren();
@@ -646,12 +779,16 @@
     body.replaceChildren();
     r.rows.forEach((row, i) => {
       const tr = el('tr');
-      if (hide && (row.outcome === 'pass' || row.outcome === 'not-applicable') && !row.disposition) tr.className = 'hidden-pass';
+      const res = resByCheck.get(row.check) || null;
+      if (core.shouldHideFindingRow(row, res, hide)) tr.className = 'hidden-pass';
       const name = `d-${i}`;
       const title = core.checkTitle(row.check);
       const check = el('td', { className: 'check' }, [el('strong', { textContent: title }), el('code', { textContent: row.parentPlane || row.plane ? `${row.check} (${core.PLANE_LABELS[row.plane] || row.plane})` : row.check })]);
+      if (res && res.inputProvenance) check.append(el('span', { className: 'prov-tag', textContent: core.PROVENANCE_LABELS[res.inputProvenance] || res.inputProvenance }));
       if (row.carriedForward) check.append(el('span', { className: 'carried', textContent: 'Carried forward: take a second look' }));
-      const outcome = el('td', {}, [el('span', { className: `outcome o-${row.outcome}`, textContent: OUTCOME_WORD[row.outcome] })]);
+      const naMod = row.outcome === 'not-applicable' && res && res.reason ? ` ${naClassFor(res.reason)}` : '';
+      const outLabel = row.outcome === 'not-applicable' && res && res.reason && core.NA_REASON_LABELS[res.reason] ? core.NA_REASON_LABELS[res.reason] : OUTCOME_WORD[row.outcome];
+      const outcome = el('td', {}, [el('span', { className: `outcome o-${row.outcome}${naMod}`, textContent: outLabel })]);
       outcome.dataset.label = 'Outcome';
       const isNa = row.outcome === 'not-applicable';
       const seg = el('div', { className: 'segmented' });
