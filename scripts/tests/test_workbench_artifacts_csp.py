@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
 import urllib.error
 import urllib.request
 import zipfile
@@ -379,7 +380,8 @@ class ServerPerRouteCspTests(unittest.TestCase):
             json.dumps(
                 {
                     "claims": [
-                        {"typ": "oid", "val": "op-tier2-1"},
+                        {"typ": "tid", "val": str(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/tid"))},
+                        {"typ": "oid", "val": str(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/op-tier2-1"))},
                         {"typ": "preferred_username", "val": "operator@contoso.com"},
                         {"typ": "exp", "val": str(int(time.time()) + 1800)},
                     ]
@@ -451,7 +453,8 @@ class ServerPerRouteCspTests(unittest.TestCase):
                 json.dumps(
                     {
                         "claims": [
-                            {"typ": "oid", "val": "op-deploy-1"},
+                            {"typ": "tid", "val": str(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/tid"))},
+                            {"typ": "oid", "val": str(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/op-deploy-1"))},
                             {"typ": "preferred_username", "val": "operator@contoso.com"},
                             {"typ": "exp", "val": str(int(time.time()) + 1800)},
                         ]

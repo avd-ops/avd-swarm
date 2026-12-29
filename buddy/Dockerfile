@@ -24,6 +24,9 @@ COPY catalog/ /app/catalog/
 COPY contracts/ /app/contracts/
 COPY gate/ /app/gate/
 COPY mcp_server/ /app/mcp_server/
+COPY gateway/avd_gateway/__init__.py /app/gateway/avd_gateway/__init__.py
+COPY gateway/avd_gateway/prices.py /app/gateway/avd_gateway/prices.py
+COPY gateway/avd_gateway/operator_assertion.py /app/gateway/avd_gateway/operator_assertion.py
 COPY scripts/voice_check.py /app/scripts/voice_check.py
 COPY scripts/build_buddy_icons.py /app/scripts/build_buddy_icons.py
 COPY buddy/ /app/buddy/

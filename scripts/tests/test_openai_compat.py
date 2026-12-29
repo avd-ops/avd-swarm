@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 import sys
 import unittest
 from pathlib import Path
@@ -14,9 +15,10 @@ sys.path.insert(0, str(ROOT / "spikes/s1a/agent_api"))
 
 import openai_compat  # noqa: E402
 from avd_gateway.meter import Meter, SpendRefused  # noqa: E402
-from avd_gateway.prices import PriceBook  # noqa: E402
+from avd_gateway.prices import PriceBook, PriceExpiredError  # noqa: E402
 
-BOOK = PriceBook.load(ROOT / "governance/model-prices.yml")
+FRESH_CLOCK = lambda: date(2026, 12, 29)
+BOOK = PriceBook.load(ROOT / "governance/model-prices.yml", clock=FRESH_CLOCK)
 
 
 class OpenAICompatTests(unittest.TestCase):
@@ -153,6 +155,51 @@ class OpenAICompatTests(unittest.TestCase):
         )
         # 4,000 * $0.10/1M + 1,000 * $0.025/1M + 200 * $0.40/1M = $0.0004 + $0.000025 + $0.00008 = $0.000505
         self.assertAlmostEqual(cost, 0.000505, places=7)
+
+    def test_non_upward_fallback_with_price_book(self):
+        # gpt-4.1-nano is cheapest across all fields -> blocks both gpt-4.1-mini and gpt-4o-mini.
+        self.assertEqual(
+            openai_compat.candidate_models_for("gpt-4.1-nano", price_book=BOOK, provider="azure-openai"),
+            ["gpt-4.1-nano"],
+        )
+        # gpt-4o-mini may fall back to gpt-4.1-nano, never upward to gpt-4.1-mini.
+        self.assertEqual(
+            openai_compat.candidate_models_for("gpt-4o-mini", price_book=BOOK, provider="azure-openai"),
+            ["gpt-4o-mini", "gpt-4.1-nano"],
+        )
+        # gpt-4.1-mini may fall back to both cheaper models.
+        self.assertEqual(
+            openai_compat.candidate_models_for("gpt-4.1-mini", price_book=BOOK, provider="azure-openai"),
+            ["gpt-4.1-mini", "gpt-4.1-nano", "gpt-4o-mini"],
+        )
+
+        # Missing or expired primary fails closed with SpendRefused / PriceExpiredError.
+        with self.assertRaises(SpendRefused):
+            openai_compat.candidate_models_for("unpriced-model", price_book=BOOK, provider="azure-openai")
+
+        expired_book = PriceBook.load(ROOT / "governance/model-prices.yml", clock=lambda: date(2027, 2, 1))
+        with self.assertRaises(PriceExpiredError):
+            openai_compat.candidate_models_for("gpt-4.1-nano", price_book=expired_book, provider="azure-openai")
+
+    def test_is_definitive_refusal_classification(self):
+        import json
+
+        for status in (400, 401, 403, 404, 422, 429):
+            err = openai_compat.UpstreamHTTPError(f"HTTP {status}", status_code=status)
+            self.assertTrue(openai_compat.is_definitive_refusal(err), f"status {status} should release")
+
+        for status in (408, 500, 502, 503, 504):
+            err = openai_compat.UpstreamHTTPError(f"HTTP {status}", status_code=status)
+            self.assertFalse(openai_compat.is_definitive_refusal(err), f"status {status} should hold")
+
+        self.assertTrue(openai_compat.is_definitive_refusal(SpendRefused("cap")))
+        self.assertTrue(openai_compat.is_definitive_refusal(ValueError("bad input")))
+        self.assertTrue(openai_compat.is_definitive_refusal(RuntimeError("Azure OpenAI returned 429")))
+        self.assertFalse(openai_compat.is_definitive_refusal(RuntimeError("Azure OpenAI returned 503")))
+        self.assertFalse(openai_compat.is_definitive_refusal(TimeoutError("timed out")))
+        self.assertFalse(openai_compat.is_definitive_refusal(ConnectionResetError("reset")))
+        self.assertFalse(openai_compat.is_definitive_refusal(json.JSONDecodeError("truncated", "{", 1)))
+        self.assertFalse(openai_compat.is_definitive_refusal(RuntimeError("unknown post-dispatch failure")))
 
     def test_start_spike_bicep_parameters_match_main_bicep(self) -> None:
         import re

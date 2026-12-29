@@ -89,7 +89,7 @@
       switchPosition: "run",
       switchMeaning: "Normal operation. Agents may read and propose plans; approved plans may run.",
       tokenSpendUsd: 0,
-      tokenCapUsd: 15,
+      tokenCapUsd: 5.0,
       waitingItems: []
     },
     history: [],
@@ -473,6 +473,19 @@
     }
   }
 
+  const _LEARN_HOSTS = new Set(["learn.microsoft.com"]);
+  const _APPROVAL_HOSTS = new Set(["github.com", "avd-ops.dev", "avd-ops.app"]);
+  function _urlOk(u, hosts) {
+    if (typeof u !== "string" || !u || /[\s\\\x00-\x1f\x7f]/.test(u)) return "";
+    if (/^https:\/\/[^/?#]*[:@]/i.test(u)) return "";
+    try {
+      const p = new URL(u);
+      return p.protocol === "https:" && hosts.has(p.hostname) && !p.port && !p.username && !p.password ? p.href : "";
+    } catch (_e) { return ""; }
+  }
+  const safeLearnHref = (u) => _urlOk(u, _LEARN_HOSTS);
+  const safeApprovalHref = (u) => (typeof u === "string" && u.startsWith("/workbench/") && !/[\s\\\x00-\x1f\x7f]/.test(u) && !u.includes("..") ? u : _urlOk(u, _APPROVAL_HOSTS));
+
   function createPlanCardElement(plan) {
     const card = document.createElement("article");
     card.className = "plan-card";
@@ -485,10 +498,13 @@
     title.className = "plan-card-title";
     title.textContent = "Proposed plan: " + String(plan.action || "");
 
-    const hashPrefix = String(plan.planHash || "").slice(0, 12);
+    const fullHash = String(plan.planHash || "");
+    const hashPrefix = fullHash.slice(0, 12);
     const meta = document.createElement("span");
     meta.className = "plan-id-meta";
-    meta.textContent = "ID: " + String(plan.planId || "") + " · Hash: " + hashPrefix;
+    meta.textContent = "ID: " + String(plan.planId || "") + " · Hash: " + fullHash;
+    meta.title = "Short hash: " + hashPrefix;
+    meta.setAttribute("aria-label", "Plan " + String(plan.planId || "") + " hash " + fullHash + " (short " + hashPrefix + ")");
 
     header.appendChild(title);
     header.appendChild(meta);
@@ -557,7 +573,8 @@
 
     addRow("Plan ID & hash", (dd) => {
       const code = document.createElement("code");
-      code.textContent = String(plan.planId || "") + " (" + hashPrefix + ")";
+      code.textContent = String(plan.planId || "") + " (" + fullHash + ")";
+      code.title = "Short hash: " + hashPrefix;
       dd.appendChild(code);
     });
 
@@ -568,26 +585,30 @@
     verifyNote.textContent =
       "Before approving in GitHub, check that the approval run displays plan ID " +
       String(plan.planId || "") +
-      " and hash prefix " +
+      " and hash " +
+      fullHash +
+      " (prefix " +
       hashPrefix +
-      ". AVD Assistant never approves changes inside the app.";
+      "). AVD Assistant never approves changes inside the app.";
     card.appendChild(verifyNote);
 
-    const approveUrl = String(plan.approveUrl || "https://github.com/avd-ops/avd-swarm/actions");
-    let hostLabel = "github.com";
-    try {
-      hostLabel = new URL(approveUrl).host;
-    } catch (_err) {
-      hostLabel = "github.com";
-    }
+    const approveUrl = safeApprovalHref(String(plan.approveUrl || ""));
+    if (approveUrl) {
+      let hostLabel = "github.com";
+      try {
+        hostLabel = new URL(approveUrl, "https://avd-ops.app").host;
+      } catch (_err) {
+        hostLabel = "github.com";
+      }
 
-    const link = document.createElement("a");
-    link.className = "plan-github-link";
-    link.href = approveUrl;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.textContent = "Review and approve in GitHub (" + hostLabel + ") ↗";
-    card.appendChild(link);
+      const link = document.createElement("a");
+      link.className = "plan-github-link";
+      link.href = approveUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer nofollow";
+      link.textContent = "Review and approve in GitHub (" + hostLabel + ") ↗";
+      card.appendChild(link);
+    }
 
     return card;
   }
@@ -845,22 +866,18 @@
         learnBox.appendChild(eyebrow);
         const ul = document.createElement("ul");
         for (const item of turn.learnLinks) {
+          const href = safeLearnHref(String(item.url || ""));
+          if (!href) continue;
           const li = document.createElement("li");
           const a = document.createElement("a");
-          a.href = String(item.url || "https://learn.microsoft.com/");
+          a.href = href;
           // Teaching links open in system browser so standalone PWA isn't trapped (docs/buddy-app.md section 3).
           a.target = "_blank";
-          a.rel = "noopener noreferrer";
-          a.textContent = String(item.title || item.url);
-          let host = "learn.microsoft.com";
-          try {
-            host = new URL(a.href).host;
-          } catch (_err) {
-            host = "learn.microsoft.com";
-          }
+          a.rel = "noopener noreferrer nofollow";
+          a.textContent = String(item.title || href);
           const hostSpan = document.createElement("span");
           hostSpan.className = "learn-link-host";
-          hostSpan.textContent = " (" + host + " ↗)";
+          hostSpan.textContent = " (learn.microsoft.com ↗)";
           li.appendChild(a);
           li.appendChild(hostSpan);
           ul.appendChild(li);
@@ -1057,7 +1074,7 @@
     updateVoiceUI();
 
     const spent = Number(state.status.tokenSpendUsd || 0);
-    const cap = Number(state.status.tokenCapUsd || 15);
+    const cap = Number(state.status.tokenCapUsd || 5.0);
     if (spendLine) {
       spendLine.textContent = "$" + spent.toFixed(2) + " of $" + cap.toFixed(2) + " daily cap";
     }

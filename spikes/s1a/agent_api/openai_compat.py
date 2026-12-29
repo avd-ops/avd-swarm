@@ -12,8 +12,45 @@ Stdlib only, so CI tests run without installing container-only packages.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
+
+DEFINITIVE_REFUSAL_STATUSES = frozenset({400, 401, 403, 404, 422, 429})
+_RETURNED_STATUS_RE = re.compile(r"\breturned\s+([1-5]\d{2})\b")
+_TRANSPORT_ERROR_MARKERS = (
+    "timeout",
+    "connecterror",
+    "readerror",
+    "writeerror",
+    "protocolerror",
+    "networkerror",
+    "transporterror",
+    "streamerror",
+    "apiconnectionerror",
+    "apitimeouterror",
+    "cancellederror",
+)
+_PRE_DISPATCH_ERROR_NAMES = frozenset({
+    "SpendRefused",
+    "PriceExpiredError",
+    "ShieldBlockedError",
+    "ShieldBudgetExhausted",
+    "PromptShieldBlocked",
+    "PreDispatchError",
+    "ValidationError",
+    "ValueError",
+    "TypeError",
+})
+
+
+class UpstreamHTTPError(RuntimeError):
+    """HTTP error raised by the upstream model client while preserving numeric status_code."""
+
+    def __init__(self, message: str, *, status_code: int, code: str = "") -> None:
+        super().__init__(message)
+        self.status_code = int(status_code)
+        self.code = code
 
 AZURE_OPENAI_SCOPE = "https://cognitiveservices.azure.com/.default"
 AZURE_OPENAI_API_VERSION = "2024-10-21"
@@ -56,14 +93,95 @@ class NormalizedResponse:
     provider: str = "azure-openai"
 
 
-def candidate_models_for(requested_model: str, ladder: tuple[str, ...] = AZURE_OPENAI_LADDER) -> list[str]:
-    """Returns the ordered fallback list starting with `requested_model` if it is an Azure OpenAI model,
-    followed by the remaining models in `ladder` without duplicates."""
-    ordered: list[str] = []
-    if requested_model in ladder:
-        ordered.append(requested_model)
+def is_definitive_refusal(exc: BaseException) -> bool:
+    """Classify whether an exception proves the upstream model did NOT execute/bill the request.
+
+    Returns True (safe to release reservation) for pre-dispatch validation errors, Prompt Shields
+    blocks, and HTTP 400/401/403/404/422/429.
+    Returns False (hold worst-case reservation) for HTTP 408, timeouts, connection resets,
+    truncated streams, HTTP 5xx, JSON decode errors after dispatch, and unknown runtime errors.
+    """
+    if isinstance(exc, json.JSONDecodeError):
+        return False
+
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status in DEFINITIVE_REFUSAL_STATUSES
+
+    response = getattr(exc, "response", None)
+    if response is not None:
+        resp_status = getattr(response, "status_code", None)
+        if isinstance(resp_status, int) and not isinstance(resp_status, bool):
+            return resp_status in DEFINITIVE_REFUSAL_STATUSES
+
+    status_attr = getattr(exc, "status", None)
+    if isinstance(status_attr, int) and not isinstance(status_attr, bool):
+        return status_attr in DEFINITIVE_REFUSAL_STATUSES
+
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return False
+
+    mro_names = [cls.__name__.lower() for cls in type(exc).__mro__]
+    if any(marker in name for name in mro_names for marker in _TRANSPORT_ERROR_MARKERS):
+        return False
+
+    if getattr(exc, "pre_dispatch", False) is True and getattr(exc, "dispatched", False) is not True:
+        return True
+
+    if getattr(exc, "dispatched", False) is not True:
+        for cls in type(exc).__mro__:
+            if cls.__name__ in _PRE_DISPATCH_ERROR_NAMES:
+                return True
+
+    match = _RETURNED_STATUS_RE.search(str(exc))
+    if match:
+        parsed_status = int(match.group(1))
+        return parsed_status in DEFINITIVE_REFUSAL_STATUSES
+
+    return False
+
+
+def candidate_models_for(
+    requested_model: str,
+    ladder: tuple[str, ...] = AZURE_OPENAI_LADDER,
+    *,
+    price_book: Any = None,
+    provider: str = "azure-openai",
+    prompt_tokens: int = 0,
+) -> list[str]:
+    """Returns the ordered fallback list starting with `requested_model`.
+
+    When `price_book` is supplied, validates that `requested_model` exists and is fresh (failing
+    closed via SpendRefused / PriceExpiredError if missing or expired) and includes a fallback
+    candidate ONLY when `price_book.is_non_upward_fallback(...)` is True across all 4 pricing
+    fields (`input`, `output`, `cacheWrite`, `longContext`).
+    """
+    if price_book is None:
+        ordered: list[str] = []
+        if requested_model in ladder:
+            ordered.append(requested_model)
+        for candidate in ladder:
+            if candidate not in ordered:
+                ordered.append(candidate)
+        return ordered
+
+    # Fail closed if primary is missing or expired (SpendRefused / PriceExpiredError).
+    try:
+        price_book.row(provider, requested_model, prompt_tokens)
+    except Exception as exc:
+        from avd_gateway.prices import SpendRefused
+
+        if isinstance(exc, SpendRefused):
+            raise
+        raise SpendRefused(f"Primary model {provider}/{requested_model} failed price check: {exc}") from exc
+
+    ordered = [requested_model]
     for candidate in ladder:
-        if candidate not in ordered:
+        if candidate in ordered:
+            continue
+        if not price_book.has(provider, candidate):
+            continue
+        if price_book.is_non_upward_fallback(provider, requested_model, provider, candidate, prompt_tokens):
             ordered.append(candidate)
     return ordered
 

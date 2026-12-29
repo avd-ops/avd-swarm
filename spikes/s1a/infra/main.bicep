@@ -21,7 +21,19 @@ param runId string
 
 @description('foundry: Claude in Foundry and hosted agents. azure-openai: keyless Foundry OpenAI models (gpt-4.1-nano / gpt-4.1-mini / gpt-4o-mini) from a Container App. anthropic: Anthropic\'s API from a Container App.')
 @allowed(['foundry', 'azure-openai', 'anthropic'])
-param provider string = 'foundry'
+param provider string = 'azure-openai'
+
+@description('Default Azure OpenAI / model deployment name passed to agent_api.')
+param agentModel string = 'gpt-4.1-nano'
+
+@description('Expose ca-avdswarm-agents ingress externally. Keep false so agents are reachable only over internal Container Apps environment ingress.')
+param agentsExternalIngress bool = false
+
+@description('Expose the spike Azure MCP Server ingress externally. Keep false so MCP is reachable only over internal Container Apps environment ingress.')
+param mcpExternalIngress bool = false
+
+@description('Deploy Log Analytics workspace and host pool diagnostic settings for KQL runbook reads. Disabled by default to avoid ingestion charges.')
+param enableKqlLogs bool = false
 
 @description('Short unique suffix for globally unique names.')
 param suffix string = take(uniqueString(resourceGroup().id, runId), 6)
@@ -33,6 +45,16 @@ var tags = {
 var desktopVirtualizationReaderRoleId = '49a72310-ab8d-41df-bbb0-79b649203868'
 var cognitiveServicesUserRoleId = 'a97b65f3-24c7-4388-baec-2e87135dc908'
 var cognitiveServicesOpenAiUserRoleId = '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
+var storageTableDataContributorRoleId = '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
+var readerRoleId = 'acdd72a7-3385-48ef-bd42-f606fba81ae7'
+var stateTableNames = [
+  'ledger'
+  'reservations'
+  'f0budget'
+  'nonces'
+  'jobs'
+  'state'
+]
 var useContainerAppAgents = provider == 'anthropic' || provider == 'azure-openai'
 var deployFoundryAccount = provider == 'foundry' || provider == 'azure-openai'
 
@@ -61,8 +83,8 @@ resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = if
   properties: {}
 }
 
-// ---------- Logs (Container Apps and MCP server) ----------
-resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
+// ---------- Logs (Container Apps and MCP server, gated on enableKqlLogs) ----------
+resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = if (enableKqlLogs) {
   name: 'log-avdswarm-spike-${suffix}'
   location: location
   tags: tags
@@ -85,11 +107,11 @@ resource mcpEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' = {
   tags: tags
   properties: {
     appLogsConfiguration: {
-      destination: 'log-analytics'
-      logAnalyticsConfiguration: {
-        customerId: logs.properties.customerId
-        sharedKey: logs.listKeys().primarySharedKey
-      }
+      destination: enableKqlLogs ? 'log-analytics' : 'none'
+      logAnalyticsConfiguration: enableKqlLogs ? {
+        customerId: logs!.properties.customerId
+        sharedKey: logs!.listKeys().primarySharedKey
+      } : null
     }
   }
 }
@@ -104,7 +126,7 @@ resource mcpServer 'Microsoft.App/containerApps@2024-03-01' = {
     configuration: {
       activeRevisionsMode: 'Single'
       ingress: {
-        external: true
+        external: mcpExternalIngress
         targetPort: 8080
         allowInsecure: false
         transport: 'http'
@@ -170,13 +192,13 @@ resource hostPool 'Microsoft.DesktopVirtualization/hostPools@2024-04-03' = {
   }
 }
 
-// The host pool's logs go to the spike's workspace, so the runbook's KQL reads have tables to query. With no
-// session hosts nothing reports, and the workspace's daily cap bounds ingestion anyway.
-resource hostPoolLogs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+// The host pool's logs go to the spike's workspace when enableKqlLogs is true, so the runbook's KQL reads have tables to query.
+// With no session hosts nothing reports, and the workspace's daily cap bounds ingestion anyway.
+resource hostPoolLogs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (enableKqlLogs) {
   name: 'to-spike-logs'
   scope: hostPool
   properties: {
-    workspaceId: logs.id
+    workspaceId: logs!.id
     logs: [for category in ['Connection', 'Error', 'AgentHealthStatus']: { category: category, enabled: true }]
   }
 }
@@ -210,11 +232,19 @@ param operatorObjectId string = ''
 @description('anthropic/azure-openai only: optional object ID (principalId) of avd-buddy\'s user-assigned managed identity allowed to call /ask, /ask/{id}, /stop and /runbook/findings.')
 param buddyCallerObjectId string = ''
 
-@description('anthropic only: the repository (owner/name) the agents app runs from.')
+@description('Deprecated: retained for Start-Spike.ps1 parameter compatibility. Production agents use digest-pinned agentsImage instead of runtime tarball downloads.')
 param repo string = 'avd-ops/avd-swarm'
 
-@description('anthropic only: the pushed commit the agents app runs (its tarball: agent_api, the gateway, the runner, runbooks, the KQL catalog, model prices).')
+@description('Deprecated: retained for Start-Spike.ps1 parameter compatibility. Production agents use digest-pinned agentsImage instead of runtime tarball downloads.')
 param repoCommit string = ''
+
+@description('Digest-pinned GHCR container image for agentsApp. Placeholder zero digest MUST be pinned to a real published image @sha256 digest before deploy.')
+@minLength(1)
+param agentsImage string = 'ghcr.io/avd-ops/avd-swarm-agents@sha256:0000000000000000000000000000000000000000000000000000000000000000'
+
+@description('Internal HMAC signing key shared with avd-buddy via direct ACA secretRef (never hardcoded, never Key Vault). Leave empty to omit secretRef during offline compilation.')
+@secure()
+param internalSigningKey string = ''
 
 @description('anthropic only: the second-brain repository (owner/name) bundled for the in-process deterministic Concierge when brainCommit is set.')
 param brainRepo string = 'avd-ops/avd-second-brain'
@@ -225,20 +255,34 @@ param brainCommit string = ''
 @description('anthropic only: scale agentsApp to zero when idle (minReplicas: 0) for the <$1/month standing sandbox RAG mode.')
 param scaleToZero bool = true
 
-@description('anthropic only: the run\'s cap on Claude spend in USD, metered from each response before the next call (gateway/avd_gateway/meter.py).')
-param tokenSpendCapUsd string = '15'
+@description('The run\'s cap on model spend in USD, metered from each response before the next call (gateway/avd_gateway/meter.py).')
+param tokenSpendCapUsd string = '5.00'
 
 @description('anthropic only: client ID of the app registration Entra issues Claude API tokens for (workload identity federation, Start-Spike.ps1 creates it).')
 param claudeAudienceAppId string = ''
 
-@description('anthropic only: scan the question and every tool result with Prompt Shields (gateway/avd_gateway/shield.py, red team R26). Off by default; the free tier allows one Content Safety F0 resource per subscription.')
-param promptShields bool = false
+@description('Scan the question and every tool result with Prompt Shields (gateway/avd_gateway/shield.py, red team R26). On by default; the free tier allows one Content Safety F0 resource per subscription (5 RPS throttle, zero overage).')
+param promptShields bool = true
 
-@description('anthropic only: observe counts hits and passes text through; enforce withholds flagged documents.')
+@description('observe counts hits and passes text through; enforce withholds flagged documents.')
 @allowed(['observe', 'enforce'])
-param promptShieldsMode string = 'observe'
+param promptShieldsMode string = 'enforce'
+
+@description('Monthly Azure resource group budget cap in USD for the S1a spike (above combined TOKEN_SPEND_CAP_USD and ACA worst case).')
+param monthlyBudgetUsd int = 50
+
+@description('Optional email address for S1a resource group budget notifications (forecasted80, actual80, actual100). Leave empty when using action groups only.')
+param budgetAlertEmail string = ''
+
+@description('Optional owner-provisioned out-of-band Action Group resource IDs invoked on actual100 for automated halt.')
+param budgetActionGroupIds array = []
+
+@description('Start date (YYYY-MM-01) for the monthly budget resource.')
+param budgetStartDate string = utcNow('yyyy-MM-01')
 
 var scanOn = promptShields
+var wireSigningKey = useContainerAppAgents && !empty(internalSigningKey)
+var hasBudgetNotification = !empty(budgetAlertEmail) || !empty(budgetActionGroupIds)
 
 // Two jobs, both without a secret: the blueprint's federated credential (FIC subject), and the identity
 // that calls Azure OpenAI (Cognitive Services OpenAI User) or Anthropic's workload identity federation rule (oid).
@@ -247,6 +291,72 @@ resource agentsIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-0
   location: location
   tags: tags
 }
+
+// Authoritative kill-switch RG tag reads (avd-swarm-switch) require read-only Reader at RG scope.
+resource agentsRgReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (useContainerAppAgents) {
+  name: guid(resourceGroup().id, agentsIdentity.id, readerRoleId)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', readerRoleId)
+    principalId: agentsIdentity!.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// Durable hosted state & ledger storage (StorageV2, Standard_LRS, Entra-only, no public network access).
+// Note: live Container Apps without VNet integration require a private endpoint or explicit network decision before connecting.
+resource stateStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = if (useContainerAppAgents) {
+  name: 'stswarm${suffix}'
+  location: location
+  tags: tags
+  kind: 'StorageV2'
+  sku: { name: 'Standard_LRS' }
+  properties: {
+    minimumTlsVersion: 'TLS1_2'
+    allowBlobPublicAccess: false
+    allowSharedKeyAccess: false
+    supportsHttpsTrafficOnly: true
+    publicNetworkAccess: 'Disabled'
+    networkAcls: {
+      defaultAction: 'Deny'
+      bypass: 'AzureServices'
+    }
+  }
+}
+
+resource stateBlobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = if (useContainerAppAgents) {
+  parent: stateStorage
+  name: 'default'
+  properties: {
+    isVersioningEnabled: false
+    deleteRetentionPolicy: {
+      enabled: false
+    }
+    containerDeleteRetentionPolicy: {
+      enabled: false
+    }
+  }
+}
+
+resource stateTableService 'Microsoft.Storage/storageAccounts/tableServices@2023-05-01' = if (useContainerAppAgents) {
+  parent: stateStorage
+  name: 'default'
+}
+
+resource stateTables 'Microsoft.Storage/storageAccounts/tableServices/tables@2023-05-01' = [for tableName in stateTableNames: if (useContainerAppAgents) {
+  parent: stateTableService
+  name: tableName
+}]
+
+// Table-scoped Storage Table Data Contributor on each explicit table (never account-wide).
+resource agentsTableContributor 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (tableName, i) in stateTableNames: if (useContainerAppAgents) {
+  name: guid(stateTables[i].id, agentsIdentity.id, storageTableDataContributorRoleId)
+  scope: stateTables[i]
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageTableDataContributorRoleId)
+    principalId: agentsIdentity!.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}]
 
 resource agentsFoundryOpenAiUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (provider == 'azure-openai') {
   name: guid(foundry.id, agentsIdentity.id, cognitiveServicesOpenAiUserRoleId)
@@ -262,8 +372,8 @@ resource agentsApp 'Microsoft.App/containerApps@2024-03-01' = if (useContainerAp
   name: 'ca-avdswarm-agents-${suffix}'
   location: location
   tags: tags
-  // The scan's and Foundry's role assignments exist before the app starts (they can still take minutes to apply; scan errors are counted).
-  dependsOn: [contentSafetyUser, agentsFoundryOpenAiUser]
+  // The scan's, Foundry's, RG Reader, and table-scoped role assignments exist before the app starts (propagation can still take minutes).
+  dependsOn: [contentSafetyUser, agentsFoundryOpenAiUser, agentsRgReader, agentsTableContributor]
   identity: {
     type: 'UserAssigned'
     userAssignedIdentities: { '${agentsIdentity.id}': {} }
@@ -272,8 +382,14 @@ resource agentsApp 'Microsoft.App/containerApps@2024-03-01' = if (useContainerAp
     managedEnvironmentId: mcpEnvironment.id
     configuration: {
       activeRevisionsMode: 'Single'
+      secrets: wireSigningKey ? [
+        {
+          name: 'internal-signing-key'
+          value: internalSigningKey
+        }
+      ] : []
       ingress: {
-        external: true
+        external: agentsExternalIngress
         targetPort: 8080
         allowInsecure: false
         transport: 'http'
@@ -283,18 +399,18 @@ resource agentsApp 'Microsoft.App/containerApps@2024-03-01' = if (useContainerAp
       containers: [
         {
           name: 'agents'
-          image: 'docker.io/library/python:3.13-slim'
-          command: ['sh', '-c']
-          // No image build: fetch the pushed commit's tarball (agent_api, the gateway's meter and Prompt Shields scan, the runner,
-          // the runbooks and KQL catalog the runbook endpoint loads, the pinned model prices), optionally unpack avd-second-brain for
-          // the in-process deterministic Concierge, install the pinned requirements, and run it.
-          args: [
-            'python -c "import io, os, tarfile, urllib.request as u; tarfile.open(fileobj=io.BytesIO(u.urlopen(\'https://codeload.github.com/${repo}/tar.gz/${repoCommit}\').read())).extractall(\'/tmp/src\', filter=\'data\'); bc = os.environ.get(\'BRAIN_COMMIT\', \'\'); bc and tarfile.open(fileobj=io.BytesIO(u.urlopen(f\'https://codeload.github.com/${brainRepo}/tar.gz/{bc}\').read())).extractall(\'/tmp/brain-src\', filter=\'data\')" && if [ -d /tmp/brain-src ]; then mv /tmp/brain-src/* /tmp/brain; fi && cd /tmp/src/* && pip install --no-cache-dir -q -r spikes/s1a/agent_api/requirements.txt && MODEL_PRICES_FILE=governance/model-prices.yml PYTHONPATH=gateway:runner:scripts:spikes/s1a/agent_api:/tmp/brain/concierge exec python spikes/s1a/agent_api/main.py'
-          ]
+          image: agentsImage
           resources: { cpu: json('0.5'), memory: '1Gi' }
-          env: [
+          env: concat([
+            { name: 'AVD_HOSTED', value: '1' }
             { name: 'MODEL_PROVIDER', value: provider == 'azure-openai' ? 'azure-openai' : 'anthropic' }
+            { name: 'AGENT_MODEL', value: agentModel }
             { name: 'AZURE_OPENAI_ENDPOINT', value: provider == 'azure-openai' ? 'https://${foundry!.properties.customSubDomainName}.openai.azure.com' : '' }
+            { name: 'LEDGER_TABLE_ENDPOINT', value: useContainerAppAgents ? 'https://${stateStorage!.name}.table.${environment().suffixes.storage}' : '' }
+            { name: 'LEDGER_TABLE_NAME', value: 'ledger' }
+            { name: 'RESERVATIONS_TABLE_NAME', value: 'reservations' }
+            { name: 'F0_TABLE_NAME', value: 'f0budget' }
+            { name: 'NONCE_TABLE_NAME', value: 'nonces' }
             { name: 'CLAUDE_AUDIENCE_APP_ID', value: claudeAudienceAppId }
             // Anthropic federation IDs (organization, service account, rule, workspace): not secrets, set by Invoke-Spike.ps1 once the rule exists
             { name: 'AZURE_TENANT_ID', value: tenant().tenantId }
@@ -315,13 +431,18 @@ resource agentsApp 'Microsoft.App/containerApps@2024-03-01' = if (useContainerAp
             { name: 'SCOPE_SUBSCRIPTION', value: subscription().subscriptionId }
             { name: 'SCOPE_RESOURCEGROUP', value: resourceGroup().name }
             { name: 'SCOPE_HOSTPOOLID', value: hostPool.id }
-            { name: 'SCOPE_WORKSPACEID', value: logs.id }
-            { name: 'LOG_WORKSPACE_ID', value: logs.properties.customerId }
+            { name: 'SCOPE_WORKSPACEID', value: enableKqlLogs ? logs!.id : '' }
+            { name: 'LOG_WORKSPACE_ID', value: enableKqlLogs ? logs!.properties.customerId : '' }
             { name: 'RUNBOOK_IDENTITY_APP_ID', value: '' }
             { name: 'RUNBOOK_CALLERS', value: '' }
+            { name: 'BRAIN_REPO', value: brainRepo }
             { name: 'BRAIN_COMMIT', value: brainCommit }
             { name: 'CONCIERGE_BRAIN_ROOT', value: empty(brainCommit) ? '' : '/tmp/brain' }
-          ]
+            { name: 'SOURCE_REPO', value: repo }
+            { name: 'SOURCE_COMMIT', value: repoCommit }
+          ], wireSigningKey ? [
+            { name: 'AVD_INTERNAL_SIGNING_KEY', secretRef: 'internal-signing-key' }
+          ] : [])
         }
       ]
       // One replica that stays up for the S1a spike run (minReplicas: 1), or scales to zero (scaleToZero: true) for the <$1/month standing sandbox RAG mode.
@@ -333,7 +454,52 @@ resource agentsApp 'Microsoft.App/containerApps@2024-03-01' = if (useContainerAp
   }
 }
 
-// ---------- Prompt Shields for the Container App path (red team R26), off by default ----------
+// ---------- Budget alert (fail-closed notice) ----------
+// Fail-closed metadata: omitting both budgetAlertEmail and budgetActionGroupIds skips budget provisioning.
+// Operators MUST supply owner-provisioned out-of-band auto-halt budgetActionGroupIds before unattended hosted operation.
+resource s1aBudget 'Microsoft.Consumption/budgets@2023-11-01' = if (hasBudgetNotification) {
+  name: 'budget-avdswarm-s1a-${suffix}'
+  properties: {
+    category: 'Cost'
+    amount: monthlyBudgetUsd
+    timeGrain: 'Monthly'
+    timePeriod: {
+      startDate: budgetStartDate
+    }
+    notifications: {
+      forecasted80: {
+        enabled: !empty(budgetAlertEmail)
+        operator: 'GreaterThan'
+        threshold: 80
+        contactEmails: empty(budgetAlertEmail) ? [] : [
+          budgetAlertEmail
+        ]
+        thresholdType: 'Forecasted'
+      }
+      actual80: {
+        enabled: !empty(budgetAlertEmail)
+        operator: 'GreaterThan'
+        threshold: 80
+        contactEmails: empty(budgetAlertEmail) ? [] : [
+          budgetAlertEmail
+        ]
+        thresholdType: 'Actual'
+      }
+      actual100: {
+        enabled: true
+        operator: 'GreaterThan'
+        threshold: 100
+        contactEmails: empty(budgetAlertEmail) ? [] : [
+          budgetAlertEmail
+        ]
+        contactGroups: budgetActionGroupIds
+        thresholdType: 'Actual'
+      }
+    }
+  }
+}
+
+// ---------- Prompt Shields for the Container App path (red team R26), on by default ----------
 // Foundry's hosted-agent guardrails never see calls from the Container App, so the agent service scans untrusted text itself.
 // Entra only: local auth is disabled, so no key exists, and the agents' identity calls it with its own token.
 resource contentSafety 'Microsoft.CognitiveServices/accounts@2025-06-01' = if (scanOn) {
@@ -371,5 +537,7 @@ output agentsAppName string = useContainerAppAgents ? agentsApp!.name : ''
 output agentsIdentityPrincipalId string = useContainerAppAgents ? agentsIdentity!.properties.principalId : ''
 output mcpUrl string = 'https://${mcpServer.properties.configuration.ingress.fqdn}'
 output mcpAppId string = mcpAppId
-output logWorkspaceId string = logs.id
+output logWorkspaceId string = enableKqlLogs ? logs!.id : ''
+output ledgerTableEndpoint string = useContainerAppAgents ? 'https://${stateStorage!.name}.table.${environment().suffixes.storage}' : ''
+output stateStorageAccountName string = useContainerAppAgents ? stateStorage!.name : ''
 output promptShields string = scanOn ? promptShieldsMode : 'off'

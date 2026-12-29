@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -221,24 +222,86 @@ def resolve_compute_tier(
     has_server_plan: bool = False,
     has_fts_hit: bool = False,
     deep_confirm: bool = False,
+    provider: str = "anthropic",
 ) -> tuple[str, dict[str, Any]]:
     """Resolve server-pinned compute tier (`fast` vs `deep`) per ADR 0073 §3.1.
 
     Untrusted keywords, chips, artifact hints, and deprecated `mode` aliases always default to `fast`.
     `deep` requires explicit operator opt-in (`deep_confirm`) or server-verified context.
+    Raises `ValueError` (fail closed) on unknown or unpriced providers.
     """
     tiers = prices_cfg.get("compute_tiers") or {}
-    fast_cfg = dict(tiers.get("fast") or {"provider": "anthropic", "model_id": "claude-haiku-5-5", "effort": "low", "max_tokens": 400, "daily_cap_usd": 1.40, "prompt_caching": False})
-    deep_cfg = dict(tiers.get("deep") or {"provider": "anthropic", "model_id": "claude-sonnet-5-5", "effort": "medium", "max_tokens": 1000, "daily_cap_usd": 1.00, "prompt_caching": False})
+    fast_cfg = dict(
+        tiers.get("fast")
+        or {
+            "provider": "anthropic",
+            "model_id": "claude-haiku-5-5",
+            "effort": "low",
+            "max_tokens": 400,
+            "daily_cap_usd": 1.40,
+            "prompt_caching": False,
+        }
+    )
+    deep_cfg = dict(
+        tiers.get("deep")
+        or {
+            "provider": "anthropic",
+            "model_id": "claude-sonnet-5-5",
+            "effort": "medium",
+            "max_tokens": 1000,
+            "daily_cap_usd": 1.00,
+            "prompt_caching": False,
+        }
+    )
 
     verified_deep = (
         bool(deep_confirm)
         or (stance == "challenge" and bool(has_server_plan))
         or (stance == "explain" and bool(has_fts_hit))
     )
-    if verified_deep and stance_source not in ("rollback-default",):
-        return "deep", deep_cfg
-    return "fast", fast_cfg
+    tier_name = "deep" if (verified_deep and stance_source not in ("rollback-default",)) else "fast"
+    tier_cfg = dict(deep_cfg if tier_name == "deep" else fast_cfg)
+
+    prov = str(provider or "").strip().lower()
+    if not prov:
+        raise ValueError(f"Empty provider for compute tier {tier_name!r}")
+
+    providers_map = tier_cfg.get("providers")
+    price_providers = prices_cfg.get("providers")
+    if isinstance(providers_map, dict):
+        prov_entry = providers_map.get(prov)
+        if isinstance(prov_entry, str):
+            model_id = prov_entry.strip()
+            extra: dict[str, Any] = {"model_id": model_id}
+        elif isinstance(prov_entry, dict):
+            model_id = str(prov_entry.get("model_id") or "").strip()
+            extra = dict(prov_entry)
+        else:
+            raise ValueError(f"Unknown or unpriced provider {provider!r} for compute tier {tier_name!r}")
+        if not model_id:
+            raise ValueError(f"Missing model_id for provider {provider!r} in compute tier {tier_name!r}")
+        if isinstance(price_providers, dict):
+            pp = price_providers.get(prov)
+            models = pp.get("models") if isinstance(pp, dict) else None
+            if not isinstance(models, dict) or model_id not in models:
+                raise ValueError(f"Unpriced model {model_id!r} for provider {provider!r}")
+        resolved = {k: v for k, v in tier_cfg.items() if k != "providers"}
+        resolved.update(extra)
+        resolved["provider"] = prov
+        resolved["model_id"] = model_id
+        return tier_name, resolved
+
+    legacy_provider = str(tier_cfg.get("provider") or "anthropic").strip().lower()
+    if prov != legacy_provider:
+        raise ValueError(f"Unknown or unpriced provider {provider!r} for compute tier {tier_name!r}")
+    model_id = str(tier_cfg.get("model_id") or "").strip()
+    if isinstance(price_providers, dict) and model_id:
+        pp = price_providers.get(prov)
+        models = pp.get("models") if isinstance(pp, dict) else None
+        if not isinstance(models, dict) or model_id not in models:
+            raise ValueError(f"Unpriced model {model_id!r} for provider {provider!r}")
+    tier_cfg["provider"] = prov
+    return tier_name, tier_cfg
 
 
 def classify_scope(
@@ -462,7 +525,8 @@ def audit_plan_static(plan: dict[str, Any] | None) -> dict[str, Any]:
     if failed_gates:
         risks.append(f"Gate check(s) did not pass: {', '.join(failed_gates)}.")
 
-    assumptions.append(f"Plan hash {str(plan.get('planHash', ''))[:12]} matches the GitHub approve run.")
+    plan_hash = str(plan.get("planHash", "")).strip()
+    assumptions.append(f"Plan hash {plan_hash} matches the GitHub approve run.")
     questions.append("Have active user sessions on target hosts been verified right before approval?")
 
     footer = (
@@ -507,19 +571,93 @@ def resolve_mode_model_config(mode: str, prices_cfg: dict[str, Any]) -> dict[str
     return dict(cfg) if isinstance(cfg, dict) else None
 
 
+_CTRL_BIDI_ZW_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*")
+_BEARER_RE = re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]+", re.I)
+_ACCOUNT_KEY_RE = re.compile(r"\bAccountKey\s*=\s*[^;\s\"'`]+", re.I)
+_CONN_STR_RE = re.compile(r"\bDefaultEndpointsProtocol\s*=\s*[^\s\"'`]+", re.I)
+_SAS_PARAM_RE = re.compile(r"(?:[?&]|\b)(?:sig|sv|se|sp|sr|st|ss|srt|spr)=[^&\s\"'`]+", re.I)
+_API_KEY_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{16})\b")
+_SUB_PATH_RE = re.compile(r"/subscriptions/[^\s\"'`]+", re.I)
+_UNC_PATH_RE = re.compile(r"\\\\[A-Za-z0-9._-]+\\[^\s\"'`]*")
 _GUID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
-_IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b")
+_IPV6_RE = re.compile(
+    r"(?<![A-Za-z0-9:])(?:"
+    r"(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}"
+    r"|(?:[0-9a-f]{1,4}:){1,7}:"
+    r"|(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}"
+    r"|(?:[0-9a-f]{1,4}:){1,5}(?::[0-9a-f]{1,4}){1,2}"
+    r"|(?:[0-9a-f]{1,4}:){1,4}(?::[0-9a-f]{1,4}){1,3}"
+    r"|(?:[0-9a-f]{1,4}:){1,3}(?::[0-9a-f]{1,4}){1,4}"
+    r"|(?:[0-9a-f]{1,4}:){1,2}(?::[0-9a-f]{1,4}){1,5}"
+    r"|[0-9a-f]{1,4}:(?:(?::[0-9a-f]{1,4}){1,6})"
+    r"|:(?:(?::[0-9a-f]{1,4}){1,7}|:)"
+    r")(?:/\d{1,3})?(?![A-Za-z0-9:])",
+    re.I,
+)
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_PLACEHOLDER_RE = re.compile(r"<[a-z]+-\d+>", re.I)
+_PRIVATE_DOMAIN_RE = re.compile(
+    r"\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:onmicrosoft\.com|internal|local|corp|lan|home\.arpa|"
+    r"core\.windows\.net|azurewebsites\.net|database\.windows\.net|vault\.azure\.net)\b",
+    re.I,
+)
+_ESTATE_PREFIX_RE = re.compile(r"\b(?:hp|sh|rg|vnet|snet|kv|st)-[A-Za-z0-9_-]+\b", re.I)
+_PLACEHOLDER_RE = re.compile(r"<[a-z][a-z0-9_-]*>", re.I)
+MAX_LEARN_QUERY_CHARS = 240
+
+
+def _ts_redact(text: str) -> str:
+    try:
+        from buddy import transcript_store as _ts
+    except ImportError:
+        import transcript_store as _ts  # type: ignore[no-redef]
+    return _ts.redact_text(text)
 
 
 def redact_query_for_learn(query: str) -> str:
-    """Strip GUIDs, IPv4s, emails, and redaction placeholders before calling Microsoft Learn."""
-    text = _GUID_RE.sub(" ", str(query or ""))
+    """Normalize, strip control/bidi chars, secrets, GUIDs, IPs, paths, emails, domains, and estate names."""
+    text = unicodedata.normalize("NFKC", str(query or ""))
+    text = _CTRL_BIDI_ZW_RE.sub(" ", text)
+    text = _CONN_STR_RE.sub(" ", text)
+    text = _ACCOUNT_KEY_RE.sub(" ", text)
+    text = _BEARER_RE.sub(" ", text)
+    text = _JWT_RE.sub(" ", text)
+    text = _SAS_PARAM_RE.sub(" ", text)
+    text = _API_KEY_RE.sub(" ", text)
+    text = _SUB_PATH_RE.sub(" ", text)
+    text = _UNC_PATH_RE.sub(" ", text)
+    text = _ts_redact(text)
+    text = _GUID_RE.sub(" ", text)
+    text = _IPV6_RE.sub(" ", text)
     text = _IPV4_RE.sub(" ", text)
     text = _EMAIL_RE.sub(" ", text)
+    text = _PRIVATE_DOMAIN_RE.sub(" ", text)
+    text = _ESTATE_PREFIX_RE.sub(" ", text)
     text = _PLACEHOLDER_RE.sub(" ", text)
-    return re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", text).strip()[:MAX_LEARN_QUERY_CHARS].strip()
+
+
+def is_safe_learn_url(url: str) -> bool:
+    """Parse-first allowlist check for https://learn.microsoft.com links (no port/creds/ctrl/backslash)."""
+    if not isinstance(url, str) or not url:
+        return False
+    if "\\" in url or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        return False
+    if parsed.scheme != "https":
+        return False
+    if (parsed.hostname or "").lower() != "learn.microsoft.com":
+        return False
+    if port is not None or parsed.username is not None or parsed.password is not None:
+        return False
+    if ":" in parsed.netloc or "@" in parsed.netloc:
+        return False
+    return True
 
 
 def load_docs_from_sources(
@@ -792,7 +930,7 @@ def query_microsoft_learn(
             title = str(item.get("title") or "").strip()
             item_url = str(item.get("url") or "").strip()
             desc = re.sub(r"\s+", " ", str(item.get("description") or "")).strip()
-            if title and item_url:
+            if title and item_url and is_safe_learn_url(item_url):
                 hits.append({"title": title, "url": item_url, "description": desc})
         return hits
     except Exception:

@@ -1,6 +1,7 @@
 {
   "schemaVersion": "standing-cost-ledger/v1",
   "pricingDate": "2026-12-26",
+  "groupBPricingDate": "2026-12-28",
   "region": "centralus",
   "currency": "USD",
   "pricingSource": "azure-mcp/pricing_get",
@@ -283,5 +284,86 @@
     "tokenStoreEnabled": false,
     "unauthenticatedClientAction": "AllowAnonymous",
     "optionalBudgetNamePrefix": "budget-avdswarm-mcp-"
+  },
+  "groupBActiveScenarios": {
+    "description": "Separate active worst-case cost scenario block for ADR 0073 Group B hosted Stage 3 hardening. Keeps standing idle items[*].monthlyRecurringUsd == 0.0 and existing pricingTimestamp values intact.",
+    "pricingDate": "2026-12-28",
+    "tableStorageStandardLrs": {
+      "pricingSource": "azure-mcp/pricing_get",
+      "region": "centralus",
+      "pricingDate": "2026-12-28",
+      "meters": {
+        "lrsDataStoredPerGbMonth": 0.045,
+        "readOperationsPer10k": 0.00036,
+        "writeOperationsPer10k": 0.00036,
+        "batchWriteOperationsPer10k": 0.00036,
+        "listOperationsPer10k": 0.00036,
+        "scanOperationsPer10k": 0.00036,
+        "deleteOperationsPer10k": 0.00036
+      },
+      "tables": [
+        "ledger",
+        "reservations",
+        "f0budget",
+        "nonces",
+        "jobs",
+        "state"
+      ],
+      "activeOpsModel": {
+        "formula": "turns * tableOpsPerTurn * retryFactor",
+        "turns": 1000,
+        "tableOpsPerTurn": 14,
+        "retryFactor": 1.2,
+        "totalOperations": 16800,
+        "operationsCostUsd": 0.0006,
+        "storageGb": 1.0,
+        "storageCostUsd": 0.045,
+        "totalMonthlyUsd": 0.0456
+      }
+    },
+    "companionContainerApps": {
+      "apps": [
+        "ca-avdswarm-agents",
+        "ca-avdswarm-mcp-spike"
+      ],
+      "regions": [
+        "eastus2",
+        "centralus"
+      ],
+      "regionNote": "Primary Foundry/OpenAI spike deployments default to eastus2 while standing cost baseline pricing uses centralus; verify regional meters before multi-region deployment.",
+      "maxReplicas1CombinedFreeGrantWakesPerMonth": 342,
+      "maxReplicas2CombinedFreeGrantWakesPerMonth": 171,
+      "maxReplicas2BurstNote": "Increasing maxReplicas to 2 doubles peak burst draw and halves shared subscription grant wakes/month from 342 to 171.",
+      "scaleToZeroFalseNote": "scaleToZero: false (minReplicas: 1) removes cold starts during active runs but accrues continuous replica charges outside the shared free grant; do not leave unattended.",
+      "isolatedBuddyMonthlyCeilingUsd": 1.0,
+      "isolatedBuddyNote": "Isolated ca-avdswarm-buddy remains <= $1.00/mo post-grant worst case ($0.56/mo modeled in scannerNoiseModel.postGrantWorstCase)."
+    },
+    "contentSafetyF0": {
+      "sku": "F0",
+      "maxResourcesPerSubscription": 1,
+      "throttleRps": 5,
+      "freeTextRecordsPerMonth": 5000,
+      "overageUsd": 0.0,
+      "note": "Content Safety F0 allows 1 resource per subscription with a 5 RPS throttle, 5,000 free text records/month, and zero overage (fails closed with HTTP 429 rather than billing)."
+    },
+    "logAnalytics": {
+      "enableKqlLogsDefault": false,
+      "disabledMonthlyUsd": 0.0,
+      "enabledSku": "PerGB2018",
+      "billingAccountMonthlyFreeGrantGb": 5,
+      "dailyQuotaCapGb": 0.5,
+      "note": "enableKqlLogs=false deploys zero Log Analytics workspace or diagnostic settings ($0.00/mo). enableKqlLogs=true uses PerGB2018 billed after the billing account's shared 5 GB/mo free grant (not per subscription), capped by dailyQuotaGb=0.5."
+    },
+    "budgetAlerts": {
+      "s1aMonthlyBudgetUsd": 50,
+      "buddyMonthlyBudgetUsd": 1,
+      "mcpMonthlyBudgetUsd": 1,
+      "notifications": [
+        "forecasted80 (Forecasted, 80%, notify-only emails)",
+        "actual80 (Actual, 80%, notify-only emails)",
+        "actual100 (Actual, 100%, contactGroups auto-halt + emails)"
+      ],
+      "failClosedNote": "Budgets deploy only when budgetAlertEmail or budgetActionGroupIds is non-empty; owner must provision out-of-band auto-halt action groups before unattended hosted operation."
+    }
   }
 }

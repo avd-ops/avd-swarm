@@ -4,6 +4,7 @@
 
 import sys
 import unittest
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -11,7 +12,8 @@ sys.path.insert(0, str(ROOT / "gateway"))
 from avd_gateway import meter  # noqa: E402
 from avd_gateway.prices import PriceBook  # noqa: E402
 
-BOOK = PriceBook.load(ROOT / "governance/model-prices.yml")
+PRICE_DATE = date(2026, 12, 29)
+BOOK = PriceBook.load(ROOT / "governance/model-prices.yml", clock=lambda: PRICE_DATE)
 
 
 def new_meter(cap_usd):

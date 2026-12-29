@@ -39,16 +39,20 @@ param switchPosition string = 'run'
 @description('Monthly Azure resource group budget alert in USD (default $1).')
 param monthlyBudgetUsd int = 1
 
-@description('Optional email for the $1 resource group budget alert; leave empty to skip budget notification.')
+@description('Optional email for the $1 resource group budget alert; leave empty when using action groups only.')
 param budgetAlertEmail string = ''
 
-@description('Start date (YYYY-MM-01) for the monthly budget resource when budgetAlertEmail is set.')
-param budgetStartDate string = '2026-11-01'
+@description('Optional owner-provisioned out-of-band Action Group resource IDs invoked on actual100 for automated halt.')
+param budgetActionGroupIds array = []
+
+@description('Start date (YYYY-MM-01) for the monthly budget resource when budget notifications are configured.')
+param budgetStartDate string = utcNow('yyyy-MM-01')
 
 @description('Short unique suffix.')
 param suffix string = take(uniqueString(resourceGroup().id), 6)
 
 var openIdIssuer = '${environment().authentication.loginEndpoint}${tenantId}/v2.0'
+var hasBudgetNotification = !empty(budgetAlertEmail) || !empty(budgetActionGroupIds)
 
 // Zero Azure RBAC write roles and zero Plan Store write permissions.
 resource mcpIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
@@ -203,7 +207,8 @@ resource mcpAuth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = {
 // Optional RG budget alert named distinctly from budget-avdswarm-assistant-${suffix} so both
 // templates can deploy into the same resource group without colliding. Note: Consumption budgets
 // apply at resourceGroup scope, so when co-deployed with Buddy both track shared RG spend.
-resource mcpBudget 'Microsoft.Consumption/budgets@2023-11-01' = if (!empty(budgetAlertEmail)) {
+// Fail-closed metadata: omitting both budgetAlertEmail and budgetActionGroupIds skips budget provisioning.
+resource mcpBudget 'Microsoft.Consumption/budgets@2023-11-01' = if (hasBudgetNotification) {
   name: 'budget-avdswarm-mcp-${suffix}'
   properties: {
     category: 'Cost'
@@ -213,13 +218,32 @@ resource mcpBudget 'Microsoft.Consumption/budgets@2023-11-01' = if (!empty(budge
       startDate: budgetStartDate
     }
     notifications: {
-      actual80: {
-        enabled: true
+      forecasted80: {
+        enabled: !empty(budgetAlertEmail)
         operator: 'GreaterThan'
         threshold: 80
-        contactEmails: [
+        contactEmails: empty(budgetAlertEmail) ? [] : [
           budgetAlertEmail
         ]
+        thresholdType: 'Forecasted'
+      }
+      actual80: {
+        enabled: !empty(budgetAlertEmail)
+        operator: 'GreaterThan'
+        threshold: 80
+        contactEmails: empty(budgetAlertEmail) ? [] : [
+          budgetAlertEmail
+        ]
+        thresholdType: 'Actual'
+      }
+      actual100: {
+        enabled: true
+        operator: 'GreaterThan'
+        threshold: 100
+        contactEmails: empty(budgetAlertEmail) ? [] : [
+          budgetAlertEmail
+        ]
+        contactGroups: budgetActionGroupIds
         thresholdType: 'Actual'
       }
     }

@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import unittest
+import uuid
 from datetime import UTC, datetime, timedelta
 from http.server import HTTPServer
 from pathlib import Path
@@ -240,7 +241,8 @@ class BuddyPlanAndTripAuthTests(unittest.TestCase):
             json.dumps(
                 {
                     "claims": [
-                        {"typ": "oid", "val": "oid-1"},
+                        {"typ": "tid", "val": str(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/tid"))},
+                        {"typ": "oid", "val": str(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/oid-1"))},
                         {"typ": "preferred_username", "val": "operator@contoso.com"},
                         {"typ": "exp", "val": str(int(time.time()) + 1800)},
                     ]

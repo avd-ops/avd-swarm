@@ -13,6 +13,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import uuid
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -51,10 +52,11 @@ def _http_req(
         return err.code, {k.lower(): v for k, v in err.headers.items()}, err.read()
 
 
-def _make_principal_header(oid: str, name: str) -> str:
+def _make_principal_header(oid: str, name: str, tid: str | None = None) -> str:
     payload = {
         "auth_typ": "aad",
         "claims": [
+            {"typ": "tid", "val": tid or str(uuid.uuid4())},
             {"typ": "oid", "val": oid},
             {"typ": "preferred_username", "val": name},
             {"typ": "exp", "val": str(int(time.time()) + 1800)},
@@ -210,7 +212,7 @@ class BuddyMissionOverviewServerTests(unittest.TestCase):
             def do_GET(self) -> None:
                 if self.path == "/healthz":
                     test_case.healthz_calls += 1
-                    self._send(200, {"ok": True, "meter": {"spentUsd": 4.25, "capUsd": 15.0, "stopped": False}})
+                    self._send(200, {"ok": True, "meter": {"spentUsd": 4.25, "capUsd": 5.0, "stopped": False}})
                     return
                 if self.path.startswith("/ask/"):
                     if test_case.job_raise:
@@ -224,7 +226,7 @@ class BuddyMissionOverviewServerTests(unittest.TestCase):
                 length = int(self.headers.get("Content-Length", "0") or "0")
                 if length > 0:
                     self.rfile.read(length)
-                if self.path == "/ask":
+                if self.path in ("/ask", "/synthesize"):
                     self._send(202, {"id": "job-track2-01"})
                     return
                 self._send(404, {"error": "not-found"})
@@ -238,6 +240,7 @@ class BuddyMissionOverviewServerTests(unittest.TestCase):
             sim_mode=False,
             agent_api_url=f"http://127.0.0.1:{self.agent_port}",
             token_provider=lambda: "mock-token",
+            internal_signing_key="test-mission-signing-key-" + "z" * 32,
         )
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), buddy_server.make_handler(self.state))
         self.base_url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
@@ -268,8 +271,8 @@ class BuddyMissionOverviewServerTests(unittest.TestCase):
 
     def test_dynamic_inbox_ranking_redaction_ghost_trap_and_fail_closed(self) -> None:
         self.state.pending_plans_count = 2
-        self.state.token_spend_usd = 13.0
-        self.state.token_cap_usd = 15.0
+        self.state.token_spend_usd = 4.5
+        self.state.token_cap_usd = 5.0
         self.state.estate_status["overdueRuns"] = ["run-10.2.3.4-ops@contoso.com"]
         self.state.estate_status["topFindings"] = [
             {
@@ -453,8 +456,9 @@ class BuddyMissionOverviewServerTests(unittest.TestCase):
 
         # Create mission as alice via Easy Auth header and verify bob gets 404 (isolation).
         self.state.require_easy_auth = True
-        alice_hdr = {"X-MS-CLIENT-PRINCIPAL": _make_principal_header("oid-alice", "alice@contoso.com")}
-        bob_hdr = {"X-MS-CLIENT-PRINCIPAL": _make_principal_header("oid-bob", "bob@contoso.com")}
+        shared_tid = str(uuid.uuid4())
+        alice_hdr = {"X-MS-CLIENT-PRINCIPAL": _make_principal_header(str(uuid.uuid4()), "alice@contoso.com", tid=shared_tid)}
+        bob_hdr = {"X-MS-CLIENT-PRINCIPAL": _make_principal_header(str(uuid.uuid4()), "bob@contoso.com", tid=shared_tid)}
 
         st_post, _, raw_post = _http_req(
             self.base_url,

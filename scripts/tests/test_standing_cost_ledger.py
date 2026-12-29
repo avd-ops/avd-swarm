@@ -196,6 +196,74 @@ class StandingCostLedgerTests(unittest.TestCase):
             self.assertIn(tool, self.checklist)
             self.assertIn("Separate", self.checklist)
 
+    def test_group_b_active_scenarios_table_storage_and_notes(self) -> None:
+        self.assertEqual(self.ledger["pricingDate"], "2026-12-26")
+        self.assertEqual(self.ledger["groupBPricingDate"], "2026-12-28")
+        for item in self.ledger["items"]:
+            self.assertEqual(item["monthlyRecurringUsd"], 0.0)
+            self.assertEqual(item["pricingTimestamp"], "2026-12-26")
+
+        scenarios = self.ledger["groupBActiveScenarios"]
+        self.assertEqual(scenarios["pricingDate"], "2026-12-28")
+
+        table = scenarios["tableStorageStandardLrs"]
+        self.assertEqual(table["pricingSource"], "azure-mcp/pricing_get")
+        self.assertEqual(table["region"], "centralus")
+        self.assertEqual(table["pricingDate"], "2026-12-28")
+        self.assertEqual(
+            table["tables"],
+            ["ledger", "reservations", "f0budget", "nonces", "jobs", "state"],
+        )
+
+        meters = table["meters"]
+        self.assertAlmostEqual(meters["lrsDataStoredPerGbMonth"], 0.045, places=6)
+        for op_key in (
+            "readOperationsPer10k",
+            "writeOperationsPer10k",
+            "batchWriteOperationsPer10k",
+            "listOperationsPer10k",
+            "scanOperationsPer10k",
+            "deleteOperationsPer10k",
+        ):
+            self.assertAlmostEqual(meters[op_key], 0.00036, places=6)
+
+        model = table["activeOpsModel"]
+        expected_ops = round(model["turns"] * model["tableOpsPerTurn"] * model["retryFactor"])
+        self.assertEqual(model["totalOperations"], expected_ops)
+        self.assertEqual(expected_ops, 16800)
+        expected_ops_usd = round((expected_ops / 10000.0) * meters["readOperationsPer10k"], 4)
+        expected_storage_usd = round(model["storageGb"] * meters["lrsDataStoredPerGbMonth"], 4)
+        self.assertAlmostEqual(model["operationsCostUsd"], expected_ops_usd, places=6)
+        self.assertAlmostEqual(model["storageCostUsd"], expected_storage_usd, places=6)
+        self.assertAlmostEqual(model["totalMonthlyUsd"], round(expected_ops_usd + expected_storage_usd, 4), places=6)
+        self.assertAlmostEqual(model["totalMonthlyUsd"], 0.0456, places=6)
+
+        apps = scenarios["companionContainerApps"]
+        self.assertIn("ca-avdswarm-agents", apps["apps"])
+        self.assertIn("ca-avdswarm-mcp-spike", apps["apps"])
+        self.assertIn("eastus2", apps["regions"])
+        self.assertIn("centralus", apps["regions"])
+        self.assertEqual(apps["maxReplicas1CombinedFreeGrantWakesPerMonth"], 342)
+        self.assertEqual(apps["maxReplicas2CombinedFreeGrantWakesPerMonth"], 171)
+        self.assertIn("scaleToZero: false", apps["scaleToZeroFalseNote"])
+        self.assertLessEqual(apps["isolatedBuddyMonthlyCeilingUsd"], 1.0)
+
+        cs = scenarios["contentSafetyF0"]
+        self.assertEqual(cs["sku"], "F0")
+        self.assertEqual(cs["maxResourcesPerSubscription"], 1)
+        self.assertEqual(cs["throttleRps"], 5)
+        self.assertEqual(cs["overageUsd"], 0.0)
+
+        la = scenarios["logAnalytics"]
+        self.assertIs(la["enableKqlLogsDefault"], False)
+        self.assertEqual(la["disabledMonthlyUsd"], 0.0)
+        self.assertEqual(la["enabledSku"], "PerGB2018")
+
+        budgets = scenarios["budgetAlerts"]
+        self.assertEqual(budgets["s1aMonthlyBudgetUsd"], 50)
+        self.assertEqual(budgets["buddyMonthlyBudgetUsd"], 1)
+        self.assertEqual(budgets["mcpMonthlyBudgetUsd"], 1)
+
     def test_encoding_and_public_safety_isolation(self) -> None:
         allowed_ids = {
             line.split()[0].lower()

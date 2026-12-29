@@ -57,6 +57,7 @@ from buddy.build_artifacts import (
     DEPLOY_CSP_HEADER,
     REFERRER_POLICY,
 )
+from gateway.avd_gateway import operator_assertion
 
 APP_DIR = ROOT / "buddy/app"
 VOICE_SETTINGS_PATH = ROOT / "governance/buddy-voice.yml"
@@ -142,6 +143,12 @@ STEP_TIMEOUT_S = 30.0
 FANOUT_TIMEOUT_S = 90.0
 STALL_THRESHOLD_S = 25.0
 _DIGITS_RE = re.compile(r"\A\d+\Z")
+_UUID_CANONICAL_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+EPHEMERAL_STATE_DISCLOSURE = (
+    "maxReplicas=1; in-memory transcripts and idempotency reset on cold restart."
+)
 _TRIAGE_ARTIFACT_TABS = {
     "switch-not-run": "plan",
     "pending-operator-approval": "plan",
@@ -186,6 +193,7 @@ def parse_client_principal(
     expected_aud: str = "",
     expected_iss: str = "",
     expected_tid: str = "",
+    require_uuid_identity: bool = False,
     now_ts: float | None = None,
 ) -> dict[str, str] | None:
     """Extracts and validates the verified operator identity from Container Apps Easy Auth headers."""
@@ -216,6 +224,16 @@ def parse_client_principal(
     if not oid:
         return None
 
+    tid = str(
+        claims.get("http://schemas.microsoft.com/identity/claims/tenantid")
+        or claims.get("tid")
+        or ""
+    ).strip()
+
+    if require_uuid_identity:
+        if not (_UUID_CANONICAL_RE.match(tid) and _UUID_CANONICAL_RE.match(oid)):
+            return None
+
     now = time.time() if now_ts is None else float(now_ts)
     exp_val = _parse_finite_timestamp(claims.get("exp"))
     if exp_val is None or exp_val <= now:
@@ -240,14 +258,8 @@ def parse_client_principal(
             return None
 
     exp_tid = expected_tid.strip()
-    if exp_tid:
-        tid = str(
-            claims.get("http://schemas.microsoft.com/identity/claims/tenantid")
-            or claims.get("tid")
-            or ""
-        ).strip()
-        if tid != exp_tid:
-            return None
+    if exp_tid and tid != exp_tid:
+        return None
 
     name = str(
         claims.get("preferred_username")
@@ -255,7 +267,7 @@ def parse_client_principal(
         or claims.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name")
         or oid
     ).strip()
-    return {"oid": oid, "name": name or oid}
+    return {"tid": tid, "oid": oid, "name": name or oid}
 
 
 def fetch_managed_identity_token(resource: str, client_id: str = "") -> str:
@@ -311,13 +323,15 @@ class BuddyState:
         sim_mode: bool = True,
         switch_position: str = "run",
         token_spend_usd: float = 1.42,
-        token_cap_usd: float = 15.0,
+        token_cap_usd: float = 5.0,
         agent_api_url: str = "",
         agent_model: str = "claude-sonnet-5-5",
         agent_identity_app_id: str = "",
         mcp_app_id: str = "",
         buddy_uami_client_id: str = "",
         token_provider: Callable[[], str] | None = None,
+        internal_signing_key: str | None = None,
+        internal_signing_kid: str | None = None,
         second_brain_dir: Path | None = None,
         assess_dir: Path | None = None,
         remediate_dir: Path | None = None,
@@ -359,6 +373,17 @@ class BuddyState:
         self.mcp_app_id = mcp_app_id
         self.buddy_uami_client_id = buddy_uami_client_id
         self.token_provider = token_provider
+        self.internal_signing_key = (
+            internal_signing_key
+            if internal_signing_key is not None
+            else os.environ.get("AVD_INTERNAL_SIGNING_KEY", "")
+        )
+        self.internal_signing_kid = (
+            internal_signing_kid
+            if internal_signing_kid is not None
+            else (os.environ.get("AVD_INTERNAL_SIGNING_KID", "k1").strip() or "k1")
+        )
+        self._live_cost_cache: dict[str, Any] | None = None
         self.voice_settings = yaml.safe_load(VOICE_SETTINGS_PATH.read_text(encoding="utf-8"))
         self.triage_cfg = assistant_router.load_yaml_safe(ROOT / "governance/assistant-triage.yml")
         self.prices_cfg = assistant_router.load_yaml_safe(ROOT / "governance/model-prices.yml")
@@ -390,11 +415,11 @@ class BuddyState:
             self.brain_index = assistant_router.BrainIndex(pinned_sha=brain_sha, db_path=baked_db)
         else:
             self.brain_index = assistant_router.BrainIndex(pinned_sha=brain_sha)
-        self.learn_search = learn_search if learn_search is not None else (os.environ.get("AVD_LEARN_SEARCH", "1").strip() != "0")
+        self.learn_search = learn_search if learn_search is not None else (os.environ.get("AVD_LEARN_SEARCH", "0").strip() != "0")
         self.learn_opener = learn_opener
         self.static_files = load_static_files(self.app_dir)
         self.turns: OrderedDict[str, dict[str, Any]] = OrderedDict()
-        self.idempotency_turns: OrderedDict[str, str] = OrderedDict()
+        self.idempotency_turns: OrderedDict[tuple[str, str], str] = OrderedDict()
         self.assistant_daily_spend_usd: OrderedDict[str, float] = OrderedDict()
         self.pending_plans_count = 0
         self._status_cache_ts: float | None = None
@@ -450,6 +475,29 @@ class BuddyState:
             ],
         }
 
+    def operator_hash_for(self, principal: dict[str, str]) -> str:
+        """Derive a domain-separated 128-bit operatorHash without exposing raw GUIDs."""
+        tid = str(principal.get("tid") or "").strip()
+        oid = str(principal.get("oid") or "").strip()
+        if _UUID_CANONICAL_RE.match(tid) and _UUID_CANONICAL_RE.match(oid):
+            key = (
+                self.internal_signing_key
+                if (
+                    self.internal_signing_key
+                    and len(self.internal_signing_key.encode("utf-8")) >= operator_assertion.MIN_KEY_BYTES
+                )
+                else None
+            )
+            return operator_assertion.derive_operator_hash(tid, oid, signing_key=key)
+        fallback = f"{tid}:{oid}" if tid else (oid or principal.get("name") or "operator")
+        return transcript_store._derive_local_operator_hash(fallback)
+
+    def _signing_key_ready(self) -> bool:
+        return bool(
+            self.internal_signing_key
+            and len(self.internal_signing_key.encode("utf-8")) >= operator_assertion.MIN_KEY_BYTES
+        )
+
     def _store_turn(self, turn_id: str, turn_obj: dict[str, Any]) -> None:
         with self._lock:
             self.turns[turn_id] = turn_obj
@@ -457,12 +505,13 @@ class BuddyState:
             while len(self.turns) > MAX_TURNS:
                 self.turns.popitem(last=False)
 
-    def _store_idempotency(self, idempotency_key: str, turn_id: str) -> None:
+    def _store_idempotency(self, operator_hash: str, idempotency_key: str, turn_id: str) -> None:
         if not idempotency_key:
             return
+        idem_key = (operator_hash, idempotency_key)
         with self._lock:
-            self.idempotency_turns[idempotency_key] = turn_id
-            self.idempotency_turns.move_to_end(idempotency_key)
+            self.idempotency_turns[idem_key] = turn_id
+            self.idempotency_turns.move_to_end(idem_key)
             while len(self.idempotency_turns) > MAX_IDEMPOTENCY_KEYS:
                 self.idempotency_turns.popitem(last=False)
 
@@ -498,25 +547,80 @@ class BuddyState:
         expected = self.issue_csrf_token(principal_oid)
         return hmac.compare_digest(expected, str(token).strip())
 
-    def binding_cap_summary(self, mode: str = "chief_of_staff") -> dict[str, Any]:
+    def binding_cap_summary(
+        self,
+        mode: str = "chief_of_staff",
+        *,
+        operator_claim: dict[str, str] | None = None,
+        fetch_live: bool = False,
+    ) -> dict[str, Any]:
         mode_cfg = assistant_router.resolve_mode_model_config(mode, self.prices_cfg) or {}
         mode_cap = float(mode_cfg.get("daily_cap_usd", 0.25))
+        operator_total_cap = float((self.answers_cfg or {}).get("operator_daily_total_cap_usd", 1.40))
+        daily_cap = float(self.token_cap_usd)
+        budget_gate = self.policy_cfg.get("budgetGate") or {}
+
+        live_cost: dict[str, Any] | None = None
+        if self.agent_api_url and not self.sim_mode:
+            if fetch_live:
+                try:
+                    c_status, c_payload = self._agent_api_request(
+                        "/cost",
+                        method="GET",
+                        operator_claim=operator_claim,
+                        timeout=2.5,
+                    )
+                    if c_status == 200 and isinstance(c_payload, dict) and (
+                        "bindingRemainingUsd" in c_payload or "binding_remaining_usd" in c_payload
+                    ):
+                        with self._lock:
+                            self._live_cost_cache = dict(c_payload)
+                except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError):
+                    pass
+            with self._lock:
+                live_cost = dict(self._live_cost_cache) if self._live_cost_cache else None
+
+        if live_cost is not None:
+            raw_rem = live_cost.get("bindingRemainingUsd", live_cost.get("binding_remaining_usd", 0.0))
+            return {
+                "mode": mode,
+                "modeDailyCapUsd": float(live_cost.get("modeDailyCapUsd", mode_cap)),
+                "operatorTotalCapUsd": float(live_cost.get("operatorTotalCapUsd", operator_total_cap)),
+                "dailyCapUsd": float(live_cost.get("dailyCapUsd", daily_cap)),
+                "modeSpentUsd": float(live_cost.get("modeSpentUsd", 0.0)),
+                "pendingReservationsUsd": float(live_cost.get("pendingReservationsUsd", 0.0)),
+                "bindingRemainingUsd": round(max(0.0, float(raw_rem)), 2),
+                "azurePerRunCapUsd": float(budget_gate.get("perRunCapUsd", 20.0)),
+                "azureMonthlyCapUsd": float(budget_gate.get("monthlyCapUsd", 150.0)),
+                "source": "live",
+            }
+
         with self._lock:
             self._prune_daily_spend()
             spent_mode = round(sum(v for k, v in self.assistant_daily_spend_usd.items() if k.endswith(f":{mode}")), 2)
         pending_res = round(max(0.0, float(self.pending_reservations_usd)), 4)
-        operator_total_cap = float((self.answers_cfg or {}).get("operator_daily_total_cap_usd", 1.40))
-        remaining_mode = round(max(0.0, mode_cap - spent_mode - pending_res), 2)
-        budget_gate = self.policy_cfg.get("budgetGate") or {}
+        remaining_mode = round(
+            max(
+                0.0,
+                min(
+                    mode_cap - spent_mode - pending_res,
+                    operator_total_cap - spent_mode - pending_res,
+                    daily_cap - spent_mode - pending_res,
+                ),
+            ),
+            2,
+        )
         return {
             "mode": mode,
             "modeDailyCapUsd": mode_cap,
             "operatorTotalCapUsd": operator_total_cap,
+            "dailyCapUsd": daily_cap,
             "modeSpentUsd": spent_mode,
             "pendingReservationsUsd": pending_res,
             "bindingRemainingUsd": remaining_mode,
             "azurePerRunCapUsd": float(budget_gate.get("perRunCapUsd", 20.0)),
             "azureMonthlyCapUsd": float(budget_gate.get("monthlyCapUsd", 150.0)),
+            "source": "offline",
         }
 
     def build_artifact(self, kind: str, *, operator_claim: dict[str, str] | None = None) -> dict[str, Any]:
@@ -653,8 +757,8 @@ class BuddyState:
             self.mcp_core.schemas.validate_envelope(env)
             return env
         if kind == "mission":
-            op_id = (operator_claim or {}).get("oid") or (operator_claim or {}).get("name") or "operator"
-            stored = self.transcript_store.get_latest_mission(operator_id=op_id)
+            op_hash = self.operator_hash_for(operator_claim or {})
+            stored = self.transcript_store.get_latest_mission(operator_hash=op_hash)
             if isinstance(stored, dict):
                 try:
                     self.mcp_core.schemas.validate_envelope(stored)
@@ -747,8 +851,11 @@ class BuddyState:
         method: str = "GET",
         body: dict[str, Any] | None = None,
         operator_claim: dict[str, str] | None = None,
+        idempotency_key: str = "",
         timeout: float = 5.0,
     ) -> tuple[int, dict[str, Any]]:
+        if self.agent_api_url and not self.sim_mode and not self._signing_key_ready():
+            return 503, {"error": "internal-signing-key-missing"}
         url = f"{self.agent_api_url}{path}"
         headers = {"Accept": "application/json"}
         token = self._get_agent_token()
@@ -757,11 +864,37 @@ class BuddyState:
         if operator_claim:
             headers["X-Avd-Operator-Oid"] = operator_claim.get("oid", "")
             headers["X-Avd-Operator-Name"] = operator_claim.get("name", "")
-        data = None
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
+        data = b""
         if body is not None:
-            data = json.dumps(body).encode("utf-8")
+            data = json.dumps(body, separators=(",", ":")).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        if self.agent_api_url and not self.sim_mode:
+            tid = str((operator_claim or {}).get("tid") or "").strip()
+            oid = str((operator_claim or {}).get("oid") or "").strip()
+            if not (_UUID_CANONICAL_RE.match(tid) and _UUID_CANONICAL_RE.match(oid)):
+                if self.require_easy_auth or self.runtime_tier == "hosted":
+                    return 401, {"error": "invalid-operator-identity"}
+                tid = str(uuid.uuid5(uuid.NAMESPACE_OID, f"avd-local-tid:{tid or 'default'}"))
+                oid = str(uuid.uuid5(uuid.NAMESPACE_OID, f"avd-local-oid:{oid or 'sim-operator'}"))
+            assertion = operator_assertion.sign_assertion(
+                signing_key=self.internal_signing_key,
+                kid=self.internal_signing_kid,
+                tid=tid,
+                oid=oid,
+                method=method,
+                path=path,
+                idempotency_key=idempotency_key,
+                body=data,
+            )
+            headers[operator_assertion.ASSERTION_HEADER] = assertion
+        req = urllib.request.Request(
+            url,
+            data=(data if body is not None else None),
+            headers=headers,
+            method=method,
+        )
         parsed = urllib.parse.urlsplit(url)
         if parsed.hostname in ("127.0.0.1", "localhost", "::1"):
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -799,6 +932,12 @@ class BuddyState:
                     if meter.get("stopped") and self.switch_position == "run":
                         self.switch_position = "halt-agents"
                     self._status_cache_ts = time.monotonic()
+            c_status, c_payload = self._agent_api_request("/cost", method="GET", operator_claim=operator_claim, timeout=2.5)
+            if c_status == 200 and isinstance(c_payload, dict) and (
+                "bindingRemainingUsd" in c_payload or "binding_remaining_usd" in c_payload
+            ):
+                with self._lock:
+                    self._live_cost_cache = dict(c_payload)
         except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError):
             return
 
@@ -979,7 +1118,7 @@ class BuddyState:
         token_cost = turn_obj.get("tokenCost", 0)
         is_zero = (not isinstance(token_cost, bool)) and float(token_cost or 0) == 0.0
         cost_status = "zero_deterministic" if (is_zero and stage_int < 3) else ("reserved_hold" if status_str == "running" else "settled")
-        op_key = operator_claim.get("oid") or operator_claim.get("name") or "operator"
+        op_hash = self.operator_hash_for(operator_claim)
         cap_summary = self.binding_cap_summary(str(turn_obj.get("assistantMode") or "chief_of_staff"))
 
         env = mission_overview.build_mission_overview_envelope(
@@ -1001,7 +1140,7 @@ class BuddyState:
             runtime_tier="demo" if self.sim_mode else self.runtime_tier,
             layer=stage_int,
         )
-        self.transcript_store.save_mission(env, operator_id=op_key)
+        self.transcript_store.save_mission(env, operator_hash=op_hash)
         return env
 
     def get_mission_for_turn(self, turn_obj: dict[str, Any], operator_claim: dict[str, str]) -> dict[str, Any] | None:
@@ -1010,9 +1149,9 @@ class BuddyState:
         raw_mid = turn_obj.get("missionId")
         if not raw_mid:
             return None
-        op_key = operator_claim.get("oid") or operator_claim.get("name") or "operator"
+        op_hash = self.operator_hash_for(operator_claim)
         try:
-            return self.transcript_store.get_mission(str(raw_mid), operator_id=op_key)
+            return self.transcript_store.get_mission(str(raw_mid), operator_hash=op_hash)
         except ValueError:
             return None
 
@@ -1133,9 +1272,10 @@ class BuddyState:
         synthesize: bool = False,
         explicit_mode: bool = False,
     ) -> dict[str, Any]:
+        op_hash = self.operator_hash_for(operator_claim)
         with self._lock:
-            if idempotency_key and idempotency_key in self.idempotency_turns:
-                existing = self.turns.get(self.idempotency_turns[idempotency_key])
+            if idempotency_key and (op_hash, idempotency_key) in self.idempotency_turns:
+                existing = self.turns.get(self.idempotency_turns[(op_hash, idempotency_key)])
                 if existing is not None:
                     return existing
             recent_tail = list(reversed(list(itertools.islice(reversed(self.turns.values()), 3))))
@@ -1170,6 +1310,7 @@ class BuddyState:
             turn_obj: dict[str, Any] = {
                 "id": turn_id,
                 "missionId": mission_id,
+                "operatorHash": op_hash,
                 "operatorText": question,
                 "requestedBy": op_display,
                 "stance": stance,
@@ -1202,7 +1343,7 @@ class BuddyState:
                 summary="Stage 0 scope gate declined request at 0 tokens.",
             )
             self._store_turn(turn_id, turn_obj)
-            self._store_idempotency(idempotency_key, turn_id)
+            self._store_idempotency(op_hash, idempotency_key, turn_id)
             self._save_mission_for_turn(turn_obj, operator_claim)
             return turn_obj
 
@@ -1219,8 +1360,7 @@ class BuddyState:
                 deep_confirm=deep_confirm,
                 context=context,
             )
-            if idempotency_key:
-                self.idempotency_turns[idempotency_key] = turn_obj["id"]
+            self._store_idempotency(op_hash, idempotency_key, turn_obj["id"])
             return turn_obj
 
         # F5: no retrieval, no synthesis — require non-empty Stage 2 hit (or verified server context) before Stage 3.
@@ -1238,8 +1378,19 @@ class BuddyState:
                 deep_confirm=deep_confirm,
                 context=context,
             )
-            self._store_idempotency(idempotency_key, turn_obj["id"])
+            self._store_idempotency(op_hash, idempotency_key, turn_obj["id"])
             return turn_obj
+
+        # Fail closed (503) if AGENT_API_URL is configured (not sim_mode) and signing key is missing or < 32 bytes.
+        if not self._signing_key_ready():
+            return {
+                "id": "turn-" + uuid.uuid4().hex[:10],
+                "operatorHash": op_hash,
+                "status": "completed",
+                "httpStatus": 503,
+                "error": "internal-signing-key-missing",
+                "answer": "Internal signing key is missing or too short; Stage 3 synthesis is disabled.",
+            }
 
         # Refresh live meter/switch from agent_api only when waking Stage 3.
         self.sync_status_from_agent_api(operator_claim, force_refresh=True)
@@ -1255,81 +1406,44 @@ class BuddyState:
             has_fts_hit=bool(fts_hits),
             deep_confirm=deep_confirm,
         )
-        daily_cap = float(tier_cfg.get("daily_cap_usd", 1.40))
         with self._lock:
-            today = self._prune_daily_spend()
-            op_id = operator_claim.get("oid") or op_display or "anonymous"
-            op_key = f"{today}:{op_id}:{compute_tier}"
-            legacy_op_key = f"{today}:{op_display}:{compute_tier}"
-            spent_today = self.assistant_daily_spend_usd.get(op_key, self.assistant_daily_spend_usd.get(legacy_op_key, 0.0))
             window_tail = list(
                 reversed(list(itertools.islice(reversed(self.turns.values()), assistant_router.MAX_WINDOW_TURNS)))
             )
-        if spent_today >= daily_cap:
-            turn_obj = {
-                "id": turn_id,
-                "missionId": mission_id,
-                "operatorText": question,
-                "requestedBy": op_display,
-                "stance": stance,
-                "stanceSource": stance_source,
-                "assistantMode": effective_legacy_mode,
-                "computeTier": compute_tier,
-                "stage": 2,
-                "tokenCost": 0,
-                "sourceBadge": "0 tokens · sub-cap-paused",
-                "mode": "hard-steady" if stance == "challenge" else "soft-steady",
-                "events": sorted(server_events | {"spend-alert"}),
-                "answer": "AI synthesis is paused until tomorrow for this tier's daily budget. Stage 1 deterministic lookups remain available.",
-                "citations": [],
-                "learnLinks": [],
-                "aside": None,
-                "plan": None,
-                "trace": [],
-                "attention": [],
-                "droppedCount": 0,
-                "startedAtMonotonic": now_mono,
-                "lastProgressMonotonic": now_mono,
-                "pollRetryCount": 0,
-                "status": "completed",
-                "closeoutStatus": "blocked",
-            }
-            self._add_turn_attention(turn_obj, "budget_cap_hit", "Daily tier spend cap reached; synthesis paused.")
-            self._append_trace_event(
-                turn_obj,
-                actor="gate",
-                kind="closeout",
-                summary="Daily tier budget cap reached; returned deterministic fallback.",
-            )
-            self._store_turn(turn_id, turn_obj)
-            self._store_idempotency(idempotency_key, turn_id)
-            self._save_mission_for_turn(turn_obj, operator_claim)
-            return turn_obj
+        # Local in-memory shadow daily cap is disabled when AGENT_API_URL is configured;
+        # agent_api's live Ledger and GET /cost are authoritative.
 
         try:
             window = assistant_router.build_stage3_window(window_tail)
+            synth_idem_key = str(uuid.uuid4())
             req_body: dict[str, Any] = {
                 "question": question,
                 "stance": stance,
                 "mode": effective_legacy_mode,
-                "computeTier": compute_tier,
-                "tools": "none",
-                "model": str(tier_cfg.get("model_id", self.agent_model)),
-                "maxTokens": int(tier_cfg.get("max_tokens", 400)),
                 "window": window,
-                "identity": self.agent_identity_app_id or "assistant-live",
             }
             if context.strip():
                 req_body["context"] = context.strip()[:6144]
             status, payload = self._agent_api_request(
-                "/ask",
+                "/synthesize",
                 method="POST",
                 body=req_body,
                 operator_claim=operator_claim,
+                idempotency_key=synth_idem_key,
                 timeout=5.0,
             )
         except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError):
             status, payload = 502, {"error": "agent-api-unreachable"}
+
+        if status == 503 and payload.get("error") == "internal-signing-key-missing":
+            return {
+                "id": turn_id,
+                "operatorHash": op_hash,
+                "status": "completed",
+                "httpStatus": 503,
+                "error": "internal-signing-key-missing",
+                "answer": "Internal signing key is missing or too short; Stage 3 synthesis is disabled.",
+            }
 
         if status not in (200, 202) or not payload.get("id"):
             events = {"run-failed"}
@@ -1352,6 +1466,7 @@ class BuddyState:
             turn_obj = {
                 "id": turn_id,
                 "missionId": mission_id,
+                "operatorHash": op_hash,
                 "operatorText": question,
                 "requestedBy": op_display,
                 "stance": stance,
@@ -1384,13 +1499,14 @@ class BuddyState:
                 summary=f"Agent API unreachable or returned status {status}.",
             )
             self._store_turn(turn_id, turn_obj)
-            self._store_idempotency(idempotency_key, turn_id)
+            self._store_idempotency(op_hash, idempotency_key, turn_id)
             self._save_mission_for_turn(turn_obj, operator_claim)
             return turn_obj
 
         turn_obj = {
             "id": turn_id,
             "missionId": mission_id,
+            "operatorHash": op_hash,
             "jobId": str(payload["id"]),
             "operatorText": question,
             "humor": humor,
@@ -1424,8 +1540,8 @@ class BuddyState:
             summary="Started Stage 3 read-only agent turn.",
         )
         self._store_turn(turn_id, turn_obj)
-        self._store_idempotency(idempotency_key, turn_id)
-        self.transcript_store.append_turn(turn_obj, operator_id=op_display or "operator")
+        self._store_idempotency(op_hash, idempotency_key, turn_id)
+        self.transcript_store.append_turn(turn_obj, operator_hash=op_hash)
         self._save_mission_for_turn(turn_obj, operator_claim)
         return turn_obj
 
@@ -1480,9 +1596,13 @@ class BuddyState:
         return turn_obj
 
     def poll_turn(self, turn_id: str, operator_claim: dict[str, str]) -> dict[str, Any] | None:
+        caller_hash = self.operator_hash_for(operator_claim)
         with self._lock:
             turn_obj = self.turns.get(turn_id)
         if not turn_obj:
+            return None
+        owner_hash = str(turn_obj.get("operatorHash") or "")
+        if not owner_hash or not hmac.compare_digest(owner_hash, caller_hash):
             return None
         if turn_obj.get("status") != "running" or self.sim_mode or not self.agent_api_url:
             return turn_obj
@@ -1777,10 +1897,15 @@ class BuddyState:
                 answer = audit["footer"]
                 mode_block = {"kind": "challenge", "legacyKind": "red_team", **audit}
             elif cmd_token == "/cost":
-                cap = self.binding_cap_summary(effective_legacy_mode)
+                cap = self.binding_cap_summary(
+                    effective_legacy_mode,
+                    operator_claim=operator_claim,
+                    fetch_live=bool(self.agent_api_url and not self.sim_mode),
+                )
                 answer = (
-                    f"Binding mode cap remaining: ${cap['bindingRemainingUsd']:.2f} of ${cap['modeDailyCapUsd']:.2f}/day "
-                    f"(operator total cap: ${cap['operatorTotalCapUsd']:.2f}/day; Azure budgetGate: ${cap['azurePerRunCapUsd']:.0f}/run, ${cap['azureMonthlyCapUsd']:.0f}/mo)."
+                    f"Binding cap remaining: ${cap['bindingRemainingUsd']:.2f} of ${cap['modeDailyCapUsd']:.2f}/day "
+                    f"(operator total cap: ${cap['operatorTotalCapUsd']:.2f}/day; daily cap: ${cap['dailyCapUsd']:.2f}/day; "
+                    f"Azure budgetGate: ${cap['azurePerRunCapUsd']:.0f}/run, ${cap['azureMonthlyCapUsd']:.0f}/mo)."
                 )
             elif cmd_token == "/why":
                 hits = self.brain_index.search(q_lower[len("/why"):].strip() or "0047")
@@ -1933,6 +2058,7 @@ class BuddyState:
             raw_aside=raw_aside,
         )
         op_display = operator_claim.get("name") or operator_claim.get("oid", "")
+        op_hash = self.operator_hash_for(operator_claim)
         compute_tier, _ = assistant_router.resolve_compute_tier(
             stance,
             stance_source,
@@ -1951,6 +2077,7 @@ class BuddyState:
         turn_obj: dict[str, Any] = {
             "id": turn_id,
             "missionId": mission_id,
+            "operatorHash": op_hash,
             "operatorText": question,
             "requestedBy": op_display,
             "stance": stance,
@@ -1988,7 +2115,7 @@ class BuddyState:
                 summary=str(line),
             )
         self._store_turn(turn_id, turn_obj)
-        self.transcript_store.append_turn(turn_obj, operator_id=op_display or "operator")
+        self.transcript_store.append_turn(turn_obj, operator_hash=op_hash)
         self._save_mission_for_turn(turn_obj, operator_claim)
         return turn_obj
 
@@ -2091,6 +2218,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 expected_aud=state.expected_aud,
                 expected_iss=state.expected_iss,
                 expected_tid=state.expected_tid,
+                require_uuid_identity=True,
             )
             if principal:
                 return principal
@@ -2188,11 +2316,17 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     "switchMeaning": SWITCH_MEANINGS.get(state.switch_position, ""),
                     "tokenSpendUsd": state.token_spend_usd,
                     "tokenCapUsd": state.token_cap_usd,
-                    "bindingCap": state.binding_cap_summary("chief_of_staff"),
+                    "bindingCap": state.binding_cap_summary(
+                        "chief_of_staff",
+                        operator_claim=principal,
+                        fetch_live=force_refresh,
+                    ),
                     "csrfToken": state.issue_csrf_token(principal.get("oid", "")),
                     "runtimeTier": state.runtime_tier,
                     "operator": principal["name"],
                     "simMode": state.sim_mode,
+                    "maxReplicas": 1,
+                    "ephemeralStateDisclosure": EPHEMERAL_STATE_DISCLOSURE,
                     "missionOverviewEnabled": mission_overview.mission_overview_enabled(),
                     "inboxItems": inbox_items,
                     "inboxStatus": inbox_status,
@@ -2234,8 +2368,8 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 except ValueError:
                     self._send_json(400, {"error": "invalid-mission-id"}, no_store=True)
                     return
-                op_id = principal.get("oid") or principal.get("name") or "operator"
-                mission_env = state.transcript_store.get_mission(valid_mid, operator_id=op_id)
+                op_hash = state.operator_hash_for(principal)
+                mission_env = state.transcript_store.get_mission(valid_mid, operator_hash=op_hash)
                 if mission_env is None and state.sim_mode and valid_mid == "msn-demo000000000000000000000001":
                     mission_env = mission_overview.build_demo_mission_overview(
                         state.mcp_core.egress,
@@ -2292,12 +2426,13 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 principal = self._require_principal()
                 if principal is None:
                     return
+                op_hash = state.operator_hash_for(principal)
                 self._send_json(
                     200,
                     {
                         "tenantOnly": True,
                         "retentionDays": transcript_store.RETENTION_DAYS,
-                        "jsonl": state.transcript_store.export_jsonl(),
+                        "jsonl": state.transcript_store.export_jsonl(operator_hash=op_hash, require_owner=True),
                     },
                 )
                 return
@@ -2557,6 +2692,9 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     synthesize=synthesize,
                     explicit_mode=has_explicit_mode,
                 )
+                if turn_obj.get("httpStatus") == 503:
+                    self._send_json(503, {"error": turn_obj.get("error", "service-unavailable"), "message": turn_obj.get("answer", "")}, no_store=True)
+                    return
                 http_code = 202 if turn_obj.get("status") == "running" else 200
                 post_resp: dict[str, Any] = {
                     "turnId": turn_obj["id"],
@@ -2578,7 +2716,12 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 if not turn_id or rating not in ("up", "down"):
                     self._send_json(400, {"error": "invalid-feedback"})
                     return
-                updated = state.transcript_store.record_feedback(turn_id, rating, reason)
+                updated = state.transcript_store.record_feedback(
+                    turn_id,
+                    rating,
+                    reason,
+                    operator_hash=state.operator_hash_for(principal),
+                )
                 if not updated:
                     self._send_json(404, {"error": "turn-not-found"})
                     return
@@ -2675,7 +2818,7 @@ def main(argv: list[str]) -> int:
     require_auth = os.environ.get("BUDDY_REQUIRE_EASY_AUTH", "false").lower() == "true"
     sim_mode = os.environ.get("BUDDY_SIM_MODE", "true").lower() == "true"
     switch_pos = os.environ.get("KILL_SWITCH_POSITION", "run")
-    cap_usd = float(os.environ.get("TOKEN_SPEND_CAP_USD", "15.0"))
+    cap_usd = float(os.environ.get("TOKEN_SPEND_CAP_USD", "5.0"))
     default_enforce_csrf = "true" if require_auth else "false"
     state = BuddyState(
         require_easy_auth=require_auth,
