@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sqlite3
+import sys
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -21,6 +23,12 @@ from typing import Any, Callable
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+_MCP_SERVER_DIR = ROOT / "mcp_server"
+if _MCP_SERVER_DIR.is_dir() and str(_MCP_SERVER_DIR) not in sys.path:
+    sys.path.insert(0, str(_MCP_SERVER_DIR))
+
+from avd_swarm_mcp import workload_placement as _workload_placement
+
 ALLOWED_MODES = ("chief_of_staff", "red_team", "guru", "buddy")
 DEFAULT_MODE = "chief_of_staff"
 CANONICAL_STANCES = ("brief", "challenge", "explain")
@@ -56,8 +64,62 @@ STANDALONE_SLASH_TO_STANCE = {
     "/deploy": "brief",
     "/benchmark": "brief",
     "/optimize": "brief",
+    "/budget": "brief",
+    "/rightsize": "brief",
     "/cost": "brief",
+    "/place": "brief",
 }
+WORKLOAD_SLASH_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "cloudEnvironment",
+        "region",
+        "personaId",
+        "userCount",
+        "peakConcurrencyPct",
+        "needsLocalAdmin",
+        "strict1to1",
+        "gpuRequired",
+        "remoteAppOnly",
+        "externalUsers",
+        "shiftPattern",
+        "forPreset",
+        "ahubEligibleAttested",
+    }
+)
+_WORKLOAD_COHORT_KEYS: frozenset[str] = frozenset(
+    {
+        "personaId",
+        "userCount",
+        "peakConcurrencyPct",
+        "needsLocalAdmin",
+        "strict1to1",
+        "gpuRequired",
+        "remoteAppOnly",
+        "externalUsers",
+        "shiftPattern",
+    }
+)
+_WORKLOAD_BOOL_KEYS: frozenset[str] = frozenset(
+    {
+        "needsLocalAdmin",
+        "strict1to1",
+        "gpuRequired",
+        "remoteAppOnly",
+        "externalUsers",
+        "ahubEligibleAttested",
+    }
+)
+_FORBIDDEN_WORKLOAD_KEYS_LOWER: frozenset[str] = frozenset(
+    k.lower() for k in _workload_placement.FORBIDDEN_WORKLOAD_INPUT_KEYS
+)
+_WORKLOAD_SLASH_PREFIX_RE = re.compile(
+    r"^\s*/(?:rightsize|cost|place|budget)(?:\s+(.*))?$",
+    re.IGNORECASE,
+)
+_URL_SCHEME_RE = re.compile(r"https?://", re.IGNORECASE)
+_NAN_INF_TOKENS: frozenset[str] = frozenset(
+    {"nan", "+nan", "-nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"}
+)
 _SLASH_EXACT_RE = re.compile(r"^\s*(/[a-z]+)(?:\s+(.+?))?\s*$", re.IGNORECASE)
 _CHALLENGE_KW_RE = re.compile(
     r"\b(?:red[\s-]?team|stress[\s-]?test|challenge|risks?|blast\s+radius|rollback|"
@@ -162,6 +224,172 @@ def parse_standalone_slash(question: str) -> str:
     if token not in STANDALONE_SLASH_TO_STANCE:
         return ""
     return token
+
+
+def _validate_workload_kv_value(key: str, val: str) -> Any:
+    """Validate and coerce a single allowlisted workload intake parameter value."""
+    if not val or len(val) > 64:
+        raise ValueError(f"Invalid value for {key!r}.")
+    if val.lower() in _NAN_INF_TOKENS:
+        raise ValueError(f"NaN/Infinity rejected for {key!r}.")
+    if _URL_SCHEME_RE.search(val) or "/" in val or "\\" in val or ":" in val:
+        raise ValueError(f"Paths and URLs are rejected for {key!r}.")
+
+    if key == "cloudEnvironment":
+        low = val.lower()
+        if low not in _workload_placement.VALID_CLOUD_ENVIRONMENTS:
+            raise ValueError(f"Unsupported cloudEnvironment {val!r}.")
+        return low
+    if key == "region":
+        low = val.lower()
+        if not _workload_placement.REGION_RE.match(low):
+            raise ValueError(f"Invalid region {val!r}.")
+        return low
+    if key == "personaId":
+        if val not in _workload_placement.VALID_PERSONA_IDS:
+            raise ValueError(f"Invalid personaId {val!r}.")
+        return val
+    if key == "userCount":
+        if not re.fullmatch(r"\d+", val):
+            raise ValueError(f"userCount must be an integer 10..1000000, got {val!r}.")
+        n = int(val)
+        if not (10 <= n <= 1_000_000):
+            raise ValueError(f"userCount out of range 10..1000000: {n}.")
+        return n
+    if key == "peakConcurrencyPct":
+        try:
+            f = float(val)
+        except ValueError as exc:
+            raise ValueError(f"peakConcurrencyPct must be a number in [0.05, 1.0], got {val!r}.") from exc
+        if not math.isfinite(f) or not (0.05 <= f <= 1.0):
+            raise ValueError(f"peakConcurrencyPct out of range [0.05, 1.0]: {val!r}.")
+        return f
+    if key in _WORKLOAD_BOOL_KEYS:
+        low = val.lower()
+        if low in ("true", "1"):
+            return True
+        if low in ("false", "0"):
+            return False
+        raise ValueError(f"{key!r} must be true/false, got {val!r}.")
+    if key == "shiftPattern":
+        if val not in _workload_placement.VALID_SHIFT_PATTERNS:
+            raise ValueError(f"Invalid shiftPattern {val!r}.")
+        return val
+    if key == "forPreset":
+        if val not in _workload_placement.VALID_FOR_PRESETS:
+            raise ValueError(f"Invalid forPreset {val!r}.")
+        return val
+    raise ValueError(f"Unsupported workload key {key!r}.")
+
+
+def parse_workload_slash_args(raw: str | None) -> dict[str, Any]:
+    """Parse bounded `key=value` Tier 1 intake args for `/rightsize`, `/cost`, `/place`.
+
+    Rejects inputs > `MAX_INPUT_CHARS` (1000), duplicate keys, control/bidi/zero-width/Unicode-Tag chars,
+    `NaN`/`Infinity`, paths (`/`, `\\`, `:`), URLs (`http://`, `https://`), and `FORBIDDEN_WORKLOAD_INPUT_KEYS`.
+    """
+    if raw is None:
+        return {}
+    if not isinstance(raw, str):
+        raise ValueError("Workload slash arguments must be a string.")
+    if len(raw) > MAX_INPUT_CHARS:
+        raise ValueError(f"Input exceeds the {MAX_INPUT_CHARS}-character limit.")
+    _workload_placement.reject_smuggling_chars(raw, path="slashArgs")
+
+    match = _WORKLOAD_SLASH_PREFIX_RE.match(raw)
+    args_str = (match.group(1) or "").strip() if match else raw.strip()
+    if not args_str:
+        return {}
+
+    if _URL_SCHEME_RE.search(args_str) or "/" in args_str or "\\" in args_str or ":" in args_str:
+        raise ValueError("Paths and URLs are rejected in workload slash arguments.")
+
+    parsed: dict[str, Any] = {}
+    seen_lower: set[str] = set()
+    for token in args_str.split():
+        if "=" not in token:
+            raise ValueError(f"Expected key=value token, got {token!r}.")
+        key, _sep, val = token.partition("=")
+        if not key or not val:
+            raise ValueError(f"Empty key or value in token {token!r}.")
+        key_low = key.lower()
+        if key_low in _FORBIDDEN_WORKLOAD_KEYS_LOWER:
+            raise ValueError(f"Forbidden workload input key {key!r}.")
+        if key not in WORKLOAD_SLASH_ALLOWED_KEYS:
+            raise ValueError(f"Unsupported workload argument {key!r}.")
+        if key_low in seen_lower:
+            raise ValueError(f"Duplicate argument {key!r}.")
+        seen_lower.add(key_low)
+        parsed[key] = _validate_workload_kv_value(key, val)
+    return parsed
+
+
+def workload_args_from_params(
+    params: dict[str, Any],
+    *,
+    target_focus: str = "all",
+    requested_mode: str | None = None,
+) -> dict[str, Any]:
+    """Build validated `avd_workload_model` arguments from parsed slash or query parameters."""
+    focus = str(target_focus or "all").strip()
+    if focus not in _workload_placement.VALID_TARGET_FOCUSES:
+        raise ValueError(f"Invalid targetFocus {focus!r}.")
+
+    has_intake_fields = bool(set(params.keys()) & (_WORKLOAD_COHORT_KEYS | {"cloudEnvironment", "region"}))
+    if requested_mode is not None:
+        mode = str(requested_mode).strip()
+        if mode not in ("estate", "intake"):
+            raise ValueError(f"Invalid mode {mode!r}; expected 'estate' or 'intake'.")
+        if mode == "estate" and has_intake_fields:
+            raise ValueError("mode='estate' does not accept intake cohort/region arguments.")
+    else:
+        mode = "intake" if has_intake_fields else "estate"
+
+    if mode == "estate":
+        out: dict[str, Any] = {"mode": "estate", "targetFocus": focus}
+        if "forPreset" in params:
+            out["forPreset"] = params["forPreset"]
+        if "ahubEligibleAttested" in params:
+            out["ahubEligibleAttested"] = bool(params["ahubEligibleAttested"])
+        return out
+
+    cohort: dict[str, Any] = {
+        "personaId": params.get("personaId", "knowledge-worker"),
+        "userCount": int(params.get("userCount", 100)),
+        "peakConcurrencyPct": float(params.get("peakConcurrencyPct", 0.8)),
+    }
+    for opt_key in (
+        "needsLocalAdmin",
+        "strict1to1",
+        "gpuRequired",
+        "remoteAppOnly",
+        "externalUsers",
+        "shiftPattern",
+    ):
+        if opt_key in params:
+            cohort[opt_key] = params[opt_key]
+
+    out = {
+        "mode": "intake",
+        "cloudEnvironment": params.get("cloudEnvironment", "commercial"),
+        "region": params.get("region", "centralus"),
+        "cohorts": [cohort],
+        "targetFocus": focus,
+    }
+    if "forPreset" in params:
+        out["forPreset"] = params["forPreset"]
+    if "ahubEligibleAttested" in params:
+        out["ahubEligibleAttested"] = bool(params["ahubEligibleAttested"])
+    return out
+
+
+def build_workload_model_args(slash_cmd: str, question: str) -> dict[str, Any]:
+    """Convert `/rightsize`, `/cost`, or `/place` command + optional `key=value` args into `avd_workload_model` args."""
+    focus = slash_cmd.lstrip("/").strip().lower()
+    if focus not in ("rightsize", "cost", "place"):
+        focus = "all"
+    parsed = parse_workload_slash_args(question)
+    return workload_args_from_params(parsed, target_focus=focus)
 
 
 def resolve_stance(

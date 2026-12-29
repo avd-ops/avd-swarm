@@ -1405,6 +1405,22 @@
     }
   }
 
+  function forwardTurnArtifact(turnResult) {
+    if (!turnResult || typeof turnResult !== "object") {
+      return;
+    }
+    const bridge = window.AVDWorkbenchBridge;
+    if (!bridge) {
+      return;
+    }
+    if (turnResult.placement && typeof bridge.onPlacementUpdate === "function") {
+      bridge.onPlacementUpdate(turnResult.placement);
+    }
+    if (turnResult.artifactTab && typeof bridge.selectTab === "function") {
+      bridge.selectTab(turnResult.artifactTab, { openPane: true, skipLoad: Boolean(turnResult.placement) });
+    }
+  }
+
   async function submitQuestion(text, opts) {
     resetIdleTimer();
     const options = opts || {};
@@ -1447,6 +1463,40 @@
 
     if (state.simMode) {
       const fixtures = window.AVD_BUDDY_FIXTURES;
+      const sm = /^(\/[a-z]+)(?:\s+.*)?$/i.exec(trimmed);
+      const sc = sm ? sm[1].toLowerCase() : "";
+      if (sc === "/budget" || sc === "/rightsize" || sc === "/cost" || sc === "/place") {
+        const placeOn = state.status.workloadPlacementEnabled !== false;
+        const isBudget = sc === "/budget" || (sc === "/cost" && !placeOn);
+        const focus = sc.slice(1);
+        const matched = {
+          id: "turn-" + focus + "-" + Date.now(),
+          operatorText: trimmed,
+          stance: "brief",
+          stanceSource: "slash",
+          sourceBadge: "0 tokens · rule-based",
+          mode: "light",
+          events: [],
+          artifactTab: isBudget || !placeOn ? "posture" : "placement",
+          answer: isBudget
+            ? ("AI spend: $" + Number(state.status.tokenSpendUsd || 0).toFixed(2) + " / $" + Number(state.status.tokenCapUsd || 5).toFixed(2) + " daily cap (0 tokens).")
+            : (placeOn
+              ? ("Opened placement (" + focus + ") at 0 tokens." + (sc === "/cost" ? " Run /budget for AI token caps." : ""))
+              : "Workload placement is disabled (AVD_WORKLOAD_PLACEMENT=0)."),
+          citations: [{ id: "slash-" + focus, label: sc + " (0 tokens)" }],
+          learnLinks: [],
+          aside: null,
+          plan: null
+        };
+        setStancePill("brief", { silent: true });
+        state.turns[state.turns.length - 1] = matched;
+        state.finishedAnswers += 1;
+        state.draftInMemory = "";
+        renderMessages();
+        forwardTurnArtifact(matched);
+        announcePolite("AVD Assistant answered: " + matched.answer);
+        return;
+      }
       const base = fixtures.matchFixtureReply(trimmed);
       const inferredStance = chipStance
         || (base.plan || /challenge|red.?team|stress.?test|risk|delete|drain/i.test(trimmed) ? "challenge"
@@ -1640,6 +1690,7 @@
       state.finishedAnswers += 1;
       state.draftInMemory = "";
       renderMessages();
+      forwardTurnArtifact(turnResult);
       announcePolite("AVD Assistant answered: " + (turnResult.answer || ""));
       if (state.settings.voice === "auto") {
         speakTurn(turnResult, resolveTurnMode(turnResult));

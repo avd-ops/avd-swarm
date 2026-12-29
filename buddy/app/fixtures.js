@@ -205,6 +205,7 @@
     operator: "operator@contoso.com",
     simMode: true,
     missionOverviewEnabled: true,
+    workloadPlacementEnabled: true,
     inboxStatus: "ok",
     inboxItems: DEMO_INBOX_ITEMS,
     waitingItems: [
@@ -499,6 +500,101 @@
     return Object.assign({}, PRESET_TURNS["idle-hosts"], { operatorText: String(operatorText) });
   }
 
+  const DEMO_WORKLOAD_PLACEMENT = {
+    schemaVersion: "workload-placement/v1",
+    artifactId: "placement-demo-0001",
+    layer: 0,
+    runtimeTier: "demo",
+    tokenCost: 0,
+    generatedAtUtc: "2026-12-28T12:00:00Z",
+    provenance: [{ source: "mission-overview", ref: "retail-catalog-demo", sha256Prefix: "0123456789abcdef" }],
+    meta: { scrubberVersion: "1.0.0", egressMode: "redacted", untrusted: true },
+    redacted: true,
+    _untrusted: true,
+    payload: {
+      mode: "demo",
+      sourceStatus: "ok",
+      sourceWarnings: [],
+      targetFocus: "all",
+      plan: {
+        schema: "avd-workload-plan/v1",
+        exportMode: "public-redacted",
+        exportable: true,
+        customOverridesApplied: false,
+        hasSuppressedSmallCohorts: false,
+        pricingCatalogSha256: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        pricedAtUtc: "2026-12-28T00:00:00Z",
+        stalePriceSnapshot: false,
+        pricingBasis: "retail-list",
+        cloudEnvironment: "commercial",
+        region: "eastus2",
+        inputConfidence: "observed",
+        tcoDisclosure: {
+          includedForPreset: "nz_clean",
+          includedLicensingLayer: false,
+          includedDualRunLayer: false,
+          includedPhysicalPcBaseline: false,
+          excludedMeters: [],
+          unknownMeters: [],
+          ceilingGateSeparate: true,
+          survivingCohortsOnly: true,
+          forStandingScope: "landing-zone-estate"
+        },
+        cohorts: [{
+          cohortId: "coh-demo-01",
+          userCount: 40,
+          personaId: "knowledge-worker",
+          inputConfidence: "observed",
+          regionalCapacityStatus: "available",
+          currentVsRightsized: {
+            currentTarget: "avd-pooled",
+            currentVmSku: "Standard_D8s_v5",
+            currentHostCount: 6,
+            currentMonthlyTco: 1420,
+            rightsizedTarget: "avd-pooled",
+            rightsizedVmSku: "Standard_D4s_v5",
+            rightsizedHostCount: 4,
+            rightsizedMonthlyTco: 890.5,
+            monthlySavingsUsd: 529.5,
+            uxGateBlocked: true,
+            uxBlockReasons: ["logon-hot"],
+            downsizeStatus: "deferred-pending-ux-fix"
+          },
+          eliminatedTargets: [{
+            target: "avd-remoteapp",
+            stage: "feasibility",
+            ruleId: "avd-remoteapp-full-desktop",
+            citationId: "spec-5.1-remoteapp",
+            reason: "Full desktop required."
+          }],
+          candidates: [
+            { candidateId: "avd-pooled:Standard_D4s_v5", target: "avd-pooled", status: "priced", isParetoOptimal: true, opsOverheadTier: "azure-iaas-managed", recurringMonthlyTco: 890.5 },
+            { candidateId: "win365-enterprise:4vcpu_16gb_128gb", target: "win365-enterprise", status: "priced", isParetoOptimal: true, opsOverheadTier: "saas-managed", recurringMonthlyTco: 1640 }
+          ],
+          recommendation: {
+            primaryCandidateId: "avd-pooled:Standard_D4s_v5",
+            primaryStatus: "priced",
+            rationale: "lowest-recurring-tco-matching-posture",
+            runnerUpCandidateIds: [],
+            runnerUpSimplicityCallouts: []
+          },
+          handoff: { type: "deploy-config-seed", seedRef: "seed-demo-01", target: "avd-pooled" }
+        }],
+        estateSummary: {
+          pricedCompleteTotalUsd: 890.5,
+          partialSubtotalUsd: 890.5,
+          unpricedCohortCount: 0,
+          forStandingLandingZoneMonthlyUsd: 1.7,
+          hasQuoteRequiredTargets: false,
+          hasUnknownMeters: false
+        }
+      },
+      uxGateSummary: { blockedCohortCount: 1, reasons: ["logon-hot"] },
+      riTrapCohorts: [{ cohortId: "coh-demo-01", candidateId: "avd-pooled:Standard_D4s_v5", autoscaleDutyCyclePct: 41.2, breakEvenUtilizationPct: 58 }],
+      aiBudgetNote: null
+    }
+  };
+
   global.AVD_BUDDY_FIXTURES = {
     INITIAL_STATUS: INITIAL_STATUS,
     SWITCH_MEANINGS: SWITCH_MEANINGS,
@@ -510,8 +606,11 @@
     DEMO_PLAN_OVERSIGHT: DEMO_PLAN_OVERSIGHT,
     DEMO_PLAN_STATE_DIFF: DEMO_PLAN_STATE_DIFF,
     DEMO_MISSION_OVERVIEW: DEMO_MISSION_OVERVIEW,
+    DEMO_WORKLOAD_PLACEMENT: DEMO_WORKLOAD_PLACEMENT,
+    DEMO_ARTIFACTS: { placement: DEMO_WORKLOAD_PLACEMENT },
     inboxItems: DEMO_INBOX_ITEMS,
     missionOverview: DEMO_MISSION_OVERVIEW,
+    workloadPlacement: DEMO_WORKLOAD_PLACEMENT,
     matchFixtureReply: matchFixtureReply
   };
 })(typeof window !== "undefined" ? window : globalThis);

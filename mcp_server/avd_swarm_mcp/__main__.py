@@ -80,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
 
     ap = argparse.ArgumentParser(
         prog="avd-swarm-mcp",
-        description="Local stdio MCP server for avd-swarm (Phase A, zero Azure writes, frozen 11-tool allowlist).",
+        description="Local stdio MCP server for avd-swarm (Phase A, zero Azure writes, frozen 12-tool allowlist).",
     )
     ap.add_argument("--vault", type=Path, default=None, help="Path to redacted-export directory (no raw .zip or C14).")
     ap.add_argument("--bundle-dir", type=Path, default=None, help="Confined output dir for non-approvable local bundles.")

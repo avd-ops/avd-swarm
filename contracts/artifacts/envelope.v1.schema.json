@@ -30,7 +30,8 @@
         "evidence-console/v1",
         "status-summary/v1",
         "budget-summary/v1",
-        "mission-overview/v1"
+        "mission-overview/v1",
+        "workload-placement/v1"
       ]
     },
     "artifactId": {

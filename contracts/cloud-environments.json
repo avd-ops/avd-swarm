@@ -83,6 +83,49 @@
         "watermarking": true,
         "udpShortpathPublicStun": true,
         "confidentialVms": true
+      },
+      "policyBuiltIns": {
+        "desktopVirtualization": [
+          "Configure Azure Virtual Desktop hostpool resources to use private DNS zones",
+          "Configure Azure Virtual Desktop hostpools with private endpoints",
+          "Azure Virtual Desktop hostpools should disable public network access only on session hosts",
+          "Configure Azure Virtual Desktop hostpools to disable public network access only for session hosts",
+          "Configure Azure Virtual Desktop workspace resources to use private DNS zones",
+          "Configure Azure Virtual Desktop workspaces with private endpoints",
+          "Azure Virtual Desktop workspaces should disable public network access",
+          "Azure Virtual Desktop hostpools should disable public network access",
+          "Configure Azure Virtual Desktop hostpools to disable public network access",
+          "Azure Virtual Desktop service should use private link",
+          "Configure Azure Virtual Desktop workspaces to disable public network access"
+        ],
+        "monitoringDine": [
+          "Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Event Hub",
+          "Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Event Hub",
+          "Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Event Hub",
+          "Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Event Hub",
+          "Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Log Analytics",
+          "Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Log Analytics",
+          "Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Log Analytics",
+          "Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Log Analytics",
+          "Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Storage",
+          "Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Storage",
+          "Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Storage",
+          "Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Storage",
+          "Enable logging by category group for Application group (microsoft.desktopvirtualization/applicationgroups) to Log Analytics",
+          "Enable logging by category group for Host pool (microsoft.desktopvirtualization/hostpools) to Log Analytics",
+          "Enable logging by category group for Workspace (microsoft.desktopvirtualization/workspaces) to Log Analytics"
+        ],
+        "mission": [
+          "Azure Virtual Desktop Host Pools should restrict RDP property configurations",
+          "Azure Virtual Desktop Host Pools should not allow links to external private endpoints",
+          "Azure Virtual Desktop Workspaces should not allow links to external private endpoints"
+        ],
+        "initiatives": [
+          "Enable allLogs category group resource logging for supported resources to Event Hub",
+          "Enable allLogs category group resource logging for supported resources to Log Analytics",
+          "Enable allLogs category group resource logging for supported resources to storage",
+          "Control the use of AVD for Cloud in Mission Platforms"
+        ]
       }
     },
     {
@@ -121,8 +164,8 @@
         ]
       },
       "privateDnsZones": {
-        "avdConnection": "privatelink.avd.azure.us",
-        "avdDiscovery": "privatelink.avd.azure.us",
+        "avdConnection": "privatelink.wvd.azure.us",
+        "avdDiscovery": "privatelink.wvd.azure.us",
         "avdGlobal": "privatelink-global.wvd.azure.us",
         "azureFiles": "privatelink.file.core.usgovcloudapi.net",
         "azureBlob": "privatelink.blob.core.usgovcloudapi.net",
@@ -151,6 +194,34 @@
         "watermarking": true,
         "udpShortpathPublicStun": true,
         "confidentialVms": false
+      },
+      "policyBuiltIns": {
+        "desktopVirtualization": [
+          "Configure Azure Virtual Desktop hostpool resources to use private DNS zones",
+          "Configure Azure Virtual Desktop hostpools with private endpoints",
+          "Azure Virtual Desktop hostpools should disable public network access only on session hosts",
+          "Configure Azure Virtual Desktop hostpools to disable public network access only for session hosts",
+          "Configure Azure Virtual Desktop workspace resources to use private DNS zones",
+          "Configure Azure Virtual Desktop workspaces with private endpoints",
+          "Azure Virtual Desktop workspaces should disable public network access",
+          "Azure Virtual Desktop hostpools should disable public network access",
+          "Configure Azure Virtual Desktop hostpools to disable public network access",
+          "Azure Virtual Desktop service should use private link",
+          "Configure Azure Virtual Desktop workspaces to disable public network access"
+        ],
+        "monitoringDine": [
+          "Enable logging by category group for Application group (microsoft.desktopvirtualization/applicationgroups) to Log Analytics",
+          "Enable logging by category group for Host pool (microsoft.desktopvirtualization/hostpools) to Log Analytics",
+          "Enable logging by category group for Workspace (microsoft.desktopvirtualization/workspaces) to Log Analytics"
+        ],
+        "mission": [
+          "Azure Virtual Desktop Host Pools should restrict RDP property configurations",
+          "Azure Virtual Desktop Host Pools should not allow links to external private endpoints",
+          "Azure Virtual Desktop Workspaces should not allow links to external private endpoints"
+        ],
+        "initiatives": [
+          "Control the use of AVD for Cloud in Mission Platforms"
+        ]
       }
     }
   ],
@@ -234,6 +305,49 @@
         "watermarking": true,
         "udpShortpathPublicStun": true,
         "confidentialVms": true
+      },
+      "policyBuiltIns": {
+        "desktopVirtualization": [
+          "Configure Azure Virtual Desktop hostpool resources to use private DNS zones",
+          "Configure Azure Virtual Desktop hostpools with private endpoints",
+          "Azure Virtual Desktop hostpools should disable public network access only on session hosts",
+          "Configure Azure Virtual Desktop hostpools to disable public network access only for session hosts",
+          "Configure Azure Virtual Desktop workspace resources to use private DNS zones",
+          "Configure Azure Virtual Desktop workspaces with private endpoints",
+          "Azure Virtual Desktop workspaces should disable public network access",
+          "Azure Virtual Desktop hostpools should disable public network access",
+          "Configure Azure Virtual Desktop hostpools to disable public network access",
+          "Azure Virtual Desktop service should use private link",
+          "Configure Azure Virtual Desktop workspaces to disable public network access"
+        ],
+        "monitoringDine": [
+          "Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Event Hub",
+          "Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Event Hub",
+          "Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Event Hub",
+          "Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Event Hub",
+          "Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Log Analytics",
+          "Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Log Analytics",
+          "Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Log Analytics",
+          "Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Log Analytics",
+          "Enable logging by category group for Application groups (microsoft.desktopvirtualization/applicationgroups) to Storage",
+          "Enable logging by category group for Host pools (microsoft.desktopvirtualization/hostpools) to Storage",
+          "Enable logging by category group for Scaling plans (microsoft.desktopvirtualization/scalingplans) to Storage",
+          "Enable logging by category group for Workspaces (microsoft.desktopvirtualization/workspaces) to Storage",
+          "Enable logging by category group for Application group (microsoft.desktopvirtualization/applicationgroups) to Log Analytics",
+          "Enable logging by category group for Host pool (microsoft.desktopvirtualization/hostpools) to Log Analytics",
+          "Enable logging by category group for Workspace (microsoft.desktopvirtualization/workspaces) to Log Analytics"
+        ],
+        "mission": [
+          "Azure Virtual Desktop Host Pools should restrict RDP property configurations",
+          "Azure Virtual Desktop Host Pools should not allow links to external private endpoints",
+          "Azure Virtual Desktop Workspaces should not allow links to external private endpoints"
+        ],
+        "initiatives": [
+          "Enable allLogs category group resource logging for supported resources to Event Hub",
+          "Enable allLogs category group resource logging for supported resources to Log Analytics",
+          "Enable allLogs category group resource logging for supported resources to storage",
+          "Control the use of AVD for Cloud in Mission Platforms"
+        ]
       }
     },
     "usgov": {
@@ -271,8 +385,8 @@
         ]
       },
       "privateDnsZones": {
-        "avdConnection": "privatelink.avd.azure.us",
-        "avdDiscovery": "privatelink.avd.azure.us",
+        "avdConnection": "privatelink.wvd.azure.us",
+        "avdDiscovery": "privatelink.wvd.azure.us",
         "avdGlobal": "privatelink-global.wvd.azure.us",
         "azureFiles": "privatelink.file.core.usgovcloudapi.net",
         "azureBlob": "privatelink.blob.core.usgovcloudapi.net",
@@ -301,6 +415,34 @@
         "watermarking": true,
         "udpShortpathPublicStun": true,
         "confidentialVms": false
+      },
+      "policyBuiltIns": {
+        "desktopVirtualization": [
+          "Configure Azure Virtual Desktop hostpool resources to use private DNS zones",
+          "Configure Azure Virtual Desktop hostpools with private endpoints",
+          "Azure Virtual Desktop hostpools should disable public network access only on session hosts",
+          "Configure Azure Virtual Desktop hostpools to disable public network access only for session hosts",
+          "Configure Azure Virtual Desktop workspace resources to use private DNS zones",
+          "Configure Azure Virtual Desktop workspaces with private endpoints",
+          "Azure Virtual Desktop workspaces should disable public network access",
+          "Azure Virtual Desktop hostpools should disable public network access",
+          "Configure Azure Virtual Desktop hostpools to disable public network access",
+          "Azure Virtual Desktop service should use private link",
+          "Configure Azure Virtual Desktop workspaces to disable public network access"
+        ],
+        "monitoringDine": [
+          "Enable logging by category group for Application group (microsoft.desktopvirtualization/applicationgroups) to Log Analytics",
+          "Enable logging by category group for Host pool (microsoft.desktopvirtualization/hostpools) to Log Analytics",
+          "Enable logging by category group for Workspace (microsoft.desktopvirtualization/workspaces) to Log Analytics"
+        ],
+        "mission": [
+          "Azure Virtual Desktop Host Pools should restrict RDP property configurations",
+          "Azure Virtual Desktop Host Pools should not allow links to external private endpoints",
+          "Azure Virtual Desktop Workspaces should not allow links to external private endpoints"
+        ],
+        "initiatives": [
+          "Control the use of AVD for Cloud in Mission Platforms"
+        ]
       }
     }
   }

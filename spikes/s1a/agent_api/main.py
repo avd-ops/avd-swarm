@@ -31,10 +31,12 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import sys
 import time
+import urllib.parse
 import uuid
 from pathlib import Path
 from typing import Any
@@ -86,8 +88,11 @@ from avd_gateway.shield import (
 )
 from avd_runner.api import load_all
 from avd_runner.runbook import SCOPE_KEYS
+from avd_swarm_mcp import workload_placement as workload_placement_mod
+from avd_swarm_mcp.contracts import InputValidationError
 from avd_swarm_mcp.egress import EgressChokepoint
 from avd_swarm_mcp.mission_overview import generate_mission_id, slice_trace_after
+from avd_swarm_mcp.tools import AvdSwarmMcpCore, ToolExecutionError
 
 import mcp_tool_server
 import mission_store
@@ -776,11 +781,24 @@ def operator_claims(request: Request) -> dict:
     return claims
 
 
-def guarded(handler, *, allow_buddy: bool = False, allow_mcp_missions: bool = False, require_assertion: bool = False):
+def guarded(
+    handler,
+    *,
+    allow_buddy: bool = False,
+    allow_mcp_missions: bool = False,
+    require_assertion: bool = False,
+    no_store: bool = False,
+):
+    err_headers = {"Cache-Control": "no-store"} if no_store else None
+
     async def wrapper(request: Request):
         hosted_errors = validate_hosted_config()
         if hosted_errors:
-            return JSONResponse({"error": "hosted config invalid", "details": hosted_errors}, status_code=503)
+            return JSONResponse(
+                {"error": "hosted config invalid", "details": hosted_errors},
+                status_code=503,
+                headers=err_headers,
+            )
         caller_service = ""
         try:
             if allow_buddy or allow_mcp_missions:
@@ -797,7 +815,7 @@ def guarded(handler, *, allow_buddy: bool = False, allow_mcp_missions: bool = Fa
                 operator_claims(request)
                 caller_service = "operator"
         except (PermissionError, jwt.PyJWTError) as error:
-            return JSONResponse({"error": f"unauthorized: {error}"}, status_code=401)
+            return JSONResponse({"error": f"unauthorized: {error}"}, status_code=401, headers=err_headers)
         if require_assertion or AVD_HOSTED:
             raw_body = await _raw_body(request)
             try:
@@ -808,10 +826,10 @@ def guarded(handler, *, allow_buddy: bool = False, allow_mcp_missions: bool = Fa
                     caller_service=caller_service,
                 )
             except OperatorAssertionError as error:
-                return JSONResponse({"error": f"invalid assertion: {error}"}, status_code=401)
+                return JSONResponse({"error": f"invalid assertion: {error}"}, status_code=401, headers=err_headers)
             except Exception as error:
                 log.error("assertion verification backend failed: %s", type(error).__name__)
-                return JSONResponse({"error": "assertion verification unavailable"}, status_code=503)
+                return JSONResponse({"error": "assertion verification unavailable"}, status_code=503, headers=err_headers)
             _set_request_auth(request, verified, raw_body)
         return await handler(request)
     return wrapper
@@ -1966,6 +1984,257 @@ async def missions_feedback(request: Request) -> Response:
     return JSONResponse(updated, status_code=200, headers={"Cache-Control": "no-store"})
 
 
+_PLACEMENT_NO_STORE_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+}
+_PLACEMENT_INTAKE_ALLOWED_KEYS = frozenset(
+    {
+        "cloudEnvironment",
+        "region",
+        "personaId",
+        "userCount",
+        "peakConcurrencyPct",
+        "needsLocalAdmin",
+        "strict1to1",
+        "gpuRequired",
+        "remoteAppOnly",
+        "externalUsers",
+        "shiftPattern",
+        "forPreset",
+        "ahubEligibleAttested",
+    }
+)
+_PLACEMENT_COHORT_KEYS = frozenset(
+    {
+        "personaId",
+        "userCount",
+        "peakConcurrencyPct",
+        "needsLocalAdmin",
+        "strict1to1",
+        "gpuRequired",
+        "remoteAppOnly",
+        "externalUsers",
+        "shiftPattern",
+    }
+)
+_PLACEMENT_BOOL_KEYS = frozenset(
+    {
+        "needsLocalAdmin",
+        "strict1to1",
+        "gpuRequired",
+        "remoteAppOnly",
+        "externalUsers",
+        "ahubEligibleAttested",
+    }
+)
+_PLACEMENT_URL_RE = re.compile(r"https?://", re.IGNORECASE)
+_PLACEMENT_NAN_INF = frozenset(
+    {"nan", "+nan", "-nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"}
+)
+_PLACEMENT_FORBIDDEN_LOWER = frozenset(k.lower() for k in workload_placement_mod.FORBIDDEN_WORKLOAD_INPUT_KEYS)
+
+
+def _parse_workload_placement_request(request: Request) -> dict[str, Any]:
+    raw_query = str(getattr(getattr(request, "url", None), "query", "") or "")
+    if raw_query:
+        pairs = urllib.parse.parse_qsl(raw_query, keep_blank_values=True)
+    else:
+        qp = getattr(request, "query_params", None)
+        if qp is None:
+            pairs = []
+        elif hasattr(qp, "multi_items"):
+            pairs = list(qp.multi_items())
+        elif isinstance(qp, dict) or hasattr(qp, "items"):
+            pairs = list(qp.items())
+        else:
+            pairs = []
+
+    seen_lower: set[str] = set()
+    focus = "all"
+    requested_mode: str | None = None
+    intake: dict[str, Any] = {}
+
+    for raw_key, raw_val in pairs:
+        key = str(raw_key)
+        val = str(raw_val)
+        workload_placement_mod.reject_smuggling_chars(key, path="queryKey")
+        workload_placement_mod.reject_smuggling_chars(val, path=f"query[{key!r}]")
+        key_low = key.lower()
+        if key_low in seen_lower:
+            raise InputValidationError(f"Duplicate query parameter {key!r}.")
+        seen_lower.add(key_low)
+        if key_low in _PLACEMENT_FORBIDDEN_LOWER or key in workload_placement_mod.FORBIDDEN_WORKLOAD_INPUT_KEYS:
+            raise InputValidationError(f"Forbidden workload query parameter {key!r}.")
+        if key == "focus":
+            if val not in workload_placement_mod.VALID_TARGET_FOCUSES:
+                raise InputValidationError(f"Invalid targetFocus {val!r}.")
+            focus = val
+            continue
+        if key == "mode":
+            if val not in ("estate", "intake"):
+                raise InputValidationError(f"Invalid mode {val!r}.")
+            requested_mode = val
+            continue
+        if key not in _PLACEMENT_INTAKE_ALLOWED_KEYS:
+            raise InputValidationError(f"Unsupported workload query parameter {key!r}.")
+        if not val or len(val) > 64:
+            raise InputValidationError(f"Invalid value for {key!r}.")
+        if val.lower() in _PLACEMENT_NAN_INF:
+            raise InputValidationError(f"NaN/Infinity rejected for {key!r}.")
+        if _PLACEMENT_URL_RE.search(val) or "/" in val or "\\" in val or ":" in val:
+            raise InputValidationError(f"Paths and URLs rejected for {key!r}.")
+
+        if key == "cloudEnvironment":
+            low = val.lower()
+            if low not in workload_placement_mod.VALID_CLOUD_ENVIRONMENTS:
+                raise InputValidationError(f"Unsupported cloudEnvironment {val!r}.")
+            intake[key] = low
+        elif key == "region":
+            low = val.lower()
+            if not workload_placement_mod.REGION_RE.match(low):
+                raise InputValidationError(f"Invalid region {val!r}.")
+            intake[key] = low
+        elif key == "personaId":
+            if val not in workload_placement_mod.VALID_PERSONA_IDS:
+                raise InputValidationError(f"Invalid personaId {val!r}.")
+            intake[key] = val
+        elif key == "userCount":
+            if not re.fullmatch(r"\d+", val) or not (10 <= int(val) <= 1_000_000):
+                raise InputValidationError(f"Invalid userCount {val!r}.")
+            intake[key] = int(val)
+        elif key == "peakConcurrencyPct":
+            try:
+                pct = float(val)
+            except ValueError as exc:
+                raise InputValidationError(f"Invalid peakConcurrencyPct {val!r}.") from exc
+            if not math.isfinite(pct) or not (0.05 <= pct <= 1.0):
+                raise InputValidationError(f"peakConcurrencyPct out of range: {val!r}.")
+            intake[key] = pct
+        elif key in _PLACEMENT_BOOL_KEYS:
+            low = val.lower()
+            if low in ("true", "1"):
+                intake[key] = True
+            elif low in ("false", "0"):
+                intake[key] = False
+            else:
+                raise InputValidationError(f"Invalid boolean {key!r}: {val!r}.")
+        elif key == "shiftPattern":
+            if val not in workload_placement_mod.VALID_SHIFT_PATTERNS:
+                raise InputValidationError(f"Invalid shiftPattern {val!r}.")
+            intake[key] = val
+        elif key == "forPreset":
+            if val not in workload_placement_mod.VALID_FOR_PRESETS:
+                raise InputValidationError(f"Invalid forPreset {val!r}.")
+            intake[key] = val
+
+    has_intake_fields = bool(set(intake.keys()) & (_PLACEMENT_COHORT_KEYS | {"cloudEnvironment", "region"}))
+    mode = requested_mode if requested_mode is not None else ("intake" if has_intake_fields else "estate")
+    if mode == "estate" and has_intake_fields:
+        raise InputValidationError("mode='estate' does not accept intake arguments.")
+
+    if mode == "estate":
+        out: dict[str, Any] = {"mode": "estate", "targetFocus": focus}
+        if "forPreset" in intake:
+            out["forPreset"] = intake["forPreset"]
+        if "ahubEligibleAttested" in intake:
+            out["ahubEligibleAttested"] = bool(intake["ahubEligibleAttested"])
+        return out
+
+    cohort: dict[str, Any] = {
+        "personaId": intake.get("personaId", "knowledge-worker"),
+        "userCount": int(intake.get("userCount", 100)),
+        "peakConcurrencyPct": float(intake.get("peakConcurrencyPct", 0.8)),
+    }
+    for opt_key in (
+        "needsLocalAdmin",
+        "strict1to1",
+        "gpuRequired",
+        "remoteAppOnly",
+        "externalUsers",
+        "shiftPattern",
+    ):
+        if opt_key in intake:
+            cohort[opt_key] = intake[opt_key]
+    out = {
+        "mode": "intake",
+        "cloudEnvironment": intake.get("cloudEnvironment", "commercial"),
+        "region": intake.get("region", "centralus"),
+        "cohorts": [cohort],
+        "targetFocus": focus,
+    }
+    if "forPreset" in intake:
+        out["forPreset"] = intake["forPreset"]
+    if "ahubEligibleAttested" in intake:
+        out["ahubEligibleAttested"] = bool(intake["ahubEligibleAttested"])
+    return out
+
+
+async def workload_placement(request: Request) -> JSONResponse:
+    """Layer 0 read-only workload placement endpoint proxied by Tier 2 buddy."""
+    if not workload_placement_mod.workload_placement_enabled():
+        return JSONResponse(
+            {"error": "workload-placement-disabled"},
+            status_code=404,
+            headers=_PLACEMENT_NO_STORE_HEADERS,
+        )
+    ks_resp = _check_mission_kill_switch(request)
+    if ks_resp is not None:
+        ks_resp.headers["Cache-Control"] = "no-store"
+        ks_resp.headers["X-Content-Type-Options"] = "nosniff"
+        return ks_resp
+
+    try:
+        tool_args = _parse_workload_placement_request(request)
+    except (InputValidationError, ValueError) as exc:
+        return JSONResponse(
+            {"error": "invalid-workload-input", "detail": str(exc)},
+            status_code=400,
+            headers=_PLACEMENT_NO_STORE_HEADERS,
+        )
+
+    raw_vault = os.environ.get("AVD_VAULT_DIR", "").strip()
+    vault_dir: Path | None = None
+    if raw_vault:
+        cand = Path(raw_vault)
+        if cand.exists() and cand.is_dir() and not cand.is_symlink():
+            vault_dir = cand.resolve()
+
+    core = AvdSwarmMcpCore(
+        repo_root=ROOT,
+        vault_dir=vault_dir,
+        switch_file=None,
+        egress_mode="redacted",
+    )
+    try:
+        result = core.call_tool("avd_workload_model", tool_args)
+    except InputValidationError as exc:
+        return JSONResponse(
+            {"error": "invalid-workload-input", "detail": str(exc)},
+            status_code=400,
+            headers=_PLACEMENT_NO_STORE_HEADERS,
+        )
+    except workload_placement_mod.CatalogIntegrityError as exc:
+        return JSONResponse(
+            {"error": "catalog-integrity-error", "detail": str(exc)},
+            status_code=503,
+            headers=_PLACEMENT_NO_STORE_HEADERS,
+        )
+    except ToolExecutionError as exc:
+        status_code = 503 if exc.code == -32001 else (404 if exc.code == -32002 else 400)
+        return JSONResponse(
+            {"error": "workload-placement-error", "detail": str(exc)},
+            status_code=status_code,
+            headers=_PLACEMENT_NO_STORE_HEADERS,
+        )
+
+    return JSONResponse(
+        result["structuredContent"],
+        status_code=200,
+        headers=_PLACEMENT_NO_STORE_HEADERS,
+    )
+
+
 async def cost_status(request: Request) -> JSONResponse:
     """Authenticated caller-scoped remaining allowance and shared F0 budget status."""
     operator_hash = _operator_hash_from_request(request) or "operator"
@@ -2244,6 +2513,7 @@ app = Starlette(routes=[
     Route("/missions/export", guarded(missions_export, allow_buddy=True, require_assertion=True)),
     Route("/missions/{mission_id}", guarded(missions_get, allow_buddy=True, allow_mcp_missions=True, require_assertion=True)),
     Route("/missions/{mission_id}/feedback", guarded(missions_feedback, allow_buddy=True, require_assertion=True), methods=["POST"]),
+    Route("/api/artifacts/workload-placement", guarded(workload_placement, allow_buddy=True, require_assertion=True, no_store=True)),
     Route("/cost", guarded(cost_status, allow_buddy=True, require_assertion=True)),
     Route("/stop", guarded(stop, allow_buddy=True, require_assertion=True), methods=["POST"]),
     Route("/runbook", runbook, methods=["POST"]),

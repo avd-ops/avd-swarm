@@ -427,7 +427,10 @@ class WorkbenchPhase1ServerTests(unittest.TestCase):
         expected_tabs = {
             "/assess": "posture",
             "/triage": "posture",
-            "/cost": "posture",
+            "/budget": "posture",
+            "/rightsize": "placement",
+            "/cost": "placement",
+            "/place": "placement",
             "/deploy": "deploy",
             "/benchmark": "benchmark",
             "/optimize": "benchmark",

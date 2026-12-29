@@ -494,6 +494,28 @@
       "evidences": []
     },
     {
+      "id": "c11.hostPool.sizing",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/sizing",
+      "grain": "hostPool",
+      "unit": "object",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.hostPool.regionalCapacityStatus",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/hostPools/*/regionalCapacityStatus",
+      "grain": "hostPool",
+      "unit": "enum",
+      "privacy": "public",
+      "status": "built",
+      "evidences": []
+    },
+    {
       "id": "c11.hostPool.images",
       "tier": "azure",
       "contract": "C11",
@@ -2512,6 +2534,17 @@
       "grain": "subscription",
       "unit": "count",
       "privacy": "count",
+      "status": "built",
+      "evidences": []
+    },
+    {
+      "id": "c11.policy.builtInDefinitions",
+      "tier": "azure",
+      "contract": "C11",
+      "path": "/subscriptions/*/policy/builtInDefinitions",
+      "grain": "subscription",
+      "unit": "enum",
+      "privacy": "public",
       "status": "built",
       "evidences": []
     },

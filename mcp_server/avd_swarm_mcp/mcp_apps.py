@@ -53,6 +53,7 @@ SAMPLE_APP_SCHEMA_VERSIONS: dict[str, str] = {
     "benchmark": "benchmark-optimize/v1",
     "lineage": "second-brain-lineage/v1",
     "mission": "mission-overview/v1",
+    "placement": "workload-placement/v1",
 }
 
 
@@ -82,6 +83,53 @@ def build_sample_mcp_app_envelope(artifact_kind: str) -> dict[str, Any]:
     kind = str(artifact_kind or "").strip().lower()
     if kind not in SAMPLE_APP_SCHEMA_VERSIONS:
         raise ValueError(f"Unsupported MCP App artifact kind: {artifact_kind!r}")
+    if kind == "placement":
+        return {
+            "schemaVersion": SAMPLE_APP_SCHEMA_VERSIONS[kind],
+            "payload": {
+                "mode": "demo",
+                "sourceStatus": "ok",
+                "sourceWarnings": [],
+                "targetFocus": "all",
+                "plan": {
+                    "schema": "avd-workload-plan/v1",
+                    "exportMode": "public-redacted",
+                    "exportable": True,
+                    "customOverridesApplied": False,
+                    "hasSuppressedSmallCohorts": False,
+                    "pricingCatalogSha256": "sha256:" + "0" * 64,
+                    "pricedAtUtc": "2026-12-28T00:00:00Z",
+                    "stalePriceSnapshot": False,
+                    "pricingBasis": "retail-list",
+                    "cloudEnvironment": "commercial",
+                    "region": "centralus",
+                    "inputConfidence": "prior",
+                    "tcoDisclosure": {
+                        "includedForPreset": "ent_std_q4_e5",
+                        "includedLicensingLayer": False,
+                        "includedDualRunLayer": False,
+                        "includedPhysicalPcBaseline": False,
+                        "excludedMeters": [],
+                        "unknownMeters": [],
+                        "ceilingGateSeparate": True,
+                        "survivingCohortsOnly": True,
+                        "forStandingScope": "landing-zone-estate",
+                    },
+                    "cohorts": [],
+                    "estateSummary": {
+                        "pricedCompleteTotalUsd": None,
+                        "partialSubtotalUsd": 0.0,
+                        "unpricedCohortCount": 0,
+                        "forStandingLandingZoneMonthlyUsd": 0.0,
+                        "hasQuoteRequiredTargets": False,
+                        "hasUnknownMeters": False,
+                    },
+                },
+                "uxGateSummary": {"blockedCohortCount": 0, "reasons": []},
+                "riTrapCohorts": [],
+                "aiBudgetNote": None,
+            },
+        }
     return {
         "schemaVersion": SAMPLE_APP_SCHEMA_VERSIONS[kind],
         "payload": {},
@@ -279,6 +327,229 @@ def _render_mission_html(schema_ver: str, payload: dict[str, Any]) -> str:
     )
 
 
+def _format_money(val: Any) -> str:
+    if val is None or isinstance(val, bool):
+        return "n/a"
+    if isinstance(val, (int, float)):
+        return f"${float(val):,.2f}"
+    return _sanitize_mcp_text(val)
+
+
+def _render_placement_html(schema_ver: str, payload: dict[str, Any]) -> str:
+    """Render semantic zero-JS HTML for `ui://avd-workbench/placement` (zero approve buttons/inline JS/CSS)."""
+    mode = _sanitize_mcp_text(payload.get("mode") or "demo")
+    target_focus = _sanitize_mcp_text(payload.get("targetFocus") or "all")
+    source_status = _sanitize_mcp_text(payload.get("sourceStatus") or "ok")
+    warnings_raw = payload.get("sourceWarnings") if isinstance(payload.get("sourceWarnings"), list) else []
+    warnings_text = _sanitize_mcp_text(", ".join(str(w) for w in warnings_raw) if warnings_raw else "none")
+
+    plan = payload.get("plan") if isinstance(payload.get("plan"), dict) else {}
+    cloud_env = _sanitize_mcp_text(plan.get("cloudEnvironment") or "commercial")
+    region = _sanitize_mcp_text(plan.get("region") or "centralus")
+    pricing_basis = _sanitize_mcp_text(plan.get("pricingBasis") or "retail-list")
+    priced_at = _sanitize_mcp_text(plan.get("pricedAtUtc") or "unknown")
+    catalog_sha = _sanitize_mcp_text(plan.get("pricingCatalogSha256") or "unknown")
+    stale_snap = bool(plan.get("stalePriceSnapshot", False))
+    suppressed_small = bool(plan.get("hasSuppressedSmallCohorts", False))
+    sovereign_notice = plan.get("sovereignNotice")
+
+    freshness_banner = ""
+    if stale_snap or str(payload.get("sourceStatus") or "") != "ok":
+        freshness_banner = (
+            f'<p role="status"><strong>Catalog / Telemetry Notice:</strong> '
+            f"status=<code>{source_status}</code>, warnings={warnings_text}, "
+            f"stalePriceSnapshot=<code>{_sanitize_mcp_text(str(stale_snap).lower())}</code>.</p>"
+        )
+    suppressed_note = (
+        '<p role="status">Small cohorts (&lt; 10 users) or complementary cells were suppressed for k-anonymity.</p>'
+        if suppressed_small
+        else ""
+    )
+    sovereign_note = (
+        f'<p role="note"><strong>Sovereign notice:</strong> {_sanitize_mcp_text(sovereign_notice)}</p>'
+        if sovereign_notice
+        else ""
+    )
+
+    summary = plan.get("estateSummary") if isinstance(plan.get("estateSummary"), dict) else {}
+    disclosure = plan.get("tcoDisclosure") if isinstance(plan.get("tcoDisclosure"), dict) else {}
+    for_preset = _sanitize_mcp_text(disclosure.get("includedForPreset") or "none")
+    for_scope = _sanitize_mcp_text(disclosure.get("forStandingScope") or "landing-zone-estate")
+    for_monthly = _format_money(summary.get("forStandingLandingZoneMonthlyUsd"))
+    priced_total = _format_money(summary.get("pricedCompleteTotalUsd"))
+    partial_total = _format_money(summary.get("partialSubtotalUsd"))
+    unpriced_cnt = _sanitize_mcp_text(str(_safe_int(summary.get("unpricedCohortCount"), 0)))
+
+    ux_summary = payload.get("uxGateSummary") if isinstance(payload.get("uxGateSummary"), dict) else {}
+    ux_blocked_count = _sanitize_mcp_text(str(_safe_int(ux_summary.get("blockedCohortCount"), 0)))
+    ux_reasons_raw = ux_summary.get("reasons") if isinstance(ux_summary.get("reasons"), list) else []
+    ux_reasons_html = (
+        "".join(f"<li>{_sanitize_mcp_text(r)}</li>" for r in ux_reasons_raw)
+        if ux_reasons_raw
+        else "<li>No cohorts blocked by UX safety gate.</li>"
+    )
+
+    ri_traps_raw = payload.get("riTrapCohorts") if isinstance(payload.get("riTrapCohorts"), list) else []
+    if ri_traps_raw:
+        ri_items = "".join(
+            f"<li>Cohort <code>{_sanitize_mcp_text(t.get('cohortId'))}</code> / "
+            f"<code>{_sanitize_mcp_text(t.get('candidateId'))}</code>: "
+            f"duty cycle {_sanitize_mcp_text(t.get('autoscaleDutyCyclePct'))}% &lt; "
+            f"break-even {_sanitize_mcp_text(t.get('breakEvenUtilizationPct'))}%</li>"
+            for t in ri_traps_raw
+            if isinstance(t, dict)
+        )
+        ri_banner_html = (
+            '<p role="status"><strong>RI-trap warning:</strong> Autoscale duty cycle is below '
+            f"reservation break-even utilization for {len(ri_traps_raw)} candidate(s).</p>"
+            f"<ul>{ri_items}</ul>"
+        )
+    else:
+        ri_banner_html = "<p>No reservation utilization traps detected.</p>"
+
+    cohorts_raw = plan.get("cohorts") if isinstance(plan.get("cohorts"), list) else []
+    brownfield_rows: list[str] = []
+    pareto_rows: list[str] = []
+    whynot_rows: list[str] = []
+
+    for idx, cohort in enumerate(cohorts_raw):
+        if not isinstance(cohort, dict):
+            continue
+        cid = _sanitize_mcp_text(cohort.get("cohortId") or f"cohort-{idx}")
+        persona = _sanitize_mcp_text(cohort.get("personaId") or "unknown")
+        cap_status = _sanitize_mcp_text(cohort.get("regionalCapacityStatus") or "unknown")
+
+        cvr = cohort.get("currentVsRightsized")
+        if isinstance(cvr, dict):
+            brownfield_rows.append(
+                f"<tr><td><code>{cid}</code></td>"
+                f"<td>{_sanitize_mcp_text(cvr.get('currentTarget'))} / {_sanitize_mcp_text(cvr.get('currentVmSku') or 'n/a')} "
+                f"({_sanitize_mcp_text(cvr.get('currentHostCount') if cvr.get('currentHostCount') is not None else 'n/a')} hosts)</td>"
+                f"<td>{_sanitize_mcp_text(cvr.get('rightsizedTarget'))} / {_sanitize_mcp_text(cvr.get('rightsizedVmSku') or 'n/a')} "
+                f"({_sanitize_mcp_text(cvr.get('rightsizedHostCount') if cvr.get('rightsizedHostCount') is not None else 'n/a')} hosts)</td>"
+                f"<td>{_sanitize_mcp_text(cvr.get('downsizeStatus') or ('deferred-pending-ux-fix' if cvr.get('uxGateBlocked') else 'allowed'))}</td></tr>"
+            )
+
+        rec = cohort.get("recommendation") if isinstance(cohort.get("recommendation"), dict) else {}
+        primary_id = rec.get("primaryCandidateId")
+        cands = cohort.get("candidates") if isinstance(cohort.get("candidates"), list) else []
+        for cand in cands:
+            if not isinstance(cand, dict):
+                continue
+            cand_id = cand.get("candidateId")
+            is_pareto = bool(cand.get("isParetoOptimal", False))
+            if not is_pareto and cand_id != primary_id:
+                continue
+            sz = cand.get("sizing") if isinstance(cand.get("sizing"), dict) else {}
+            sku = _sanitize_mcp_text(sz.get("sku") or "n/a")
+            hosts = sz.get("hosts")
+            hosts_txt = _sanitize_mcp_text(str(hosts)) if hosts is not None else "n/a"
+            tco_txt = _format_money(cand.get("recurringMonthlyTco"))
+            u_hr = cand.get("costPerGoodUserHour")
+            if u_hr is None:
+                u_hr = cand.get("costPerModeledUserHour")
+            u_hr_txt = _format_usd(u_hr)
+            pareto_rows.append(
+                f"<tr><td><code>{cid}</code></td><td>{persona}</td>"
+                f"<td><code>{_sanitize_mcp_text(cand_id)}</code>{' (Primary)' if cand_id == primary_id else ''}</td>"
+                f"<td>{sku}</td><td>{hosts_txt}</td>"
+                f"<td>{_sanitize_mcp_text(cand.get('opsOverheadTier'))}</td>"
+                f"<td>{_sanitize_mcp_text(cand.get('status'))}</td>"
+                f"<td>{tco_txt}</td><td>{u_hr_txt}</td><td>{cap_status}</td></tr>"
+            )
+
+        elims = cohort.get("eliminatedTargets") if isinstance(cohort.get("eliminatedTargets"), list) else []
+        for el in elims:
+            if not isinstance(el, dict):
+                continue
+            whynot_rows.append(
+                f"<tr><td><code>{cid}</code></td>"
+                f"<td><code>{_sanitize_mcp_text(el.get('target'))}</code></td>"
+                f"<td>{_sanitize_mcp_text(el.get('stage'))}</td>"
+                f"<td><code>{_sanitize_mcp_text(el.get('ruleId'))}</code></td>"
+                f"<td><code>{_sanitize_mcp_text(el.get('citationId'))}</code></td>"
+                f"<td>{_sanitize_mcp_text(el.get('reason'))}</td></tr>"
+            )
+
+    brownfield_html = (
+        "<table><caption>Brownfield current vs rightsized deltas</caption>"
+        "<thead><tr><th>Cohort</th><th>Current</th><th>Rightsized</th><th>Downsize Status</th></tr></thead>"
+        f"<tbody>{''.join(brownfield_rows)}</tbody></table>"
+        if brownfield_rows
+        else "<p>No brownfield pool deltas supplied.</p>"
+    )
+    pareto_tbody = (
+        "".join(pareto_rows)
+        if pareto_rows
+        else '<tr><td colspan="10">No Pareto-optimal candidates modeled.</td></tr>'
+    )
+    whynot_tbody = (
+        "".join(whynot_rows)
+        if whynot_rows
+        else '<tr><td colspan="6">No eliminated targets recorded.</td></tr>'
+    )
+
+    ai_budget_note = payload.get("aiBudgetNote")
+    ai_note_html = (
+        f'<section aria-label="AI budget pointer"><p role="note"><strong>AI budget note:</strong> '
+        f"{_sanitize_mcp_text(ai_budget_note)}</p></section>"
+        if isinstance(ai_budget_note, str) and ai_budget_note.strip()
+        else ""
+    )
+
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        "<title>AVD Workbench placement</title></head>"
+        "<body><main>"
+        "<h1>AVD Workload Placement</h1>"
+        f"<p>Schema: <code>{schema_ver}</code> (read-only, zero approve buttons)</p>"
+        "<p><strong>Desktop retention notice:</strong> Desktop MCP hosts may persist tool and "
+        "resource outputs locally on disk outside browser <code>no-store</code> controls.</p>"
+        f"{freshness_banner}{suppressed_note}{sovereign_note}"
+        '<section aria-label="Summary"><h2>Summary</h2><dl>'
+        f"<dt>Mode</dt><dd>{mode}</dd>"
+        f"<dt>Focus</dt><dd>{target_focus}</dd>"
+        f"<dt>Cloud / Region</dt><dd>{cloud_env} / {region}</dd>"
+        f"<dt>Source Status</dt><dd>{source_status}</dd>"
+        f"<dt>Pricing Basis</dt><dd>{pricing_basis}</dd>"
+        f"<dt>Catalog Priced At</dt><dd>{priced_at}</dd>"
+        f"<dt>Catalog SHA-256</dt><dd><code>{catalog_sha}</code></dd>"
+        f"<dt>Priced Complete Total (Monthly)</dt><dd>{priced_total}</dd>"
+        f"<dt>Partial Subtotal (Monthly)</dt><dd>{partial_total}</dd>"
+        f"<dt>Unpriced Cohorts</dt><dd>{unpriced_cnt}</dd>"
+        "</dl></section>"
+        '<section aria-label="Landing-zone standing infrastructure (Layer C FOR)">'
+        "<h2>Landing-Zone Standing Infrastructure (Layer C FOR — Isolated)</h2>"
+        "<p>Layer C Fixed/Operational Recurring (FOR) standing costs are tracked strictly at "
+        "landing-zone estate scope and excluded from per-pool primary Pareto sorting.</p><dl>"
+        f"<dt>FOR Preset</dt><dd><code>{for_preset}</code></dd>"
+        f"<dt>FOR Scope</dt><dd><code>{for_scope}</code></dd>"
+        f"<dt>Standing Monthly USD</dt><dd>{for_monthly}</dd>"
+        "</dl></section>"
+        '<section aria-label="UX safety gate and brownfield deltas">'
+        "<h2>UX Safety Gate &amp; Brownfield Deltas</h2>"
+        f"<p>Blocked cohorts: <strong>{ux_blocked_count}</strong></p>"
+        f"<ul>{ux_reasons_html}</ul>{brownfield_html}</section>"
+        '<section aria-label="Reservation utilization warnings">'
+        f"<h2>Reservation Utilization Warnings</h2>{ri_banner_html}</section>"
+        '<section aria-label="Pareto target comparison">'
+        "<h2>Pareto Target Comparison (Excludes Layer C FOR)</h2>"
+        "<table><caption>Pareto-optimal and primary placement candidates</caption>"
+        "<thead><tr><th>Cohort</th><th>Persona</th><th>Candidate</th><th>SKU</th>"
+        "<th>Hosts</th><th>Ops Tier</th><th>Status</th><th>Monthly TCO</th>"
+        "<th>Unit-Hour</th><th>Capacity</th></tr></thead>"
+        f"<tbody>{pareto_tbody}</tbody></table></section>"
+        '<section aria-label="Why Not eliminated targets">'
+        "<h2>Why Not — Eliminated Targets</h2>"
+        "<table><caption>Stage 1 and Stage 2 eliminated targets</caption>"
+        "<thead><tr><th>Cohort</th><th>Target</th><th>Stage</th><th>Rule ID</th>"
+        "<th>Citation ID</th><th>Reason</th></tr></thead>"
+        f"<tbody>{whynot_tbody}</tbody></table></section>"
+        f"{ai_note_html}"
+        "</main></body></html>"
+    )
+
+
 def render_mcp_app_resource(artifact_kind: str, envelope: dict[str, Any]) -> dict[str, Any]:
     """Build an `ext-apps` 2026-01-26 `ui://avd-workbench/<artifact>` descriptor with zero JS or approve buttons."""
     kind = str(artifact_kind or "").strip().lower()
@@ -294,6 +565,10 @@ def render_mcp_app_resource(artifact_kind: str, envelope: dict[str, Any]) -> dic
         safe_hash = ""
         safe_route = None
         body = _render_mission_html(schema_ver, payload)
+    elif kind == "placement":
+        safe_hash = ""
+        safe_route = None
+        body = _render_placement_html(schema_ver, payload)
     else:
         full_hash = str(payload.get("fullPlanHash64") or "")
         safe_hash = full_hash if PLAN_HASH_64_RE.match(full_hash) else ""

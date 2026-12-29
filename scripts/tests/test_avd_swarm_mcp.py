@@ -90,7 +90,7 @@ class AvdSwarmMcpPhaseATests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    # ---------- M-A Row 1: Frozen 11-tool allowlist, annotations, nested forbidden keys ----------
+    # ---------- M-A Row 1: Frozen 12-tool allowlist, annotations, nested forbidden keys ----------
     def test_row1_frozen_allowlist_and_static_annotations(self) -> None:
         listed = {t["name"]: t for t in self.core.list_tools()}
         expected_names = {
@@ -105,9 +105,10 @@ class AvdSwarmMcpPhaseATests(unittest.TestCase):
             "avd_propose_playbook_run",
             "avd_status_get",
             "avd_budget_check",
+            "avd_workload_model",
         }
         self.assertEqual(set(listed.keys()), expected_names)
-        self.assertEqual(len(listed), 11)
+        self.assertEqual(len(listed), 12)
 
         # Spot-check exact static annotations and sideEffects from spec section 4.
         self.assertEqual(listed["avd_posture_get"]["_meta"]["sideEffects"], "none")
@@ -156,6 +157,15 @@ class AvdSwarmMcpPhaseATests(unittest.TestCase):
             ("avd_propose_playbook_run", {"plan": _valid_plan("plan-20261222-pb01")}),
             ("avd_status_get", {}),
             ("avd_budget_check", {}),
+            (
+                "avd_workload_model",
+                {
+                    "mode": "intake",
+                    "cloudEnvironment": "commercial",
+                    "region": "centralus",
+                    "cohorts": [{"personaId": "knowledge-worker", "userCount": 25, "peakConcurrencyPct": 0.8}],
+                },
+            ),
         ]
         for tool_name, args in calls:
             res = self.core.call_tool(tool_name, args)

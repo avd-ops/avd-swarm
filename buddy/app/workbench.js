@@ -151,7 +151,8 @@
         timeoutRate: 0.0,
         costSettled: true
       }
-    }
+    },
+    placement: (global.AVD_BUDDY_FIXTURES && (global.AVD_BUDDY_FIXTURES.DEMO_WORKLOAD_PLACEMENT || global.AVD_BUDDY_FIXTURES.workloadPlacement)) || null
   };
 
   const ADOPTER_THEME_KEY = "avd-ops-adopter-theme";
@@ -189,7 +190,7 @@
     "replay_truncated"
   ]);
   const THREAD_STATUS_ORDER = { blocked: 0, active: 1, verifying: 2, done: 3 };
-  const ALLOWED_ARTIFACT_TABS = new Set(["posture", "mission", "plan", "evidence", "deploy", "benchmark"]);
+  const ALLOWED_ARTIFACT_TABS = new Set(["posture", "mission", "plan", "evidence", "deploy", "benchmark", "placement"]);
   const SAFE_ID_RE = /^[A-Za-z0-9_.:@-]{1,96}$/;
   const BIDI_CTRL_RE = /[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
   const PLAN_HASH64_RE = /^[0-9a-f]{64}$/;
@@ -233,7 +234,9 @@
   let isUnauthenticated = false;
   let hostedStaticBaseUrl = DEFAULT_HOSTED_ZONE_A_BASE;
   let missionEnabled = true;
+  let placementEnabled = true;
   let currentMissionEnv = null;
+  let currentPlacementEnv = null;
   let activeTab = "posture";
   let traceDrawerEl = null;
   let lastHighlightedEl = null;
@@ -657,6 +660,12 @@
     meter.setAttribute("aria-label", barLabel);
     progressWrap.appendChild(meter);
     overviewCard.appendChild(progressWrap);
+    const placeBadge = el("button", "wb-steer-btn wb-mission-place-badge", "Open Placement & TCO");
+    placeBadge.type = "button";
+    placeBadge.id = "wb-mission-placement-badge";
+    placeBadge.hidden = !placementEnabled;
+    placeBadge.addEventListener("click", () => selectTab("placement", { openPane: true }));
+    overviewCard.appendChild(placeBadge);
     root.appendChild(overviewCard);
 
     // Pure-SVG specialist flow strip
@@ -1161,6 +1170,96 @@
     root.appendChild(card);
   }
 
+  function renderPlacement(env) {
+    const root = document.getElementById("wb-placement-body");
+    if (!root) return;
+    root.replaceChildren();
+    if (!placementEnabled) return;
+    const s = String, u = formatUsdOrNA;
+    function card(cls, title, lines) {
+      const c = el("div", cls);
+      c.appendChild(el("strong", "", title));
+      for (const ln of lines) if (ln) c.appendChild(el("div", "wb-art-sub", ln));
+      root.appendChild(c);
+    }
+    if (!env || env.error || !env.payload || !env.payload.plan) {
+      root.appendChild(el("p", "wb-art-meta", "Layer 0 · workload-placement/v1 · unavailable"));
+      card("wb-art-card wb-caution-card", "Workload placement unavailable", [s((env && (env.message || env.detail || env.error)) || "Unavailable.")]);
+      return;
+    }
+    currentPlacementEnv = env;
+    const p = env.payload, plan = p.plan || {}, est = plan.estateSummary || {}, ux = p.uxGateSummary || {}, tco = plan.tcoDisclosure || {};
+    const cohorts = Array.isArray(plan.cohorts) ? plan.cohorts : [];
+    const stale = Boolean(plan.stalePriceSnapshot) || p.sourceStatus !== "ok" || (Array.isArray(p.sourceWarnings) && p.sourceWarnings.length > 0);
+    root.appendChild(el("p", "wb-art-meta", "Layer " + s(env.layer ?? 0) + " · " + s(env.schemaVersion || "workload-placement/v1") + " · redacted: " + s(Boolean(env.redacted))));
+    card(stale ? "wb-art-card wb-caution-card" : "wb-art-card",
+      "Source: " + s(p.sourceStatus || "ok") + (plan.stalePriceSnapshot ? " (stale)" : ""),
+      [
+        s(plan.cloudEnvironment || "") + " · " + s(plan.region || "") + " · " + s(p.targetFocus || "all") + " · " + s(p.mode || "demo"),
+        "Priced: " + s(plan.pricedAtUtc || "") + " · " + s(plan.pricingBasis || ""),
+        plan.sovereignNotice ? s(plan.sovereignNotice) : ""
+      ]);
+    if (typeof p.aiBudgetNote === "string" && p.aiBudgetNote.trim()) {
+      card("wb-art-card wb-place-note-card", "AI budget note", [p.aiBudgetNote.trim()]);
+    }
+    card("wb-art-card", "Recurring TCO", [
+      "Priced: " + u(est.pricedCompleteTotalUsd) + "/mo · Partial: " + u(est.partialSubtotalUsd) + "/mo · Unpriced: " + s(Number(est.unpricedCohortCount) || 0),
+      "k>=10: " + s(Boolean(tco.survivingCohortsOnly)) + (plan.hasSuppressedSmallCohorts ? " (suppressed)" : "")
+    ]);
+    card("wb-art-card wb-place-lz-card", "Layer C FOR (landing-zone)", [
+      u(est.forStandingLandingZoneMonthlyUsd) + "/mo · Preset: " + s(tco.includedForPreset || "none") + " · Separate from per-pool sort"
+    ]);
+    const blk = Number(ux.blockedCohortCount) || 0;
+    const uxLines = Array.isArray(ux.reasons) && ux.reasons.length ? ["Reasons: " + ux.reasons.join(", ")] : [];
+    for (const c of cohorts) {
+      const r = c && c.currentVsRightsized;
+      if (r) uxLines.push(s(c.cohortId || "") + ": " + s(r.currentVmSku || r.currentTarget || "") + " (" + s(r.currentHostCount ?? "?") + "h, " + u(r.currentMonthlyTco) + ") -> " + s(r.rightsizedVmSku || r.rightsizedTarget || "") + " (" + s(r.rightsizedHostCount ?? "?") + "h, " + u(r.rightsizedMonthlyTco) + ") · " + s(r.downsizeStatus || "allowed"));
+    }
+    card(blk > 0 ? "wb-art-card wb-caution-card" : "wb-art-card", "UX gate: " + (blk > 0 ? s(blk) + " blocked" : "clear"), uxLines);
+    const traps = Array.isArray(p.riTrapCohorts) ? p.riTrapCohorts : [];
+    if (traps.length) {
+      card("wb-art-card wb-caution-card", "RI-trap (" + s(traps.length) + ")", traps.map((t) =>
+        s(t.cohortId || "") + " · " + s(t.candidateId || "") + ": " + s(t.autoscaleDutyCyclePct ?? 0) + "% < " + s(t.breakEvenUtilizationPct ?? 0) + "%"));
+    }
+    const elims = [];
+    for (const coh of cohorts) {
+      if (!coh) continue;
+      root.appendChild(el("h3", "wb-art-h", s(coh.cohortId || "cohort") + " · " + s(coh.personaId || "") + (coh.userCount !== undefined ? " · " + s(coh.userCount) + "u" : "") + " · " + s(coh.regionalCapacityStatus || "")));
+      const cands = (Array.isArray(coh.candidates) ? coh.candidates.slice() : []).sort((a, b) =>
+        (typeof a.recurringMonthlyTco === "number" ? a.recurringMonthlyTco : Infinity) -
+        (typeof b.recurringMonthlyTco === "number" ? b.recurringMonthlyTco : Infinity));
+      const tbl = el("table", "wb-diff-table"), thead = document.createElement("thead"), hr = document.createElement("tr"), tbody = document.createElement("tbody");
+      for (const col of ["Candidate", "Target", "Ops", "Pareto", "Monthly"]) hr.appendChild(el("th", "", col));
+      thead.appendChild(hr);
+      tbl.appendChild(thead);
+      for (const c of cands) {
+        if (!c) continue;
+        const tr = el("tr", c.isParetoOptimal ? "wb-diff-row wb-place-pareto" : "wb-diff-row");
+        for (const v of [s(c.candidateId || c.target || ""), s(c.target || ""), s(c.opsOverheadTier || ""), c.isParetoOptimal ? "Optimal" : "—", typeof c.recurringMonthlyTco === "number" ? u(c.recurringMonthlyTco) : s(c.status || "quote")]) {
+          tr.appendChild(el("td", "", v));
+        }
+        tbody.appendChild(tr);
+      }
+      tbl.appendChild(tbody);
+      root.appendChild(tbl);
+      for (const e of Array.isArray(coh.eliminatedTargets) ? coh.eliminatedTargets : []) elims.push(e);
+    }
+    root.appendChild(el("h3", "wb-art-h", "Why Not (" + s(elims.length) + ")"));
+    if (!elims.length) {
+      root.appendChild(el("p", "wb-art-sub", "None."));
+    } else {
+      const ul = el("ul", "wb-art-list");
+      for (const e of elims) {
+        if (!e) continue;
+        const li = el("li", "wb-art-row wb-art-stack");
+        li.appendChild(el("strong", "", s(e.target || "") + " [" + s(e.stage || "") + "]"));
+        li.appendChild(el("span", "wb-art-sub", s(e.ruleId || "") + " · " + s(e.citationId || "") + " — " + s(e.reason || "")));
+        ul.appendChild(li);
+      }
+      root.appendChild(ul);
+    }
+  }
+
   let pendingHighlightRef = null;
 
   function applyPendingHighlight(tabKind) {
@@ -1199,6 +1298,29 @@
     }
   }
 
+  function setPlacementEnabled(enabled) {
+    placementEnabled = Boolean(enabled);
+    const tab = document.getElementById("tab-placement");
+    const panel = document.getElementById("panel-placement");
+    const badge = document.getElementById("wb-mission-placement-badge");
+    if (tab) tab.hidden = !placementEnabled;
+    if (badge) badge.hidden = !placementEnabled;
+    if (typeof document.querySelector === "function") {
+      for (const cmd of ["artifact:placement", "slash:/rightsize", "slash:/place"]) {
+        const ci = document.querySelector('.wb-cmd-item[data-cmd="' + cmd + '"]');
+        if (ci) ci.hidden = !placementEnabled;
+      }
+    }
+    if (!placementEnabled) {
+      if (panel) panel.hidden = true;
+      const body = document.getElementById("wb-placement-body");
+      if (body) body.replaceChildren();
+      if (activeTab === "placement") {
+        selectTab("posture");
+      }
+    }
+  }
+
   function onMissionUpdate(missionEnv) {
     if (!missionEnabled || !missionEnv || typeof missionEnv !== "object") return;
     currentMissionEnv = missionEnv;
@@ -1209,10 +1331,24 @@
     }
   }
 
+  function onPlacementUpdate(placementEnv) {
+    if (!placementEnabled || !placementEnv || typeof placementEnv !== "object") return;
+    currentPlacementEnv = placementEnv;
+    if (activeTab === "placement" || document.getElementById("wb-placement-body")) {
+      renderPlacement(placementEnv);
+    }
+  }
+
   function onStatusUpdate(statusData) {
     if (!statusData || typeof statusData !== "object") return;
+    if (typeof statusData.runtimeTier === "string" && statusData.runtimeTier) {
+      runtimeTier = statusData.runtimeTier;
+    }
     if (typeof statusData.missionOverviewEnabled === "boolean") {
       setMissionEnabled(statusData.missionOverviewEnabled);
+    }
+    if (typeof statusData.workloadPlacementEnabled === "boolean") {
+      setPlacementEnabled(statusData.workloadPlacementEnabled);
     }
     if (Object.prototype.hasOwnProperty.call(statusData, "inboxItems") || Object.prototype.hasOwnProperty.call(statusData, "inboxStatus")) {
       renderInbox(statusData.inboxItems, statusData.inboxStatus);
@@ -1229,36 +1365,42 @@
     return DEMO_ARTIFACTS.mission;
   }
 
-  async function loadArtifact(kind) {
+  async function loadArtifact(kind, opts) {
     const renderers = {
       posture: renderPosture,
       mission: renderMission,
       plan: renderPlan,
       evidence: renderEvidence,
       deploy: renderDeploy,
-      benchmark: renderBenchmark
+      benchmark: renderBenchmark,
+      placement: renderPlacement
     };
     const renderer = renderers[kind];
     if (!renderer) return;
     if (kind === "mission" && !missionEnabled) return;
+    if (kind === "placement" && !placementEnabled) {
+      setPlacementEnabled(false);
+      return;
+    }
     let isSim = false;
     try {
       isSim = new URLSearchParams(window.location.search).get("sim") === "1";
     } catch (_err) {
       isSim = false;
     }
+    const placeFallback = currentPlacementEnv || DEMO_ARTIFACTS.placement;
     if (isSim) {
-      const env = kind === "mission" ? (currentMissionEnv || getMissionFixture()) : DEMO_ARTIFACTS[kind];
+      const env = kind === "mission" ? (currentMissionEnv || getMissionFixture()) : (kind === "placement" ? placeFallback : DEMO_ARTIFACTS[kind]);
       renderer(env);
       if (kind === "mission") renderAttentionStrip(env);
       applyPendingHighlight(kind);
       return;
     }
-    if (isUnauthenticated) {
-      return;
-    }
+    if (isUnauthenticated) return;
+    const routeName = kind === "placement" ? "workload-placement" : kind;
+    const focusParam = kind === "placement" && opts && opts.targetFocus ? "?focus=" + encodeURIComponent(String(opts.targetFocus)) : "";
     try {
-      const res = await fetch("/api/artifacts/" + encodeURIComponent(kind), {
+      const res = await fetch("/api/artifacts/" + encodeURIComponent(routeName) + focusParam, {
         headers: { Accept: "application/json" },
         cache: "no-store"
       });
@@ -1266,15 +1408,30 @@
         isUnauthenticated = true;
         return;
       }
+      if (kind === "placement" && res.status === 404) {
+        try {
+          const eb = await res.json();
+          if (eb && eb.error === "workload-placement-disabled") {
+            setPlacementEnabled(false);
+            return;
+          }
+        } catch (_e) { /* fall through */ }
+      }
       if (res.ok) {
         const data = await res.json();
+        if (kind === "placement" && (!data || data.schemaVersion !== "workload-placement/v1")) {
+          renderPlacement({ error: "tier2-placement-unavailable" });
+          return;
+        }
         renderer(data);
         if (kind === "mission") renderAttentionStrip(data);
         applyPendingHighlight(kind);
         return;
       }
-    } catch (_err) {
-      // Static demo fallback
+    } catch (_err) { /* fallback */ }
+    if (kind === "placement") {
+      renderPlacement({ error: "tier2-placement-unavailable" });
+      return;
     }
     const fallback = kind === "mission" ? (currentMissionEnv || getMissionFixture()) : DEMO_ARTIFACTS[kind];
     renderer(fallback);
@@ -1284,6 +1441,9 @@
 
   function selectTab(kind, opts) {
     if (kind === "mission" && !missionEnabled) {
+      kind = "posture";
+    }
+    if (kind === "placement" && !placementEnabled) {
       kind = "posture";
     }
     activeTab = kind;
@@ -1299,7 +1459,7 @@
         else panel.removeAttribute("tabindex");
       }
     }
-    loadArtifact(kind);
+    if (!(opts && opts.skipLoad)) loadArtifact(kind, opts);
     if (opts && (opts.openPane || opts.open)) {
       const pane = document.getElementById("artifact-pane");
       if (pane) pane.classList.add("open");
@@ -1343,7 +1503,9 @@
     function filterItems(q) {
       const needle = String(q || "").trim().toLowerCase();
       for (const item of items) {
-        item.hidden = Boolean(needle && !item.textContent.toLowerCase().includes(needle));
+        const cmd = item.getAttribute("data-cmd") || "";
+        const disabledPlacement = !placementEnabled && (cmd === "artifact:placement" || cmd === "slash:/rightsize" || cmd === "slash:/place");
+        item.hidden = disabledPlacement || Boolean(needle && !item.textContent.toLowerCase().includes(needle));
       }
     }
 
@@ -1522,7 +1684,10 @@
   const bridgeApi = {
     onStatusUpdate: onStatusUpdate,
     onMissionUpdate: onMissionUpdate,
+    onPlacementUpdate: onPlacementUpdate,
     setMissionEnabled: setMissionEnabled,
+    setPlacementEnabled: setPlacementEnabled,
+    selectTab: selectTab,
     renderInbox: renderInbox
   };
 
@@ -1537,11 +1702,15 @@
     renderPlan: renderPlan,
     renderEvidence: renderEvidence,
     renderDeploy: renderDeploy,
+    renderBenchmark: renderBenchmark,
+    renderPlacement: renderPlacement,
     renderAttentionStrip: renderAttentionStrip,
     renderInbox: renderInbox,
     prefillComposerDraft: prefillComposerDraft,
     setMissionEnabled: setMissionEnabled,
+    setPlacementEnabled: setPlacementEnabled,
     selectTab: selectTab,
+    loadArtifact: loadArtifact,
     jumpToCitation: jumpToCitation
   };
   if (typeof module === "object" && module && module.exports) {

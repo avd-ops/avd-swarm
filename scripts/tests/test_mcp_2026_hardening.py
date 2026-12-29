@@ -800,7 +800,7 @@ class Mcp2026HardeningTests(unittest.TestCase):
             if list_res_handler is not None:
                 lr = asyncio.run(list_res_handler(mcp_types.ListResourcesRequest(method="resources/list")))
                 ui_items = [r for r in lr.root.resources if str(r.uri).startswith("ui://avd-workbench/")]
-                self.assertEqual(len(ui_items), 7)
+                self.assertEqual(len(ui_items), 8)
                 self.assertTrue(all(r.meta and "ui" in r.meta for r in ui_items))
             if list_tmpl_handler is not None:
                 lt = asyncio.run(list_tmpl_handler(mcp_types.ListResourceTemplatesRequest(method="resources/templates/list")))
@@ -818,10 +818,10 @@ class Mcp2026HardeningTests(unittest.TestCase):
                 self.assertEqual(c0.mimeType, "text/html;profile=mcp-app")
                 self.assertTrue(c0.meta and "ui" in c0.meta)
 
-    # ---------- [#4, #27, E-MED-10] ext-apps 2026-01-26 & all 11 tools ui:// ----------
+    # ---------- [#4, #27, E-MED-10] ext-apps 2026-01-26 & all 12 tools ui:// ----------
     def test_ext_apps_all_11_tools_and_ui_resources_stdio_and_http(self) -> None:
         listed_tools = self.core.list_tools()
-        self.assertEqual(len(listed_tools), 11)
+        self.assertEqual(len(listed_tools), 12)
         expected_uris = {
             "avd_posture_get": "ui://avd-workbench/posture",
             "avd_status_get": "ui://avd-workbench/posture",
@@ -834,6 +834,7 @@ class Mcp2026HardeningTests(unittest.TestCase):
             "avd_brain_query": "ui://avd-workbench/lineage",
             "avd_evidence_query": "ui://avd-workbench/evidence",
             "avd_evidence_query_metered": "ui://avd-workbench/evidence",
+            "avd_workload_model": "ui://avd-workbench/placement",
         }
         for t in listed_tools:
             self.assertEqual(t["_meta"]["ui"]["resourceUri"], expected_uris[t["name"]], t["name"])
@@ -847,6 +848,7 @@ class Mcp2026HardeningTests(unittest.TestCase):
             "benchmark": "benchmark-optimize/v1",
             "lineage": "second-brain-lineage/v1",
             "mission": "mission-overview/v1",
+            "placement": "workload-placement/v1",
         }
         for kind, schema_ver in expected_schemas.items():
             uri = f"ui://avd-workbench/{kind}"

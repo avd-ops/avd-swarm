@@ -1,0 +1,859 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/schemas/artifacts/workload-placement.v1.schema.json",
+  "title": "workload-placement/v1",
+  "description": "Layer 0 read-only AVD Workbench & MCP payload wrapping a public-redacted avd-workload-plan/v1 projection.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "mode",
+    "sourceStatus",
+    "sourceWarnings",
+    "targetFocus",
+    "plan",
+    "uxGateSummary",
+    "riTrapCohorts",
+    "aiBudgetNote"
+  ],
+  "$defs": {
+    "sha256Ref": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "utcTimestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,7})?Z$"
+    },
+    "targetId": {
+      "type": "string",
+      "enum": [
+        "avd-pooled",
+        "avd-personal",
+        "avd-remoteapp",
+        "win365-enterprise",
+        "win365-flex-dedicated",
+        "win365-flex-shared",
+        "win365-reserve",
+        "azure-local",
+        "avd-hybrid",
+        "retain-physical-pc"
+      ]
+    },
+    "personaId": {
+      "type": "string",
+      "enum": [
+        "task-worker",
+        "knowledge-worker",
+        "developer",
+        "graphics-power",
+        "contact-center",
+        "external-contractor",
+        "external-customer"
+      ]
+    },
+    "opsOverheadTier": {
+      "type": "string",
+      "enum": [
+        "saas-managed",
+        "azure-iaas-managed",
+        "customer-hci-hybrid",
+        "local-pc"
+      ]
+    },
+    "regionalCapacityStatus": {
+      "type": "string",
+      "enum": ["available", "constrained", "quota-exceeded", "unknown"]
+    },
+    "forPreset": {
+      "type": "string",
+      "enum": [
+        "none",
+        "nz_clean",
+        "nz_clean_with_jit_dr",
+        "ent_std_q3_floor",
+        "ent_std_q4_e5",
+        "ent_full_q4_e5_anf",
+        "nz_leaked"
+      ]
+    },
+    "costModelRow": {
+      "type": "object",
+      "required": ["status"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "type": "string", "enum": ["priced", "unavailable", "quote-required", "unknown"] },
+        "reason": { "type": "string" },
+        "computeMeterName": { "type": "string" },
+        "effectiveHourlyUsd": { "type": ["number", "null"], "minimum": 0 },
+        "commitmentHourlyUsd": { "type": ["number", "null"], "minimum": 0 },
+        "monthlyUsd": { "type": ["number", "null"], "minimum": 0 },
+        "annualUsd": { "type": ["number", "null"], "minimum": 0 },
+        "breakEvenUtilizationPct": { "type": ["number", "null"], "minimum": 0 },
+        "riTrapDetected": { "type": "boolean" },
+        "partialMinActiveCommitmentMonthlyUsd": { "type": ["number", "null"], "minimum": 0 }
+      }
+    },
+    "storageTierEval": {
+      "type": "object",
+      "required": ["tier", "feasible", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "tier": { "type": "string", "minLength": 1 },
+        "feasible": { "type": "boolean" },
+        "status": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string" },
+        "billableGiB": { "type": "integer", "minimum": 0 },
+        "minGiB": { "type": "integer", "minimum": 0 },
+        "floorDeltaUsd": { "type": ["number", "null"], "minimum": 0 },
+        "maxIops": { "type": ["integer", "null"], "minimum": 0 },
+        "packIopsCeiling": { "type": ["integer", "null"], "minimum": 0 },
+        "sharesRequired": { "type": "integer", "minimum": 0 },
+        "hoursPerMonthBasis": { "type": "integer", "minimum": 1 },
+        "monthlyCostUsd": { "type": ["number", "null"], "minimum": 0 },
+        "learnMinPoolTiB": { "type": "integer", "minimum": 1 },
+        "federalAvdTemplateFloorTiB": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "candidateSizing": {
+      "type": "object",
+      "required": ["sku", "densityBasis"],
+      "additionalProperties": false,
+      "properties": {
+        "valid": { "type": "boolean" },
+        "sku": { "type": "string", "minLength": 1 },
+        "vcpu": { "type": "integer", "minimum": 1 },
+        "memoryGiB": { "type": "number", "exclusiveMinimum": 0 },
+        "usableRamGiB": { "type": "number", "minimum": 0 },
+        "quotaFamily": { "type": "string" },
+        "gpuCount": { "type": "integer", "minimum": 0 },
+        "gridIncludedMaxUsers": { "type": "integer", "minimum": 0 },
+        "caps": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "maxSessions": { "type": "integer", "minimum": 1 },
+        "boundBy": { "type": "string" },
+        "densityBasis": { "type": "string", "enum": ["prior", "c25-pilot", "c25-replicated"] },
+        "deploymentProfile": { "type": "string" },
+        "baseHosts": { "type": "integer", "minimum": 0 },
+        "stormBuffer": { "type": "integer", "minimum": 0 },
+        "hosts": { "type": "integer", "minimum": 0 },
+        "totalVcpu": { "type": "integer", "minimum": 0 },
+        "licenseCount": { "type": "integer", "minimum": 0 },
+        "concurrencyMode": {
+          "type": "string",
+          "enum": [
+            "dedicated-1-to-1",
+            "dedicated-3-to-1",
+            "shared-non-persistent-1-to-1",
+            "reserve-contingency"
+          ]
+        },
+        "sharding": {
+          "type": "object",
+          "required": [
+            "maxHostsPerPool",
+            "maxConcurrentSessionsPerPool",
+            "maxHostsPerStamp",
+            "maxUsersPerStamp",
+            "poolsRequired",
+            "stampsRequired",
+            "exceedsPoolHostCap",
+            "exceedsPoolSessionCap",
+            "exceedsStampCap"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "maxHostsPerPool": { "type": "integer", "minimum": 1 },
+            "maxConcurrentSessionsPerPool": { "type": "integer", "minimum": 1 },
+            "maxHostsPerStamp": { "type": "integer", "minimum": 1 },
+            "maxUsersPerStamp": { "type": "integer", "minimum": 1 },
+            "poolsRequired": { "type": "integer", "minimum": 0 },
+            "stampsRequired": { "type": "integer", "minimum": 0 },
+            "exceedsPoolHostCap": { "type": "boolean" },
+            "exceedsPoolSessionCap": { "type": "boolean" },
+            "exceedsStampCap": { "type": "boolean" }
+          }
+        },
+        "storage": {
+          "type": "object",
+          "required": [
+            "requiredGiB",
+            "packingFactorApplied",
+            "shareCount",
+            "shareCapGiB",
+            "peakStormIops",
+            "monthlyAvgIops"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "requiredGiB": { "type": "integer", "minimum": 0 },
+            "packingFactorApplied": { "type": "number", "minimum": 1 },
+            "shareCount": { "type": "integer", "minimum": 0 },
+            "shareCapGiB": { "type": "integer", "minimum": 1 },
+            "peakStormIops": { "type": "integer", "minimum": 0 },
+            "monthlyAvgIops": { "type": "number", "minimum": 0 }
+          }
+        },
+        "storageTier": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/storageTierEval" }
+          ]
+        }
+      }
+    },
+    "deployConfigSeedHandoff": {
+      "type": "object",
+      "required": ["type", "seedRef"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "const": "deploy-config-seed" },
+        "seedRef": { "type": "string", "minLength": 1 },
+        "target": { "$ref": "#/$defs/targetId" },
+        "cloudEnvironment": {
+          "type": "string",
+          "enum": ["commercial", "gcc", "gcch", "dod", "ussec", "usnat"]
+        },
+        "region": { "type": "string", "minLength": 1 },
+        "vmSku": { "type": ["string", "null"] },
+        "hostCount": { "type": ["integer", "null"], "minimum": 0 },
+        "maxSessionLimit": { "type": ["integer", "null"], "minimum": 1 },
+        "osDiskType": { "type": ["string", "null"] },
+        "osDiskSku": { "type": ["string", "null"] },
+        "deployer": { "type": "string", "minLength": 1 }
+      }
+    },
+    "byoDeployerHandoff": {
+      "type": "object",
+      "required": [
+        "schema",
+        "type",
+        "handoffRef",
+        "target",
+        "cloudEnvironment",
+        "teardownDependencies",
+        "billingResiduals",
+        "guidanceLinks",
+        "candidateStatus"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "type": "string", "const": "byo-deployer-handoff/v1" },
+        "type": { "type": "string", "const": "byo-deployer-handoff/v1" },
+        "handoffRef": { "type": "string", "minLength": 1 },
+        "target": { "type": "string", "enum": ["azure-local", "avd-hybrid"] },
+        "cloudEnvironment": {
+          "type": "string",
+          "enum": ["commercial", "gcc", "gcch", "dod", "ussec", "usnat"]
+        },
+        "teardownDependencies": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "billingResiduals": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "guidanceLinks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^https://learn\\.microsoft\\.com/",
+            "not": { "pattern": "\\.exe(?:$|[?#])" }
+          }
+        },
+        "candidateStatus": { "type": "string", "enum": ["priced", "partial-quote-required"] }
+      }
+    },
+    "win365Handoff": {
+      "type": "object",
+      "required": [
+        "schema",
+        "cloudTopology",
+        "edition",
+        "sku",
+        "licenseCount",
+        "concurrencyMode",
+        "networkMode",
+        "prerequisites",
+        "policyStarter"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "type": "string", "const": "win365-handoff/v1" },
+        "type": { "type": "string", "const": "win365-handoff/v1" },
+        "cloudTopology": {
+          "type": "string",
+          "enum": [
+            "commercial-global",
+            "gcc-fedramp",
+            "gcc-gov",
+            "gcch-native",
+            "verify-with-microsoft"
+          ]
+        },
+        "edition": {
+          "type": "string",
+          "enum": ["enterprise", "flex-dedicated", "flex-shared", "reserve"]
+        },
+        "sku": { "type": "string", "minLength": 1 },
+        "licenseCount": { "type": "integer", "minimum": 0 },
+        "concurrencyMode": {
+          "type": "string",
+          "enum": [
+            "dedicated-1-to-1",
+            "dedicated-3-to-1",
+            "shared-non-persistent-1-to-1",
+            "reserve-contingency"
+          ]
+        },
+        "networkMode": { "type": "string", "enum": ["mhn", "anc"] },
+        "procurementChannel": { "type": "string", "enum": ["EA/CSP/Web", "EA(LSP)/AOS-G only"] },
+        "prerequisites": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "guidanceLinks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^https://learn\\.microsoft\\.com/",
+            "not": { "pattern": "\\.exe(?:$|[?#])" }
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "burstQuota": {
+          "type": "object",
+          "required": ["burstDaysPerYear"],
+          "additionalProperties": false,
+          "properties": {
+            "burstDaysPerYear": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "policyStarter": {
+          "type": "object",
+          "required": [
+            "displayName",
+            "provisioningType",
+            "microsoftManagedDesktop",
+            "domainJoinConfigurations",
+            "enableSingleSignOn"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "displayName": { "type": "string", "minLength": 1 },
+            "provisioningType": { "type": "string", "enum": ["dedicated", "shared"] },
+            "microsoftManagedDesktop": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "managedType": { "type": "string", "minLength": 1 }
+              }
+            },
+            "domainJoinConfigurations": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["domainJoinType", "regionName"],
+                "additionalProperties": false,
+                "properties": {
+                  "domainJoinType": { "type": "string", "enum": ["azureADJoin", "hybridAzureADJoin"] },
+                  "regionName": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
+            "enableSingleSignOn": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "retainLocalHandoff": {
+      "type": "object",
+      "required": ["type", "recordRef", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "const": "retain-local" },
+        "recordRef": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    },
+    "cohortEntry": {
+      "type": "object",
+      "required": [
+        "personaId",
+        "inputConfidence",
+        "regionalCapacityStatus",
+        "eliminatedTargets",
+        "candidates",
+        "recommendation",
+        "handoff"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "cohortId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{4,24}$"
+        },
+        "userCount": {
+          "type": "integer",
+          "minimum": 10
+        },
+        "personaId": { "$ref": "#/$defs/personaId" },
+        "inputConfidence": { "type": "string", "enum": ["prior", "observed", "observed-external"] },
+        "regionalCapacityStatus": { "$ref": "#/$defs/regionalCapacityStatus" },
+        "currentVsRightsized": {
+          "type": "object",
+          "required": [
+            "currentTarget",
+            "rightsizedTarget",
+            "uxGateBlocked",
+            "uxBlockReasons"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "currentTarget": { "type": "string", "minLength": 1 },
+            "currentVmSku": { "type": ["string", "null"] },
+            "currentHostCount": { "type": ["integer", "null"], "minimum": 0 },
+            "currentMonthlyTco": { "type": ["number", "null"], "minimum": 0 },
+            "rightsizedTarget": { "type": "string", "minLength": 1 },
+            "rightsizedVmSku": { "type": ["string", "null"] },
+            "rightsizedHostCount": { "type": ["integer", "null"], "minimum": 0 },
+            "rightsizedMonthlyTco": { "type": ["number", "null"], "minimum": 0 },
+            "monthlySavingsUsd": { "type": ["number", "null"] },
+            "uxGateBlocked": { "type": "boolean" },
+            "uxBlockReasons": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "downsizeStatus": { "type": "string", "enum": ["allowed", "deferred-pending-ux-fix"] }
+          }
+        },
+        "eliminatedTargets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["target", "stage", "ruleId", "citationId", "reason"],
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(avd-pooled|avd-personal|avd-remoteapp|win365-enterprise|win365-flex-dedicated|win365-flex-shared|win365-reserve|azure-local|avd-hybrid|retain-physical-pc|dev-box|avd-classic)(?::Standard_[A-Za-z0-9_]+)?$"
+              },
+              "stage": { "type": "string", "enum": ["feasibility", "sovereignty", "entitlement", "capacity"] },
+              "ruleId": { "type": "string", "minLength": 1 },
+              "citationId": { "type": "string", "minLength": 1 },
+              "reason": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "candidateId",
+              "target",
+              "status",
+              "isParetoOptimal",
+              "opsOverheadTier"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "candidateId": { "type": "string", "minLength": 1 },
+              "target": { "$ref": "#/$defs/targetId" },
+              "status": { "type": "string", "enum": ["priced", "partial-quote-required"] },
+              "statusReason": { "type": ["string", "null"] },
+              "isParetoOptimal": { "type": "boolean" },
+              "opsOverheadTier": { "$ref": "#/$defs/opsOverheadTier" },
+              "uxIsolationFitRank": { "type": "integer", "minimum": 0 },
+              "sovereignFitRank": { "type": "integer", "minimum": 0 },
+              "sizing": { "$ref": "#/$defs/candidateSizing" },
+              "osDisk": {
+                "type": "object",
+                "required": ["diskType", "sku", "osImageGiB", "persistent24x7Billing"],
+                "additionalProperties": false,
+                "properties": {
+                  "diskType": { "type": "string", "enum": ["ephemeral", "managed"] },
+                  "sku": { "type": "string", "minLength": 1 },
+                  "osImageGiB": { "type": "integer", "minimum": 1 },
+                  "persistent24x7Billing": { "type": "boolean" },
+                  "notes": { "type": "string" },
+                  "ephemeralRejectedReason": { "type": "string" }
+                }
+              },
+              "autoscaleSchedule": {
+                "type": "object",
+                "required": [
+                  "totalHostHours",
+                  "activeHostHours",
+                  "deallocatedHostHours",
+                  "autoscaleDutyCyclePct",
+                  "activeHoursPerUserMonth",
+                  "offHoursMonth",
+                  "businessDays",
+                  "scheduleSource",
+                  "minActiveHosts",
+                  "minActiveHostsOffhours"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "totalHostHours": { "type": "number", "minimum": 0 },
+                  "activeHostHours": { "type": "number", "minimum": 0 },
+                  "deallocatedHostHours": { "type": "number", "minimum": 0 },
+                  "autoscaleDutyCyclePct": { "type": "number", "minimum": 0, "maximum": 100 },
+                  "activeHoursPerUserMonth": { "type": "number", "minimum": 0 },
+                  "offHoursMonth": { "type": "integer", "minimum": 0 },
+                  "businessDays": { "type": "integer", "minimum": 0 },
+                  "scheduleSource": { "type": "string", "minLength": 1 },
+                  "minActiveHosts": { "type": "integer", "minimum": 0 },
+                  "minActiveHostsOffhours": { "type": "integer", "minimum": 0 }
+                }
+              },
+              "costModels": {
+                "type": "object",
+                "required": [
+                  "computeMeterName",
+                  "ahubEligibleAttested",
+                  "autoscaleDutyCyclePct",
+                  "models"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "computeMeterName": { "type": "string", "minLength": 1 },
+                  "ahubEligibleAttested": { "type": "boolean" },
+                  "autoscaleDutyCyclePct": { "type": "number", "minimum": 0, "maximum": 100 },
+                  "models": {
+                    "type": "object",
+                    "required": ["payg", "sp1y", "sp3y", "ri1y", "ri3y"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "payg": { "$ref": "#/$defs/costModelRow" },
+                      "sp1y": { "$ref": "#/$defs/costModelRow" },
+                      "sp3y": { "$ref": "#/$defs/costModelRow" },
+                      "ri1y": { "$ref": "#/$defs/costModelRow" },
+                      "ri3y": { "$ref": "#/$defs/costModelRow" }
+                    }
+                  }
+                }
+              },
+              "uxGate": {
+                "type": "object",
+                "required": [
+                  "uxGateBlocked",
+                  "uxBlockReasons",
+                  "remediationActions",
+                  "downsizeStatus"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "uxGateBlocked": { "type": "boolean" },
+                  "uxBlockReasons": {
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1 }
+                  },
+                  "remediationActions": {
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1 }
+                  },
+                  "downsizeStatus": { "type": "string", "enum": ["allowed", "deferred-pending-ux-fix"] },
+                  "projectedRamUtilPct": { "type": ["number", "null"], "minimum": 0 },
+                  "projectedCpuUtilPct": { "type": ["number", "null"], "minimum": 0 },
+                  "stormIopsUtilPct": { "type": ["number", "null"], "minimum": 0 }
+                }
+              },
+              "recurringMonthlyTco": { "type": ["number", "null"], "minimum": 0 },
+              "costBreakdown": {
+                "type": "object",
+                "required": [
+                  "compute",
+                  "computeMeterName",
+                  "osDisk",
+                  "profileStorage",
+                  "profileStorageFloor",
+                  "backup",
+                  "licensingDelta",
+                  "externalUserAccess",
+                  "dualRunOneTime",
+                  "physicalPcBaseline"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "compute": { "type": ["number", "null"], "minimum": 0 },
+                  "computeMeterName": { "type": "string", "minLength": 1 },
+                  "osDisk": { "type": ["number", "null"], "minimum": 0 },
+                  "profileStorage": { "type": ["number", "null"], "minimum": 0 },
+                  "profileStorageFloor": { "type": ["number", "null"], "minimum": 0 },
+                  "backup": { "type": ["number", "null"], "minimum": 0 },
+                  "licensingDelta": { "type": ["number", "null"], "minimum": 0 },
+                  "externalUserAccess": { "type": ["number", "null"], "minimum": 0 },
+                  "dualRunOneTime": { "type": ["number", "null"], "minimum": 0 },
+                  "physicalPcBaseline": { "type": ["number", "null"], "minimum": 0 },
+                  "forStandingAllocatedInfo": { "type": ["number", "null"], "minimum": 0 }
+                }
+              },
+              "costPerGoodUserHour": { "type": ["number", "null"], "minimum": 0 },
+              "costPerModeledUserHour": { "type": ["number", "null"], "minimum": 0 }
+            }
+          }
+        },
+        "recommendation": {
+          "type": "object",
+          "required": [
+            "primaryCandidateId",
+            "primaryStatus",
+            "rationale",
+            "runnerUpCandidateIds",
+            "runnerUpSimplicityCallouts"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "primaryCandidateId": { "type": ["string", "null"] },
+            "primaryStatus": { "type": "string", "enum": ["priced", "quote-required-only"] },
+            "rationale": { "type": "string", "minLength": 1 },
+            "runnerUpCandidateIds": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "runnerUpSimplicityCallouts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "candidateId",
+                  "target",
+                  "opsOverheadTier",
+                  "deltaMonthlyUsd",
+                  "pctDelta",
+                  "callout"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "candidateId": { "type": "string", "minLength": 1 },
+                  "target": { "$ref": "#/$defs/targetId" },
+                  "opsOverheadTier": { "$ref": "#/$defs/opsOverheadTier" },
+                  "deltaMonthlyUsd": { "type": "number" },
+                  "pctDelta": { "type": ["number", "null"] },
+                  "callout": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
+            "quoteRequiredAlternatives": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "candidateId",
+                  "target",
+                  "status",
+                  "billingUnit",
+                  "breakEvenPerUnitUsd",
+                  "guidance"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "candidateId": { "type": "string", "minLength": 1 },
+                  "target": { "$ref": "#/$defs/targetId" },
+                  "status": { "type": "string", "const": "partial-quote-required" },
+                  "billingUnit": { "type": "string", "minLength": 1 },
+                  "breakEvenPerUnitUsd": { "type": ["number", "null"], "minimum": 0 },
+                  "guidance": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        },
+        "handoff": {
+          "oneOf": [
+            { "$ref": "#/$defs/deployConfigSeedHandoff" },
+            { "$ref": "#/$defs/byoDeployerHandoff" },
+            { "$ref": "#/$defs/win365Handoff" },
+            { "$ref": "#/$defs/retainLocalHandoff" }
+          ]
+        }
+      }
+    }
+  },
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": ["intake", "estate", "demo"]
+    },
+    "sourceStatus": {
+      "type": "string",
+      "enum": ["ok", "missing-estate-telemetry", "stale-price-snapshot"]
+    },
+    "sourceWarnings": {
+      "type": "array",
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["missing-estate-telemetry", "stale-price-snapshot"]
+      }
+    },
+    "targetFocus": {
+      "type": "string",
+      "enum": ["all", "rightsize", "cost", "place"]
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "exportMode",
+        "exportable",
+        "customOverridesApplied",
+        "hasSuppressedSmallCohorts",
+        "pricingCatalogSha256",
+        "pricedAtUtc",
+        "stalePriceSnapshot",
+        "pricingBasis",
+        "cloudEnvironment",
+        "region",
+        "inputConfidence",
+        "tcoDisclosure",
+        "cohorts",
+        "estateSummary"
+      ],
+      "properties": {
+        "$schema": { "type": "string" },
+        "schema": { "type": "string", "const": "avd-workload-plan/v1" },
+        "exportMode": { "type": "string", "const": "public-redacted" },
+        "exportable": { "type": "boolean", "const": true },
+        "planFingerprint": { "$ref": "#/$defs/sha256Ref" },
+        "pricingCatalogSha256": { "$ref": "#/$defs/sha256Ref" },
+        "pricedAtUtc": { "$ref": "#/$defs/utcTimestamp" },
+        "stalePriceSnapshot": { "type": "boolean" },
+        "pricingBasis": {
+          "type": "string",
+          "enum": ["retail-list", "mixed-with-quote-required"]
+        },
+        "customOverridesApplied": { "type": "boolean", "const": false },
+        "hasSuppressedSmallCohorts": { "type": "boolean" },
+        "cloudEnvironment": {
+          "type": "string",
+          "enum": ["commercial", "gcc", "gcch", "dod", "ussec", "usnat"]
+        },
+        "region": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]{2,40}$"
+        },
+        "sovereignNotice": { "type": "string", "minLength": 1 },
+        "designPhilosophy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "licenseTier": { "type": "string", "minLength": 1 },
+            "infraPosture": { "type": "string", "minLength": 1 },
+            "forStandingPreset": { "$ref": "#/$defs/forPreset" },
+            "ahubEligibleAttested": { "type": "boolean" },
+            "isReusedWorkspace": { "type": "boolean" },
+            "defaultRouting": { "type": "string", "minLength": 1 }
+          }
+        },
+        "inputConfidence": {
+          "type": "string",
+          "enum": ["prior", "observed", "observed-external", "mixed"]
+        },
+        "tcoDisclosure": {
+          "type": "object",
+          "required": [
+            "includedForPreset",
+            "includedLicensingLayer",
+            "includedDualRunLayer",
+            "includedPhysicalPcBaseline",
+            "excludedMeters",
+            "unknownMeters",
+            "ceilingGateSeparate",
+            "survivingCohortsOnly",
+            "forStandingScope"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "includedForPreset": { "$ref": "#/$defs/forPreset" },
+            "includedLicensingLayer": { "type": "boolean" },
+            "includedDualRunLayer": { "type": "boolean" },
+            "includedPhysicalPcBaseline": { "type": "boolean" },
+            "excludedMeters": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "unknownMeters": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "ceilingGateSeparate": { "type": "boolean", "const": true },
+            "survivingCohortsOnly": { "type": "boolean", "const": true },
+            "forStandingScope": { "type": "string", "const": "landing-zone-estate" }
+          }
+        },
+        "cohorts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/cohortEntry" }
+        },
+        "estateSummary": {
+          "type": "object",
+          "required": [
+            "pricedCompleteTotalUsd",
+            "partialSubtotalUsd",
+            "unpricedCohortCount",
+            "forStandingLandingZoneMonthlyUsd",
+            "hasQuoteRequiredTargets",
+            "hasUnknownMeters"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "pricedCompleteTotalUsd": { "type": ["number", "null"], "minimum": 0 },
+            "partialSubtotalUsd": { "type": "number", "minimum": 0 },
+            "unpricedCohortCount": { "type": "integer", "minimum": 0 },
+            "forStandingLandingZoneMonthlyUsd": { "type": ["number", "null"], "minimum": 0 },
+            "hasQuoteRequiredTargets": { "type": "boolean" },
+            "hasUnknownMeters": { "type": "boolean" },
+            "dualRunPeakMonthUsd": { "type": "number", "minimum": 0 },
+            "writtenCostEstimateCeiling744Ref": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "uxGateSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["blockedCohortCount", "reasons"],
+      "properties": {
+        "blockedCohortCount": { "type": "integer", "minimum": 0 },
+        "reasons": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 240 }
+        }
+      }
+    },
+    "riTrapCohorts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cohortId",
+          "candidateId",
+          "autoscaleDutyCyclePct",
+          "breakEvenUtilizationPct"
+        ],
+        "properties": {
+          "cohortId": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "candidateId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "autoscaleDutyCyclePct": { "type": "number", "minimum": 0, "maximum": 100 },
+          "breakEvenUtilizationPct": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "aiBudgetNote": {
+      "type": ["string", "null"],
+      "maxLength": 240
+    }
+  }
+}

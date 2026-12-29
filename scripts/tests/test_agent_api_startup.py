@@ -156,6 +156,7 @@ class AgentApiStartupTests(unittest.TestCase):
                 "/missions/export",
                 "/missions/{mission_id}",
                 "/missions/{mission_id}/feedback",
+                "/api/artifacts/workload-placement",
                 "/cost",
                 "/stop",
                 "/runbook",

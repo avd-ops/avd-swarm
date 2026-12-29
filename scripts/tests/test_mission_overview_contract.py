@@ -83,7 +83,7 @@ class MissionOverviewContractTests(unittest.TestCase):
                 switch_file=sw,
                 egress_mode="redacted",
             )
-            self.assertEqual(len(core.list_tools()), 11)
+            self.assertEqual(len(core.list_tools()), 12)
 
     def test_feature_flag_and_mission_id_validation(self) -> None:
         with mock.patch.dict(os.environ, {}, clear=False):
