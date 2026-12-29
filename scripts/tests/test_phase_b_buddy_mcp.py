@@ -391,6 +391,145 @@ class TestEndToEndRouteIntegrations(unittest.TestCase):
                 sys.modules["main"] = saved_main
             startup_helpers._restore_stubs(saved)
 
+    def test_resolve_compute_tier_and_specialist_uami_fallback(self) -> None:
+        import asyncio
+        import importlib
+        import os
+        import types
+        from unittest import mock
+
+        sys.path.insert(0, str(ROOT / "scripts" / "tests"))
+        import test_agent_api_startup as startup_helpers
+
+        base_env = {
+            "AZURE_TENANT_ID": TID,
+            "BLUEPRINT_APP_ID": "bp-test",
+            "UAMI_CLIENT_ID": "uami-test",
+            "MCP_APP_ID": "mcp-test",
+            "MCP_URL": "https://mcp.example.invalid",
+            "OPERATOR_OID": OID,
+            "BUDDY_CALLER_OID": "buddy-oid",
+            "MCP_CALLER_OID": "mcp-oid",
+            "MODEL_PRICES_FILE": str(ROOT / "governance" / "model-prices.yml"),
+            "GATEWAY_CONFIG_FILE": str(ROOT / "governance" / "gateway.yml"),
+            "AVD_INTERNAL_SIGNING_KEY": BUDDY_KEY,
+            "CONTENT_SAFETY_ENDPOINT": "https://cs.example.invalid",
+            "PROMPT_SHIELDS_MODE": "enforce",
+            "AVD_HOSTED": "0",
+            "LOG_WORKSPACE_ID": "ws-test",
+        }
+
+        def _fake_jwt(aud: str) -> str:
+            hdr = base64.urlsafe_b64encode(b'{"alg":"none"}').rstrip(b"=").decode("ascii")
+            pay = base64.urlsafe_b64encode(json.dumps({"aud": aud, "idtyp": "app"}).encode("utf-8")).rstrip(b"=").decode("ascii")
+            return f"{hdr}.{pay}.sig"
+
+        class _FakeHttpClient:
+            def __init__(self, **_kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+        class _FakeStreamCtx:
+            async def __aenter__(self):
+                return (object(), object())
+
+            async def __aexit__(self, *args):
+                return False
+
+        class _FakeSession:
+            def __init__(self, _read, _write):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def initialize(self):
+                return None
+
+            async def list_tools(self, cursor=None):
+                return types.SimpleNamespace(tools=[], next_cursor=None)
+
+        # 1. azure-openai resolves compute_tiers.<tier>.providers["azure-openai"] and uses UAMI fallback when identity_app_id is empty.
+        saved = startup_helpers._install_stubs()
+        saved_main = sys.modules.pop("main", None)
+        try:
+            with mock.patch.dict(os.environ, {**base_env, "MODEL_PROVIDER": "azure-openai"}, clear=False):
+                main_mod = importlib.import_module("main")
+                fast = main_mod.resolve_compute_tier("fast")
+                deep = main_mod.resolve_compute_tier("deep", allow_deep=True)
+                self.assertEqual((fast["provider"], fast["model_id"]), ("azure-openai", "gpt-4.1-nano"))
+                self.assertEqual((deep["provider"], deep["model_id"]), ("azure-openai", "gpt-4.1-mini"))
+
+                mi_scopes: list[str] = []
+                captured: dict[str, object] = {}
+
+                async def _fake_get_token(scope: str):
+                    mi_scopes.append(scope)
+                    return types.SimpleNamespace(token=_fake_jwt(scope))
+
+                async def _unexpected_agent_token(*_args, **_kwargs):
+                    raise AssertionError("agent_identity_token must not be called when identity_app_id is empty")
+
+                async def _fake_loop(**kwargs):
+                    captured["query_logs"] = kwargs["rag"].query_logs
+                    graph_tool = next(iter(main_mod.win365_graph.WIN365_READ_TOOLS))
+                    captured["graph_result"] = await kwargs["call_mcp_tool"](graph_tool, {})
+                    return "ok"
+
+                fake_mi = types.SimpleNamespace(get_token=_fake_get_token)
+                with (
+                    mock.patch.object(main_mod, "managed_identity", fake_mi),
+                    mock.patch.object(main_mod, "agent_identity_token", _unexpected_agent_token),
+                    mock.patch.object(main_mod.httpx, "AsyncClient", _FakeHttpClient),
+                    mock.patch.object(main_mod, "streamable_http_client", lambda *_a, **_kw: _FakeStreamCtx()),
+                    mock.patch.object(main_mod, "ClientSession", _FakeSession),
+                    mock.patch.object(main_mod.specialists, "run_specialist_loop", _fake_loop),
+                ):
+                    evidence: dict[str, object] = {}
+                    out = asyncio.run(
+                        main_mod.run_specialist("hosts", "check pool", "gpt-4.1-mini", "", {}, evidence, main_mod.new_shield())
+                    )
+                self.assertEqual(out, "ok")
+                self.assertEqual(mi_scopes, ["api://mcp-test/.default"])
+                self.assertEqual(evidence["mcpTokenClaims"]["aud"], "api://mcp-test/.default")
+                self.assertIsNone(captured["query_logs"])
+                graph_text, graph_is_err = captured["graph_result"]
+                self.assertTrue(graph_is_err)
+                self.assertIn("AGENT_IDENTITY_APP_ID", graph_text)
+        finally:
+            sys.modules.pop("main", None)
+            if saved_main is not None:
+                sys.modules["main"] = saved_main
+            startup_helpers._restore_stubs(saved)
+
+        # 2. anthropic keeps claude-haiku-5-5 / claude-sonnet-5-5 and fails closed when identity_app_id is empty.
+        saved = startup_helpers._install_stubs()
+        saved_main = sys.modules.pop("main", None)
+        try:
+            with mock.patch.dict(os.environ, {**base_env, "MODEL_PROVIDER": "anthropic"}, clear=False):
+                main_mod = importlib.import_module("main")
+                fast = main_mod.resolve_compute_tier("fast")
+                deep = main_mod.resolve_compute_tier("deep", allow_deep=True)
+                self.assertEqual((fast["provider"], fast["model_id"]), ("anthropic", "claude-haiku-5-5"))
+                self.assertEqual((deep["provider"], deep["model_id"]), ("anthropic", "claude-sonnet-5-5"))
+                with self.assertRaises(main_mod.TokenError):
+                    asyncio.run(
+                        main_mod.run_specialist("hosts", "check pool", "claude-sonnet-5-5", "", {}, {}, main_mod.new_shield())
+                    )
+        finally:
+            sys.modules.pop("main", None)
+            if saved_main is not None:
+                sys.modules["main"] = saved_main
+            startup_helpers._restore_stubs(saved)
+
     def test_buddy_sync_synthesize_tier_traversal_and_etag_proxy(self) -> None:
         import threading
         import urllib.error
@@ -398,19 +537,31 @@ class TestEndToEndRouteIntegrations(unittest.TestCase):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
         import server as buddy_server
+        from avd_swarm_mcp.mission_overview import generate_mission_id
 
         captured: dict[str, object] = {}
+        valid_mid = generate_mission_id()
 
         class _MockAgent(BaseHTTPRequestHandler):
             def log_message(self, format: str, *args) -> None:
                 return
 
             def do_GET(self) -> None:
-                if self.path == "/missions/latest" and self.headers.get("If-None-Match") == '"sha256:abc"':
-                    self.send_response(304)
+                if self.path in ("/missions/latest", f"/missions/{valid_mid}"):
+                    if self.headers.get("If-None-Match") == '"sha256:abc"':
+                        self.send_response(304)
+                        self.send_header("ETag", '"sha256:abc"')
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        return
+                    body = json.dumps({"envelope": {"missionId": valid_mid}}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
                     self.send_header("ETag", '"sha256:abc"')
                     self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
+                    self.wfile.write(body)
                     return
                 body = json.dumps({"ok": True, "meter": {"spentUsd": 0.0, "capUsd": 5.0}}).encode("utf-8")
                 self.send_response(200)
@@ -471,19 +622,27 @@ class TestEndToEndRouteIntegrations(unittest.TestCase):
                 self.assertEqual(err.code, 400)
                 err.close()
 
-            # 3. Mode B /api/missions/latest proxies If-None-Match -> 304 no-store.
-            req_304 = urllib.request.Request(
-                f"{base}/api/missions/latest",
-                headers={"If-None-Match": '"sha256:abc"'},
-                method="GET",
-            )
-            try:
-                urllib.request.urlopen(req_304, timeout=5)
-                self.fail("expected 304")
-            except urllib.error.HTTPError as err:
-                self.assertEqual(err.code, 304)
-                self.assertEqual(err.headers.get("Cache-Control"), "no-store")
-                err.close()
+            # 3. Mode B /api/missions/latest and /api/missions/<mid> forward ETag on 200 and If-None-Match -> 304 no-store.
+            for mission_path in ("/api/missions/latest", f"/api/missions/{valid_mid}"):
+                with urllib.request.urlopen(f"{base}{mission_path}", timeout=5) as resp_200:
+                    self.assertEqual(resp_200.status, 200)
+                    self.assertEqual(resp_200.headers.get("ETag"), '"sha256:abc"')
+                    self.assertEqual(resp_200.headers.get("Cache-Control"), "no-store")
+                    self.assertEqual(json.loads(resp_200.read().decode("utf-8"))["missionId"], valid_mid)
+
+                req_304 = urllib.request.Request(
+                    f"{base}{mission_path}",
+                    headers={"If-None-Match": '"sha256:abc"'},
+                    method="GET",
+                )
+                try:
+                    urllib.request.urlopen(req_304, timeout=5)
+                    self.fail(f"expected 304 for {mission_path}")
+                except urllib.error.HTTPError as err:
+                    self.assertEqual(err.code, 304)
+                    self.assertEqual(err.headers.get("ETag"), '"sha256:abc"')
+                    self.assertEqual(err.headers.get("Cache-Control"), "no-store")
+                    err.close()
         finally:
             buddy_srv.shutdown()
             buddy_srv.server_close()

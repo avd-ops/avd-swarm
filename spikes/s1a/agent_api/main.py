@@ -511,9 +511,14 @@ def resolve_compute_tier(tier: str, *, allow_deep: bool | None = None) -> dict[s
     cfg = (MODEL_PRICES_DATA.get("compute_tiers") or {}).get(tier)
     if not isinstance(cfg, dict):
         raise SpendRefused(f"compute_tiers.{tier} missing from governance/model-prices.yml")
-    provider = str(cfg.get("provider", "")).strip()
-    model_id = str(cfg.get("model_id", "")).strip()
-    if provider == "foundry":
+    providers = cfg.get("providers") or {}
+    if isinstance(providers, dict) and MODEL_PROVIDER in providers:
+        provider = MODEL_PROVIDER
+        model_id = str(providers[MODEL_PROVIDER]).strip()
+    else:
+        provider = str(cfg.get("provider", "")).strip()
+        model_id = str(cfg.get("model_id", "")).strip()
+    if provider == "foundry" or MODEL_PROVIDER == "foundry":
         raise SpendRefused("foundry provider is disabled until priced and enabled")
     # Fail closed if missing or TTL-expired.
     PRICE_BOOK.row(provider, model_id, 0)
@@ -1018,12 +1023,17 @@ async def concierge_facts_call(ids: list[str]) -> dict:
 async def run_specialist(agent: str, question: str, model: str, identity_app_id: str, totals: dict,
                          evidence: dict, guard: Shield) -> str:
     allowed_tools = SPECIALIST_ALLOWED_TOOLS[agent]
-    token = await agent_identity_token(identity_app_id, f"api://{MCP_APP_ID}/.default")
+    if identity_app_id:
+        token = await agent_identity_token(identity_app_id, f"api://{MCP_APP_ID}/.default")
+    elif MODEL_PROVIDER == "azure-openai" and MCP_APP_ID:
+        token = (await managed_identity.get_token(f"api://{MCP_APP_ID}/.default")).token
+    else:
+        raise TokenError("AGENT_IDENTITY_APP_ID is required for specialist MCP token acquisition")
     evidence["mcpTokenClaims"] = claims_of(token)
     rag = rag_tools.RagRuntime(
         root=ROOT,
         agent=agent,
-        query_logs=(lambda kql: query_workspace_as(identity_app_id, kql)) if LOG_WORKSPACE_ID else None,
+        query_logs=(lambda kql: query_workspace_as(identity_app_id, kql)) if (LOG_WORKSPACE_ID and identity_app_id) else None,
         concierge_search=concierge_search_call if (CONCIERGE_URL or CONCIERGE_BRAIN_ROOT) else None,
         concierge_facts=concierge_facts_call if (CONCIERGE_URL or CONCIERGE_FACTS_SNAPSHOT or CONCIERGE_FACTS_STORE) else None,
         shield=guard,
@@ -1042,6 +1052,8 @@ async def run_specialist(agent: str, question: str, model: str, identity_app_id:
 
                 async def call_mcp_tool(name: str, input_args: dict) -> tuple[str, bool]:
                     if name in win365_graph.WIN365_READ_TOOLS:
+                        if not identity_app_id:
+                            return json.dumps({"error": "TokenError: AGENT_IDENTITY_APP_ID is required for Win365 Graph reads"}), True
                         try:
                             graph_token = await agent_identity_token(
                                 identity_app_id, CLOUD_ENDPOINTS["graphScope"]

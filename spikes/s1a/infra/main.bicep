@@ -286,6 +286,9 @@ resource workspace 'Microsoft.DesktopVirtualization/workspaces@2024-04-03' = {
 @description('anthropic only: client ID of the agent identity blueprint (Start-Spike.ps1 creates it).')
 param blueprintAppId string = ''
 
+@description('anthropic/azure-openai only: optional Entra agent identity application (client) ID passed to agent_api as AGENT_IDENTITY_APP_ID.')
+param agentIdentityAppId string = ''
+
 @description('anthropic only: object ID of the person running the spike; the only caller the agent service accepts.')
 param operatorObjectId string = ''
 
@@ -689,6 +692,7 @@ resource agentsApp 'Microsoft.App/containerApps@2024-03-01' = if (useContainerAp
             { name: 'SCOPE_WORKSPACEID', value: enableKqlLogs ? logs!.id : '' }
             { name: 'LOG_WORKSPACE_ID', value: enableKqlLogs ? logs!.properties.customerId : '' }
             { name: 'RUNBOOK_IDENTITY_APP_ID', value: '' }
+            { name: 'AGENT_IDENTITY_APP_ID', value: agentIdentityAppId }
             { name: 'RUNBOOK_CALLERS', value: '' }
             { name: 'BRAIN_REPO', value: brainRepo }
             { name: 'BRAIN_COMMIT', value: brainCommit }

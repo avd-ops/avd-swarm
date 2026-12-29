@@ -2327,6 +2327,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
             *,
             no_store: bool = True,
             csp: str | None = None,
+            extra_headers: dict[str, str] | None = None,
         ) -> None:
             if csp is None:
                 req_path = urllib.parse.urlsplit(getattr(self, "path", "") or "").path
@@ -2338,6 +2339,10 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Length", str(len(body)))
             if no_store:
                 self.send_header("Cache-Control", "no-store")
+            if extra_headers:
+                for header_name, header_val in extra_headers.items():
+                    if header_val:
+                        self.send_header(header_name, header_val)
             self.end_headers()
             self.wfile.write(body)
 
@@ -2500,7 +2505,12 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     if st == 200:
                         data = json.loads(raw_b.decode("utf-8")) if raw_b else {}
                         env = data.get("envelope", data) if isinstance(data, dict) else {}
-                        self._send_json(200, env, no_store=True)
+                        self._send_json(
+                            200,
+                            env,
+                            no_store=True,
+                            extra_headers=({"ETag": rh["etag"]} if rh.get("etag") else None),
+                        )
                         return
                     if st in (403, 429, 503):
                         err_body = json.loads(raw_b.decode("utf-8", errors="replace")) if raw_b else {"error": f"status-{st}"}
@@ -2554,7 +2564,12 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     if st == 200:
                         data = json.loads(raw_b.decode("utf-8")) if raw_b else {}
                         env = data.get("envelope", data) if isinstance(data, dict) else {}
-                        self._send_json(200, env, no_store=True)
+                        self._send_json(
+                            200,
+                            env,
+                            no_store=True,
+                            extra_headers=({"ETag": rh["etag"]} if rh.get("etag") else None),
+                        )
                         return
                     if st in (400, 403, 429, 503):
                         err_body = json.loads(raw_b.decode("utf-8", errors="replace")) if raw_b else {"error": f"status-{st}"}

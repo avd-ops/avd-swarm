@@ -99,8 +99,10 @@ class PhaseBDeployNetworkingTests(unittest.TestCase):
             "AVD_WORKBENCH_FANOUT",
             "MCP_CALLER_OID",
             "AVD_MCP_INTERNAL_SIGNING_KEY",
+            "AGENT_IDENTITY_APP_ID",
         ):
             self.assertIn(f"name: '{env_name}'", self.s1a)
+        self.assertIn("param agentIdentityAppId string = ''", self.s1a)
 
     def test_mcp_and_buddy_bicep_internal_proxy_and_zero_rbac(self) -> None:
         self.assertIn("param agentApiInternalUrl string = ''", self.mcp)
