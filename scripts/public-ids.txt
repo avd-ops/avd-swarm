@@ -123,3 +123,7 @@ aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
 # Foundry P1 deny-reference role GUIDs (adapters/foundry/roles.py, bootstrap_access.py negative checks only)
 # 53ca6127-db72-4b80-b1b0-d745d6d5456d  built-in role: Foundry User (deny-reference only; never granted to hosted agents)
 53ca6127-db72-4b80-b1b0-d745d6d5456d
+
+# ADR 0075 Phase B Mode B missions Blob container-scoped RBAC (spikes/s1a/infra/main.bicep)
+# ba92f5b4-2d11-453d-a403-e96b0029c9fe  built-in role: Storage Blob Data Contributor (scoped to missions container only)
+ba92f5b4-2d11-453d-a403-e96b0029c9fe

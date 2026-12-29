@@ -37,11 +37,118 @@ param(
     # Scan the question and every tool result with Prompt Shields (gateway/avd_gateway/shield.py, red team R26),
     # on a free-tier Content Safety resource with local auth disabled. Observe mode counts hits and changes nothing.
     [switch] $PromptShields,
-    [ValidateSet('observe', 'enforce')][string] $PromptShieldsMode = 'observe',
+    [ValidateSet('observe', 'enforce')][string] $PromptShieldsMode = 'enforce',
     [bool] $ScaleToZero = $true,
+    [switch] $EnableKqlLogs,
+    [ValidateSet('service-endpoint', 'private-endpoint')][string] $StorageNetworkMode = 'service-endpoint',
+    [string] $AgentsImage = '',
+    [string] $InternalSigningKey = '',
+    [string] $McpInternalSigningKey = '',
+    [string] $McpCallerObjectId = '',
+    [string[]] $BudgetActionGroupIds = @(),
+    [string] $BudgetAlertEmail = '',
+    [ValidateSet('0', '1')][string] $WorkbenchFanout = '0',
     [string] $BrainCommit = '',
     [string] $BuddyCallerObjectId = ''
 )
+function Assert-SpikeAgentsImageDigest {
+    param([string] $Image)
+    if ($Image -match ':latest\b') {
+        throw "AgentsImage must be digest-pinned (@sha256:...), never :latest."
+    }
+    if ($Image -notmatch '^ghcr\.io/[a-z0-9._-]+/avd-swarm-agents@sha256:[0-9a-f]{64}$') {
+        throw "AgentsImage must match ^ghcr.io/<owner>/avd-swarm-agents@sha256:<64 hex>."
+    }
+    if ($Image -match '@sha256:0{64}$') {
+        throw "AgentsImage cannot use the placeholder zero digest; pin to a published GHCR @sha256 digest."
+    }
+}
+
+function Assert-SpikeSigningKey {
+    param(
+        [Parameter(Mandatory)][string] $Name,
+        [string] $Value
+    )
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        throw "$Name must be generated with a CSPRNG and stored in your password manager (at least 32 UTF-8 bytes)."
+    }
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Value)
+    if ($bytes.Length -lt 32) {
+        throw "$Name must be at least 32 UTF-8 bytes (got $($bytes.Length)). Generate with a CSPRNG and store in your password manager."
+    }
+    $distinct = @($Value.ToCharArray() | Select-Object -Unique).Count
+    if ($distinct -lt 12) {
+        throw "$Name has low entropy ($distinct distinct characters; require >= 12). Generate with a CSPRNG and store in your password manager."
+    }
+}
+
+function New-SpikeTempParameterFile {
+    param([Parameter(Mandatory)][hashtable] $Values)
+    $paramsObj = @{}
+    foreach ($key in $Values.Keys) {
+        $paramsObj[$key] = @{ value = $Values[$key] }
+    }
+    $armDoc = @{
+        '$schema'      = 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#'
+        contentVersion = '1.0.0.0'
+        parameters     = $paramsObj
+    }
+    $tempPath = Join-Path ([System.IO.Path]::GetTempPath()) ("avdswarm-params-" + [guid]::NewGuid().ToString('N') + ".json")
+    $json = $armDoc | ConvertTo-Json -Depth 10
+    [System.IO.File]::WriteAllText($tempPath, $json, [System.Text.UTF8Encoding]::new($false))
+    if ($IsWindows -or $env:OS -eq 'Windows_NT') {
+        & icacls $tempPath /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
+    }
+    else {
+        & chmod 600 $tempPath
+    }
+    return $tempPath
+}
+
+function Assert-SpikeTpmQuota {
+    param(
+        [Parameter(Mandatory)][string] $Region,
+        [Parameter(Mandatory)][int] $RequiredPerDeployment,
+        [Parameter(Mandatory)][string[]] $ModelNames
+    )
+    $usage = @(Invoke-SpikeAz -Step 'check-tpm-quota' -AllowNotFound -Arguments @('cognitiveservices', 'usage', 'list', '-l', $Region))
+    if ($usage.Count -eq 0) {
+        Write-Warning "Could not read Cognitive Services usage quotas in $Region; verify TPM headroom manually before proceeding."
+        return
+    }
+    $needTotal = $RequiredPerDeployment * $ModelNames.Count
+    $matching = @($usage | Where-Object { $_.name.value -match 'GlobalStandard|Standard\.gpt-4|TokensPerMinute' -and $_.limit -gt 0 })
+    foreach ($entry in $matching) {
+        $remaining = [double]$entry.limit - [double]$entry.currentValue
+        if ($remaining -lt $RequiredPerDeployment) {
+            throw "Insufficient TPM quota for $($entry.name.value) in ${Region}: remaining=$remaining < required=$RequiredPerDeployment (total requested across $($ModelNames.Count) model(s)=$needTotal)."
+        }
+    }
+}
+
+# Fail-closed offline preflights before any Azure resource write.
+if ($Provider -in @('Anthropic', 'AzureOpenAI')) {
+    if ([string]::IsNullOrWhiteSpace($AgentsImage)) {
+        throw "AgentsImage is required when Provider is $Provider. Pass a digest-pinned ghcr.io/<owner>/avd-swarm-agents@sha256:... image."
+    }
+    Assert-SpikeAgentsImageDigest -Image $AgentsImage
+    Assert-SpikeSigningKey -Name 'InternalSigningKey' -Value $InternalSigningKey
+    if (-not [string]::IsNullOrEmpty($McpInternalSigningKey)) {
+        Assert-SpikeSigningKey -Name 'McpInternalSigningKey' -Value $McpInternalSigningKey
+    }
+    if ($BudgetActionGroupIds.Count -eq 0) {
+        throw "BudgetActionGroupIds is required for unattended hosted operation when Provider is $Provider."
+    }
+}
+else {
+    if (-not [string]::IsNullOrEmpty($AgentsImage)) {
+        Assert-SpikeAgentsImageDigest -Image $AgentsImage
+    }
+    if ($BudgetActionGroupIds.Count -eq 0 -and [string]::IsNullOrWhiteSpace($BudgetAlertEmail)) {
+        throw "Provide BudgetActionGroupIds (recommended) or BudgetAlertEmail so RG budget alerts are never silently skipped."
+    }
+}
+
 if ($Provider -eq 'AzureOpenAI' -or ($Provider -eq 'Foundry' -and $ModelFamily -eq 'OpenAI')) {
     if (-not $PSBoundParameters.ContainsKey('CoordinatorModel')) { $CoordinatorModel = 'gpt-4.1-nano' }
     if (-not $PSBoundParameters.ContainsKey('HostsModel')) { $HostsModel = 'gpt-4.1-nano' }
@@ -49,6 +156,11 @@ if ($Provider -eq 'AzureOpenAI' -or ($Provider -eq 'Foundry' -and $ModelFamily -
 }
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Spike.psm1') -Force
+
+if ($Provider -in @('AzureOpenAI', 'Foundry')) {
+    $preflightModels = @(@($HostsModel) + $CompareModels + @($CoordinatorModel) | Select-Object -Unique)
+    Assert-SpikeTpmQuota -Region $Location -RequiredPerDeployment $Capacity -ModelNames $preflightModels
+}
 
 $context = Get-SpikeContext
 Write-Host "Subscription: $($context.SubscriptionName) ($($context.SubscriptionId)); you: $($context.UserPrincipal)"
@@ -208,14 +320,33 @@ if ($Provider -in @('Anthropic', 'AzureOpenAI')) {
         "location=$Location", "runId=$RunId", "mcpAppId=$($app.appId)", "provider=$bicepProvider",
         "blueprintAppId=$($blueprint.appId)", "operatorObjectId=$($context.UserId)",
         "repoCommit=$commit", "claudeAudienceAppId=$claudeAppId",
+        "agentsImage=$AgentsImage",
+        "storageNetworkMode=$StorageNetworkMode",
+        "enableKqlLogs=$($EnableKqlLogs.IsPresent.ToString().ToLowerInvariant())",
+        "workbenchFanout=$WorkbenchFanout",
         "promptShields=$($PromptShields.IsPresent.ToString().ToLowerInvariant())",
         "promptShieldsMode=$PromptShieldsMode",
         "scaleToZero=$($ScaleToZero.ToString().ToLowerInvariant())"
     )
     if ($BrainCommit) { $bicepParams += "brainCommit=$BrainCommit" }
     if ($BuddyCallerObjectId) { $bicepParams += "buddyCallerObjectId=$BuddyCallerObjectId" }
-    $deployment = Invoke-SpikeDeployment -ResourceGroup $SpikeResourceGroup -Name "avdswarm-spike-$RunId" `
-        -TemplateFile (Join-Path $PSScriptRoot '..' 'infra' 'main.bicep') -Parameters $bicepParams
+    if ($McpCallerObjectId) { $bicepParams += "mcpCallerObjectId=$McpCallerObjectId" }
+    if ($BudgetAlertEmail) { $bicepParams += "budgetAlertEmail=$BudgetAlertEmail" }
+    $secretParamMap = @{
+        internalSigningKey   = $InternalSigningKey
+        budgetActionGroupIds = @($BudgetActionGroupIds)
+    }
+    if (-not [string]::IsNullOrEmpty($McpInternalSigningKey)) {
+        $secretParamMap['mcpInternalSigningKey'] = $McpInternalSigningKey
+    }
+    $paramFile = New-SpikeTempParameterFile -Values $secretParamMap
+    try {
+        $deployment = Invoke-SpikeDeployment -ResourceGroup $SpikeResourceGroup -Name "avdswarm-spike-$RunId" `
+            -TemplateFile (Join-Path $PSScriptRoot '..' 'infra' 'main.bicep') -Parameters $bicepParams -ParameterFile $paramFile
+    }
+    finally {
+        Remove-Item -LiteralPath $paramFile -Force -ErrorAction SilentlyContinue
+    }
     $out = $deployment.properties.outputs
 
     $deployedModels = @(@($HostsModel) + $CompareModels + @($CoordinatorModel) | Select-Object -Unique)
@@ -335,12 +466,23 @@ if ($Provider -in @('Anthropic', 'AzureOpenAI')) {
 Write-SpikeStep 'Deploying infra/main.bicep (Foundry, MCP server, logs, empty host pool); this takes several minutes'
 $foundryBicepParams = @(
     "location=$Location", "runId=$RunId", "mcpAppId=$($app.appId)",
+    "storageNetworkMode=$StorageNetworkMode",
+    "enableKqlLogs=$($EnableKqlLogs.IsPresent.ToString().ToLowerInvariant())",
+    "workbenchFanout=$WorkbenchFanout",
     "promptShields=$($PromptShields.IsPresent.ToString().ToLowerInvariant())",
     "promptShieldsMode=$PromptShieldsMode"
 )
-$deployment = Invoke-SpikeDeployment -ResourceGroup $SpikeResourceGroup -Name "avdswarm-spike-$RunId" `
-    -TemplateFile (Join-Path $PSScriptRoot '..' 'infra' 'main.bicep') `
-    -Parameters $foundryBicepParams
+if ($AgentsImage) { $foundryBicepParams += "agentsImage=$AgentsImage" }
+if ($BudgetAlertEmail) { $foundryBicepParams += "budgetAlertEmail=$BudgetAlertEmail" }
+$foundryParamFile = New-SpikeTempParameterFile -Values @{ budgetActionGroupIds = @($BudgetActionGroupIds) }
+try {
+    $deployment = Invoke-SpikeDeployment -ResourceGroup $SpikeResourceGroup -Name "avdswarm-spike-$RunId" `
+        -TemplateFile (Join-Path $PSScriptRoot '..' 'infra' 'main.bicep') `
+        -Parameters $foundryBicepParams -ParameterFile $foundryParamFile
+}
+finally {
+    Remove-Item -LiteralPath $foundryParamFile -Force -ErrorAction SilentlyContinue
+}
 $out = $deployment.properties.outputs
 $foundryName = $out.foundryName.value
 $foundryId = "$rgId/providers/Microsoft.CognitiveServices/accounts/$foundryName"

@@ -21,7 +21,9 @@ param(
     [ValidateSet('Foundry', 'Anthropic', 'AzureOpenAI')][string] $Provider = 'Foundry',
     [ValidateSet('OpenAI', 'Claude')][string] $ModelFamily = 'OpenAI',
     # Scan the question and every tool result with Prompt Shields (gateway/avd_gateway/shield.py, red team R26) on a free-tier Content Safety resource.
-    [switch] $PromptShields
+    [switch] $PromptShields,
+    [switch] $EnableKqlLogs,
+    [ValidateSet('service-endpoint', 'private-endpoint')][string] $StorageNetworkMode = 'service-endpoint'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -80,8 +82,6 @@ $lines = @(
        Filter = "serviceName eq 'Azure Container Apps' and armRegionName eq '$Region'"; Match = { $_.meterName -match 'vCPU' -and $_.meterName -match 'Active' -and $_.skuName -match 'Consumption|Standard' } }
     @{ Name = 'Container Apps memory (MCP server)'; Quantity = 1 * $Hours * 3600; Unit = 'GiB-seconds'
        Filter = "serviceName eq 'Azure Container Apps' and armRegionName eq '$Region'"; Match = { $_.meterName -match 'Memory' -and $_.meterName -match 'Active' -and $_.skuName -match 'Consumption|Standard' } }
-    @{ Name = 'Log Analytics ingestion'; Quantity = 0.5; Unit = 'GB'
-       Filter = "serviceName eq 'Log Analytics' and armRegionName eq '$Region'"; Match = { $_.meterName -match 'Data Ingestion' -and $_.meterName -notmatch 'Basic|Auxiliary|Commitment' } }
     # Hosted agents bill vCPU and memory separately, like Container Apps (seen 2026-10-18: 'Hosted vCPU Usage' and
     # 'Hosted Memory Usage', per hour). The agent runs at 0.5 vCPU / 1 GiB (tools/deploy_agent.py).
     @{ Name = 'Foundry hosted agent vCPU'; Quantity = 0.5 * $Hours * $Agents; Unit = 'vCPU-hours'
@@ -90,13 +90,32 @@ $lines = @(
        Filter = "armRegionName eq '$Region' and contains(productName, 'Foundry')"; Match = { $_.meterName -match 'Hosted' -and $_.meterName -match 'Memory' } }
 )
 
+if ($EnableKqlLogs) {
+    $lines += @(
+        @{ Name = 'Log Analytics ingestion'; Quantity = 0.5; Unit = 'GB'
+           Filter = "serviceName eq 'Log Analytics' and armRegionName eq '$Region'"; Match = { $_.meterName -match 'Data Ingestion' -and $_.meterName -notmatch 'Basic|Auxiliary|Commitment' } }
+    )
+}
+
 if ($Provider -in @('Anthropic', 'AzureOpenAI')) {
     $lines = @($lines | Where-Object { $_.Name -notmatch 'Foundry hosted agent' }) + @(
         @{ Name = 'Container Apps vCPU (agents)'; Quantity = 0.5 * $Hours * 3600; Unit = 'vCPU-seconds'
            Filter = "serviceName eq 'Azure Container Apps' and armRegionName eq '$Region'"; Match = { $_.meterName -match 'vCPU' -and $_.meterName -match 'Active' -and $_.skuName -match 'Consumption|Standard' } }
         @{ Name = 'Container Apps memory (agents)'; Quantity = 1 * $Hours * 3600; Unit = 'GiB-seconds'
            Filter = "serviceName eq 'Azure Container Apps' and armRegionName eq '$Region'"; Match = { $_.meterName -match 'Memory' -and $_.meterName -match 'Active' -and $_.skuName -match 'Consumption|Standard' } }
+        @{ Name = 'Storage Blob Hot LRS (missions)'; Quantity = 1.0; Unit = 'GB-month'
+           Filter = "serviceName eq 'Storage' and productName eq 'Blob Storage' and skuName eq 'Hot LRS' and armRegionName eq '$Region'"; Match = { $_.meterName -eq 'Hot LRS Data Stored' -and $_.tierMinimumUnits -eq 0 } }
+        @{ Name = 'Storage Tables Standard LRS'; Quantity = 1.0; Unit = 'GB-month'
+           Filter = "serviceName eq 'Storage' and productName eq 'Tables' and skuName eq 'Standard LRS' and armRegionName eq '$Region'"; Match = { $_.meterName -eq 'LRS Data Stored' } }
     )
+    if ($StorageNetworkMode -eq 'private-endpoint') {
+        $lines += @(
+            @{ Name = 'Private Endpoints (blob + table)'; Quantity = 2 * $Hours; Unit = 'endpoint-hours'
+               Filter = "serviceName eq 'Virtual Network' and productName eq 'Virtual Network Private Link' and location eq 'Global'"; Match = { $_.meterName -eq 'Standard Private Endpoint' -and $_.skuName -eq 'Standard' } }
+            @{ Name = 'Azure DNS Private Zones (blob + table)'; Quantity = 2; Unit = 'zones'
+               Filter = "serviceName eq 'Azure DNS' and skuName eq 'Private'"; Match = { $_.meterName -eq 'Private Zone' -and $_.tierMinimumUnits -eq 0 } }
+        )
+    }
 }
 
 $total = $TokenUpperBound
@@ -111,7 +130,19 @@ else {
 $unpriced = 0
 if ($PromptShields) {
     # F0 has no meter: past its monthly quota calls are refused, never billed, and the scan counts them as unscanned.
-    $note.Add('Content Safety F0 (Prompt Shields): 0.00 (free tier, 5,000 text records a month, about 2,000 expected; one F0 resource of a kind per subscription)')
+    $note.Add('Content Safety F0 (Prompt Shields): 0.00 (free tier, 5,000 text records a month, 3,500 workbench / 1,500 SecOps reserved; one F0 resource of a kind per subscription)')
+}
+if (-not $EnableKqlLogs) {
+    $note.Add('Log Analytics (EnableKqlLogs=false): 0.00 (workspace and diagnostic settings omitted)')
+}
+if ($Provider -in @('Anthropic', 'AzureOpenAI')) {
+    if ($StorageNetworkMode -eq 'service-endpoint') {
+        $note.Add('Storage Service Endpoint meter: 0.00 (NOTE: custom-VNet ACA Workload Profiles environments also create a managed ME_* RG with billable Standard Static Public IP(s) at 0.005/hr each and a Standard Load Balancer + data processed; verify Microsoft.Storage Service Endpoint routing in live lab)')
+    }
+    else {
+        $note.Add('Storage Private Link data processing: 0.01/GB ingress and 0.01/GB egress (plus 0.40/1M Private DNS queries)')
+    }
+    $note.Add('Storage transaction meters: Blob Hot LRS 0.05/10K writes, 0.004/10K reads, 0.05/10K list; Tables 0.00036/10K ops')
 }
 foreach ($line in $lines) {
     Write-Host "Pricing $($line.Name) in $Region..."

@@ -5,7 +5,7 @@
   "name": "avd-ops/avd-swarm",
   "documentNamespace": "https://github.com/avd-ops/avd-swarm/sbom/spdx-2.3",
   "creationInfo": {
-    "created": "2026-12-27T05:16:03Z",
+    "created": "2026-12-29T06:15:25Z",
     "creators": [
       "Organization: avd-ops",
       "Tool: avd-ops-sbom-generator-1.1.0"
@@ -607,6 +607,23 @@
           "referenceLocator": "pkg:pypi/pyyaml@6.0.5"
         }
       ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-pypi-uvicorn-0.58.0",
+      "name": "uvicorn",
+      "versionInfo": "0.58.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:pypi/uvicorn@0.58.0"
+        }
+      ]
     }
   ],
   "relationships": [
@@ -782,6 +799,11 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-pypi-pyyaml-6.0.5",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-pypi-uvicorn-0.58.0",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-Package-avd-swarm"
     }

@@ -51,14 +51,16 @@ class GroupBBicepHardeningTests(unittest.TestCase):
         notif_block = _extract_block(budget_block, "notifications:")
 
         forecasted80 = _extract_block(notif_block, "forecasted80:")
+        self.assertIn("enabled: true", forecasted80)
         self.assertIn("threshold: 80", forecasted80)
         self.assertIn("thresholdType: 'Forecasted'", forecasted80)
-        self.assertNotIn("contactGroups", forecasted80)
+        self.assertIn("contactGroups: budgetActionGroupIds", forecasted80)
 
         actual80 = _extract_block(notif_block, "actual80:")
+        self.assertIn("enabled: true", actual80)
         self.assertIn("threshold: 80", actual80)
         self.assertIn("thresholdType: 'Actual'", actual80)
-        self.assertNotIn("contactGroups", actual80)
+        self.assertIn("contactGroups: budgetActionGroupIds", actual80)
 
         actual100 = _extract_block(notif_block, "actual100:")
         self.assertIn("threshold: 100", actual100)
@@ -71,7 +73,7 @@ class GroupBBicepHardeningTests(unittest.TestCase):
             "param agentModel string = 'gpt-4.1-nano'",
             "param promptShields bool = true",
             "param promptShieldsMode string = 'enforce'",
-            "param agentsExternalIngress bool = false",
+            "param storageNetworkMode string = 'service-endpoint'",
             "param mcpExternalIngress bool = false",
             "param tokenSpendCapUsd string = '5.00'",
             "param enableKqlLogs bool = false",
@@ -80,7 +82,8 @@ class GroupBBicepHardeningTests(unittest.TestCase):
             "destination: enableKqlLogs ? 'log-analytics' : 'none'",
             "logAnalyticsConfiguration: enableKqlLogs ? {",
             "external: mcpExternalIngress",
-            "external: agentsExternalIngress",
+            "external: false",
+            "allowInsecure: false",
         ):
             self.assertIn(expected, self.s1a)
 
@@ -108,9 +111,10 @@ class GroupBBicepHardeningTests(unittest.TestCase):
             "allowBlobPublicAccess: false",
             "allowSharedKeyAccess: false",
             "supportsHttpsTrafficOnly: true",
-            "publicNetworkAccess: 'Disabled'",
+            "publicNetworkAccess: storageNetworkMode == 'private-endpoint' ? 'Disabled' : 'Enabled'",
             "defaultAction: 'Deny'",
-            "bypass: 'AzureServices'",
+            "bypass: 'None'",
+            "virtualNetworkRules: storageNetworkMode == 'service-endpoint' ?",
         ):
             self.assertIn(expected, storage_block)
 
