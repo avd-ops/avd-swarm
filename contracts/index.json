@@ -1527,6 +1527,36 @@
       ]
     },
     {
+      "id": "avd-classic-retirement",
+      "title": "Migrate manually from Azure Virtual Desktop (classic)",
+      "url": "https://learn.microsoft.com/azure/virtual-desktop/manual-migration",
+      "pin": "Learn git_commit_id 87ceba2db60d405d1c325de2b4b41ca0ac857904, updated_at 2026-11-17",
+      "read": "2026-12-29",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "capacity",
+        "migration"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "claims": [
+        {
+          "id": "avd-classic-retiring-2026-09-30",
+          "says": "Azure Virtual Desktop (classic) retires on September 30, 2026, with client connections to classic resources blocked after retirement unless migrated to ARM-based host pools.",
+          "kind": "published",
+          "clouds": [
+            "commercial",
+            "usgov"
+          ]
+        }
+      ]
+    },
+    {
       "id": "avd-clipboard-direction",
       "title": "Configure the clipboard transfer direction in Azure Virtual Desktop",
       "url": "https://learn.microsoft.com/azure/virtual-desktop/clipboard-transfer-direction-data-types",
@@ -4578,7 +4608,7 @@
         "commercial",
         "usgov"
       ],
-      "notes": "Complements policy-built-ins with pinned JSON source paths for 40 Desktop Virtualization built-in definitions and initiatives (cited by name, never by GUID).",
+      "notes": "Complements policy-built-ins with pinned paths for 40 AVD definitions and initiatives (by displayName, never GUID): 35 definitions plus 3 commercial Monitoring allLogs initiatives and Mission/AVDInitiative / Azure Government/Mission/AVDInitiative (Control the use of AVD for Cloud in Mission Platforms, Mission Platform scopes only).",
       "claims": [
         {
           "id": "desktop-virtualization-definitions",
@@ -4592,7 +4622,7 @@
         },
         {
           "id": "sovereign-mission-definitions",
-          "says": "Three Mission and three Azure Government Mission definitions audit RDP properties (AVDConfigRDPProps_Audit) and restrict external private endpoints on host pools and workspaces, alongside five Monitoring, Sovereignty, and Regulatory Compliance initiatives.",
+          "says": "Three Mission and three Azure Government Mission definitions (Mission Platform scopes only) audit RDP properties (AVDConfigRDPProps_Audit) and restrict external private endpoints on host pools and workspaces, alongside five AVD-targeting built-in initiatives (three commercial Monitoring allLogs initiatives plus Mission/AVDInitiative and Azure Government/Mission/AVDInitiative).",
           "kind": "published"
         }
       ]
@@ -6031,6 +6061,36 @@
           "id": "remove-to-troubleshoot",
           "says": "Support may ask for a conflicting product to be removed temporarily while a performance or reliability problem is isolated.",
           "kind": "published"
+        }
+      ]
+    },
+    {
+      "id": "devbox-retirement",
+      "title": "Microsoft Dev Box retirement guide",
+      "url": "https://learn.microsoft.com/azure/dev-box/dev-box-retirement-guide",
+      "pin": "Learn git_commit_id ec994f7ae9cfb0bf8854d17bee3c9d182d75525e, updated_at 2026-12-22",
+      "read": "2026-12-29",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "capacity",
+        "migration"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "claims": [
+        {
+          "id": "devbox-retiring-2028-09-18",
+          "says": "Microsoft Dev Box retires at 17:00 UTC on September 18, 2028 (closing-down begins September 14, 2026), with Windows 365 named as the recommended transition path.",
+          "kind": "published",
+          "clouds": [
+            "commercial",
+            "usgov"
+          ]
         }
       ]
     },
@@ -11467,6 +11527,36 @@
       ]
     },
     {
+      "id": "win365-enterprise-overview",
+      "title": "What is Windows 365 Enterprise?",
+      "url": "https://learn.microsoft.com/windows-365/enterprise/overview",
+      "pin": "Learn git_commit_id 2522ef4e9be8b01a197a193dc4b25b57f9926367, updated_at 2026-02-10",
+      "read": "2026-12-29",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "capacity",
+        "intune"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "claims": [
+        {
+          "id": "single-session-client-os",
+          "says": "Windows 365 Enterprise, Business, and Government provide dedicated 1:1 Windows client Cloud PCs, and Windows 365 Flex permits only non-concurrent shared access rather than concurrent multi-session or Windows Server hosts.",
+          "kind": "published",
+          "clouds": [
+            "commercial",
+            "usgov"
+          ]
+        }
+      ]
+    },
+    {
       "id": "win365-gov-overview",
       "title": "What is Windows 365 Government",
       "url": "https://learn.microsoft.com/windows-365/enterprise/introduction-windows-365-government",
@@ -11545,6 +11635,15 @@
           "clouds": [
             "commercial"
           ]
+        },
+        {
+          "id": "no-entra-ds",
+          "says": "Microsoft Entra Domain Services is not supported for Windows 365 Cloud PCs because it does not support Microsoft Entra hybrid join.",
+          "kind": "published",
+          "clouds": [
+            "commercial",
+            "usgov"
+          ]
         }
       ]
     },
@@ -11586,6 +11685,37 @@
         {
           "id": "cross-cloud-anc",
           "says": "Windows 365 Government GCC tenants can map a Commercial tenant to an Azure Government subscription to deploy Cloud PCs into Azure Government virtual networks via an Azure Network Connection; those GCC setup instructions do not apply to GCC High.",
+          "kind": "published",
+          "clouds": [
+            "commercial",
+            "usgov"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "win365-gpu-cloud-pc",
+      "title": "GPU Cloud PCs in Windows 365",
+      "url": "https://learn.microsoft.com/windows-365/enterprise/gpu-cloud-pc",
+      "pin": "Learn git_commit_id 8665458bca69674dd16d02615ca343ebf33b99c5, updated_at 2026-12-10",
+      "read": "2026-12-29",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "collection",
+        "assessment"
+      ],
+      "pillars": [
+        "capacity",
+        "intune"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "claims": [
+        {
+          "id": "gpu-regions-exclude-usgov",
+          "says": "Windows 365 GPU Cloud PC offerings (Select, Standard, Super, Max) list supported provisioning regions exclusively in Commercial clouds (including Enterprise FedRAMP) and exclude US Government (GCC and GCC High) regions.",
           "kind": "published",
           "clouds": [
             "commercial",
@@ -11674,6 +11804,36 @@
           "id": "early-helpdesk-involvement",
           "says": "Engage tiered help-desk and support teams early with scenario-based training and a shared issue-tracking workflow before production rollout begins.",
           "kind": "guidance"
+        }
+      ]
+    },
+    {
+      "id": "win365-rdp-connectivity",
+      "title": "Understanding Windows 365 Network Flows - Direct Stream",
+      "url": "https://learn.microsoft.com/windows-365/enterprise/understanding-remote-desktop-protocol-traffic",
+      "pin": "Learn git_commit_id 68238b96239c4f497652b9bf42d7a7225cb9f92b, updated_at 2026-11-17",
+      "read": "2026-12-29",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "assessment"
+      ],
+      "pillars": [
+        "networking-azure",
+        "networking-client"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "claims": [
+        {
+          "id": "no-gateway-private-link",
+          "says": "Initial Windows 365 Direct Stream connectivity always traverses Microsoft's public TCP 443 Reverse Connect gateway infrastructure and does not expose a Private Link gateway sub-resource.",
+          "kind": "published",
+          "clouds": [
+            "commercial",
+            "usgov"
+          ]
         }
       ]
     },

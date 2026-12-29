@@ -2228,3 +2228,21 @@ dialog.wb-dialog::backdrop {
   }
 }
 
+/* ADR 0074 Wave 3: Workload Placement & TCO cards (design-system tokens only, zero raw hex) */
+.wb-place-lz-card {
+  border-color: var(--info);
+  background: var(--info-soft);
+}
+.wb-place-note-card {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.wb-place-pareto td {
+  background: var(--good-soft);
+  color: var(--fg);
+}
+.wb-mission-place-badge {
+  align-self: flex-start;
+  margin-top: var(--space-1);
+}
+

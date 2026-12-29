@@ -47,7 +47,8 @@ for _p in (ROOT, ROOT / "scripts", ROOT / "mcp_server", ROOT / "gate"):
 import build_buddy_icons
 import voice_check
 from avd_gate import oversight as gate_oversight
-from avd_swarm_mcp import mission_overview
+from avd_swarm_mcp import contracts as mcp_contracts
+from avd_swarm_mcp import mission_overview, workload_placement
 from avd_swarm_mcp import tools as mcp_tools
 from avd_swarm_mcp.egress import apply_f4_guard, exclude_ghost_traps
 
@@ -75,7 +76,10 @@ SLASH_COMMAND_TABS = {
     "/benchmark": "benchmark",
     "/optimize": "benchmark",
     "/redteam": "plan",
-    "/cost": "posture",
+    "/budget": "posture",
+    "/rightsize": "placement",
+    "/cost": "placement",
+    "/place": "placement",
     "/why": "evidence",
     "/halt": "plan",
 }
@@ -164,7 +168,19 @@ _TAB_TO_GOAL_CATEGORY = {
     "deploy": "deploy",
     "benchmark": "benchmark",
     "mission": "overview",
+    "placement": "cost",
 }
+_ALLOWED_PLACEMENT_SCOPES_AND_ROLES = frozenset(
+    {
+        "Mcp.Tools.Harness.Read",
+        "Mcp.Tools.ReadWrite",
+        "Workbench.Read",
+        "Workbench.Operator",
+        "Reader",
+        "Operator",
+        "user_impersonation",
+    }
+)
 
 
 class StaticAsset(NamedTuple):
@@ -212,9 +228,29 @@ def parse_client_principal(
     if not isinstance(raw_claims, list):
         return None
     claims: dict[str, Any] = {}
+    scp_present = False
+    scp_tokens: list[str] = []
+    roles_present = False
+    role_tokens: list[str] = []
     for item in raw_claims:
         if isinstance(item, dict) and item.get("typ") is not None:
-            claims[str(item["typ"])] = item.get("val")
+            typ_str = str(item["typ"])
+            val = item.get("val")
+            claims[typ_str] = val
+            if typ_str in ("scp", "http://schemas.microsoft.com/identity/claims/scope"):
+                scp_present = True
+                if isinstance(val, list):
+                    for entry in val:
+                        scp_tokens.extend(str(entry).split())
+                elif val is not None:
+                    scp_tokens.extend(str(val).split())
+            elif typ_str in ("roles", "http://schemas.microsoft.com/ws/2008/06/identity/claims/role"):
+                roles_present = True
+                if isinstance(val, list):
+                    for entry in val:
+                        role_tokens.extend(str(entry).split())
+                elif val is not None:
+                    role_tokens.extend(str(val).split())
 
     oid = str(
         claims.get("http://schemas.microsoft.com/identity/claims/objectidentifier")
@@ -267,7 +303,12 @@ def parse_client_principal(
         or claims.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name")
         or oid
     ).strip()
-    return {"tid": tid, "oid": oid, "name": name or oid}
+    principal_out: dict[str, str] = {"tid": tid, "oid": oid, "name": name or oid}
+    if scp_present:
+        principal_out["scp"] = " ".join(dict.fromkeys(scp_tokens))
+    if roles_present:
+        principal_out["roles"] = " ".join(dict.fromkeys(role_tokens))
+    return principal_out
 
 
 def fetch_managed_identity_token(resource: str, client_id: str = "") -> str:
@@ -311,6 +352,10 @@ def load_static_files(app_dir: Path = APP_DIR) -> dict[str, StaticAsset]:
 
 class Tier2PostureUnavailableError(RuntimeError):
     """Raised when Tier 2 Posture data cannot be fetched or schema-validated from agent_api."""
+
+
+class Tier2PlacementUnavailableError(RuntimeError):
+    """Raised when Tier 2 Workload Placement data cannot be fetched or schema-validated from agent_api."""
 
 
 class BuddyState:
@@ -845,11 +890,144 @@ class BuddyState:
 
     def _validate_agent_api_url(self, base_url: str) -> bool:
         parsed = urllib.parse.urlsplit(base_url)
+        if parsed.username or parsed.password or parsed.query or parsed.fragment:
+            return False
+        raw_allowed = os.environ.get("BUDDY_AGENT_API_ALLOWED_ORIGINS", "").strip()
         if parsed.scheme == "https" and bool(parsed.hostname):
+            if raw_allowed and self.runtime_tier == "hosted":
+                allowed = {o.strip().rstrip("/").lower() for o in raw_allowed.split(",") if o.strip()}
+                origin = f"{parsed.scheme}://{parsed.netloc}".lower()
+                return origin in allowed
             return True
         if parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost", "::1"):
             return self.runtime_tier != "hosted"
         return False
+
+    def _is_tier2_placement(self) -> bool:
+        return (not self.sim_mode) and (
+            bool(self.agent_api_url) or self.runtime_tier == "hosted" or self.require_easy_auth
+        )
+
+    @staticmethod
+    def parse_workload_placement_query(raw_query: str) -> tuple[dict[str, Any], str]:
+        """Parse and strictly validate query params for `GET /api/artifacts/workload-placement`."""
+        pairs = urllib.parse.parse_qsl(raw_query or "", keep_blank_values=True)
+        seen_lower: set[str] = set()
+        focus = "all"
+        requested_mode: str | None = None
+        intake_params: dict[str, Any] = {}
+        forbidden_lower = {k.lower() for k in workload_placement.FORBIDDEN_WORKLOAD_INPUT_KEYS}
+
+        for raw_key, raw_val in pairs:
+            workload_placement.reject_smuggling_chars(raw_key, path="queryKey")
+            workload_placement.reject_smuggling_chars(raw_val, path=f"query[{raw_key!r}]")
+            key_low = raw_key.lower()
+            if key_low in seen_lower:
+                raise mcp_contracts.InputValidationError(f"Duplicate query parameter {raw_key!r}.")
+            seen_lower.add(key_low)
+            if key_low in forbidden_lower or raw_key in workload_placement.FORBIDDEN_WORKLOAD_INPUT_KEYS:
+                raise mcp_contracts.InputValidationError(f"Forbidden workload query parameter {raw_key!r}.")
+            if raw_key == "focus":
+                if raw_val not in workload_placement.VALID_TARGET_FOCUSES:
+                    raise mcp_contracts.InputValidationError(f"Invalid targetFocus {raw_val!r}.")
+                focus = raw_val
+            elif raw_key == "mode":
+                if raw_val not in ("estate", "intake"):
+                    raise mcp_contracts.InputValidationError(f"Invalid mode {raw_val!r}.")
+                requested_mode = raw_val
+            elif raw_key in assistant_router.WORKLOAD_SLASH_ALLOWED_KEYS:
+                intake_params[raw_key] = assistant_router._validate_workload_kv_value(raw_key, raw_val)
+            else:
+                raise mcp_contracts.InputValidationError(f"Unsupported workload query parameter {raw_key!r}.")
+
+        tool_args = assistant_router.workload_args_from_params(
+            intake_params,
+            target_focus=focus,
+            requested_mode=requested_mode,
+        )
+        canon_query = urllib.parse.urlencode(sorted(pairs, key=lambda kv: (kv[0], kv[1])))
+        return tool_args, canon_query
+
+    def fetch_tier2_workload_placement(
+        self,
+        *,
+        query_string: str = "",
+        operator_claim: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Proxy fail-closed to Tier 2 `agent_api` `GET /api/artifacts/workload-placement`."""
+        if not self.agent_api_url:
+            raise Tier2PlacementUnavailableError("AGENT_API_URL is not configured")
+        if not self._signing_key_ready():
+            raise Tier2PlacementUnavailableError("internal signing key is missing or too short")
+        if not self._validate_agent_api_url(self.agent_api_url):
+            raise Tier2PlacementUnavailableError("AGENT_API_URL failed HTTPS/origin validation")
+        req_path = "/api/artifacts/workload-placement"
+        if query_string:
+            req_path = f"{req_path}?{query_string}"
+        try:
+            status, raw_bytes, _headers = self._agent_api_raw_request(
+                req_path,
+                method="GET",
+                operator_claim=operator_claim,
+                timeout=10.0,
+                max_bytes=524288,
+            )
+        except Exception as exc:
+            raise Tier2PlacementUnavailableError(f"agent_api workload-placement request failed: {exc}") from exc
+        if status != 200:
+            raise Tier2PlacementUnavailableError(f"agent_api workload-placement returned status {status}")
+        if len(raw_bytes) > 524288:
+            raise Tier2PlacementUnavailableError("agent_api workload-placement response exceeded 524288 bytes")
+        try:
+            env = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise Tier2PlacementUnavailableError(f"invalid JSON from agent_api workload-placement: {exc}") from exc
+        if not isinstance(env, dict) or env.get("schemaVersion") != workload_placement.WORKLOAD_PLACEMENT_SCHEMA:
+            raise Tier2PlacementUnavailableError(
+                f"unexpected workload-placement schemaVersion: {env.get('schemaVersion')!r}"
+                if isinstance(env, dict)
+                else "workload-placement response must be a JSON object"
+            )
+        try:
+            self.mcp_core.schemas.validate_envelope(env)
+        except Exception as exc:
+            raise Tier2PlacementUnavailableError(f"invalid workload-placement/v1 envelope: {exc}") from exc
+        return env
+
+    def build_workload_placement(
+        self,
+        *,
+        query_string: str = "",
+        tool_args: dict[str, Any] | None = None,
+        operator_claim: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Execute Tier 0 (demo), Tier 1 (local mcp_core), or Tier 2 (fail-closed agent_api proxy)."""
+        effective_args = dict(tool_args or {"mode": "estate", "targetFocus": "all"})
+        focus = str(effective_args.get("targetFocus") or "all")
+        if self.sim_mode:
+            if effective_args.get("mode") == "intake":
+                return workload_placement.build_workload_placement_envelope(
+                    effective_args,
+                    egress=self.mcp_core.egress,
+                    schemas=self.mcp_core.schemas,
+                    vault_dir=None,
+                    workload_clock=self.mcp_core.workload_clock,
+                    runtime_tier="demo",
+                )
+            return workload_placement.build_demo_workload_placement(
+                self.mcp_core.egress,
+                self.mcp_core.schemas,
+                target_focus=focus,
+                runtime_tier="demo",
+                workload_clock=self.mcp_core.workload_clock,
+            )
+        if self._is_tier2_placement():
+            return self.fetch_tier2_workload_placement(
+                query_string=query_string,
+                operator_claim=operator_claim,
+            )
+        res = self.mcp_core.call_tool("avd_workload_model", effective_args)
+        return res["structuredContent"]
 
     def _agent_api_raw_request(
         self,
@@ -861,6 +1039,7 @@ class BuddyState:
         idempotency_key: str = "",
         timeout: float = 5.0,
         extra_headers: dict[str, str] | None = None,
+        max_bytes: int | None = None,
     ) -> tuple[int, bytes, dict[str, str]]:
         if self.agent_api_url and not self.sim_mode and not self._signing_key_ready():
             return 503, json.dumps({"error": "internal-signing-key-missing"}).encode("utf-8"), {}
@@ -924,13 +1103,24 @@ class BuddyState:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         else:
             opener = urllib.request.build_opener(_NoRedirect())
+        eff_timeout = min(float(timeout), 10.0) if max_bytes is not None else float(timeout)
         try:
-            with opener.open(req, timeout=timeout) as resp:
-                raw_bytes = resp.read()
+            with opener.open(req, timeout=eff_timeout) as resp:
+                if max_bytes is not None:
+                    raw_bytes = resp.read(max_bytes + 1)
+                    if len(raw_bytes) > max_bytes:
+                        raise ValueError(f"upstream response exceeded {max_bytes} bytes")
+                else:
+                    raw_bytes = resp.read()
                 resp_headers = {str(k).lower(): str(v) for k, v in resp.headers.items()}
                 return resp.status, raw_bytes, resp_headers
         except urllib.error.HTTPError as err:
-            raw_bytes = err.read()
+            if max_bytes is not None:
+                raw_bytes = err.read(max_bytes + 1)
+                if len(raw_bytes) > max_bytes:
+                    raise ValueError(f"upstream error response exceeded {max_bytes} bytes") from err
+            else:
+                raw_bytes = err.read()
             resp_headers = {str(k).lower(): str(v) for k, v in (err.headers.items() if err.headers else [])}
             return err.code, raw_bytes, resp_headers
 
@@ -2003,6 +2193,7 @@ class BuddyState:
         artifact_tab = SLASH_COMMAND_TABS.get(cmd_token) if cmd_token else None
         events: set[str] = set()
         plan: dict[str, Any] | None = None
+        placement_env: dict[str, Any] | None = None
         raw_aside: str | None = "Those two enjoyed a quieter weekend than most of us."
         mode_block: dict[str, Any] | None = None
         source_badge = "0 tokens · rule-based"
@@ -2028,7 +2219,8 @@ class BuddyState:
                 audit = assistant_router.audit_plan_static(plan)
                 answer = audit["footer"]
                 mode_block = {"kind": "challenge", "legacyKind": "red_team", **audit}
-            elif cmd_token == "/cost":
+            elif cmd_token == "/budget":
+                artifact_tab = "posture"
                 cap = self.binding_cap_summary(
                     effective_legacy_mode,
                     operator_claim=operator_claim,
@@ -2039,6 +2231,69 @@ class BuddyState:
                     f"(operator total cap: ${cap['operatorTotalCapUsd']:.2f}/day; daily cap: ${cap['dailyCapUsd']:.2f}/day; "
                     f"Azure budgetGate: ${cap['azurePerRunCapUsd']:.0f}/run, ${cap['azureMonthlyCapUsd']:.0f}/mo)."
                 )
+            elif cmd_token in ("/rightsize", "/cost", "/place"):
+                if not workload_placement.workload_placement_enabled():
+                    artifact_tab = "posture"
+                    if cmd_token == "/cost":
+                        cap = self.binding_cap_summary(
+                            effective_legacy_mode,
+                            operator_claim=operator_claim,
+                            fetch_live=bool(self.agent_api_url and not self.sim_mode),
+                        )
+                        answer = (
+                            f"Binding cap remaining: ${cap['bindingRemainingUsd']:.2f} of ${cap['modeDailyCapUsd']:.2f}/day "
+                            f"(operator total cap: ${cap['operatorTotalCapUsd']:.2f}/day; daily cap: ${cap['dailyCapUsd']:.2f}/day; "
+                            f"Azure budgetGate: ${cap['azurePerRunCapUsd']:.0f}/run, ${cap['azureMonthlyCapUsd']:.0f}/mo)."
+                        )
+                    else:
+                        answer = "Workload placement is disabled (AVD_WORKLOAD_PLACEMENT=0)."
+                else:
+                    artifact_tab = "placement"
+                    focus = cmd_token[1:]
+                    try:
+                        parsed_slash = assistant_router.parse_workload_slash_args(question)
+                        tool_args = assistant_router.build_workload_model_args(cmd_token, question)
+                        query_pairs = [("focus", focus)]
+                        for k, v in parsed_slash.items():
+                            query_pairs.append((k, str(v).lower() if isinstance(v, bool) else str(v)))
+                        if tool_args.get("mode") == "intake":
+                            query_pairs.append(("mode", "intake"))
+                        canon_query = urllib.parse.urlencode(sorted(query_pairs, key=lambda kv: (kv[0], kv[1])))
+                        placement_env = self.build_workload_placement(
+                            query_string=canon_query,
+                            tool_args=tool_args,
+                            operator_claim=operator_claim,
+                        )
+                        pl_payload = placement_env.get("payload") if isinstance(placement_env.get("payload"), dict) else {}
+                        pl_plan = pl_payload.get("plan") if isinstance(pl_payload.get("plan"), dict) else {}
+                        pl_cohorts = pl_plan.get("cohorts") if isinstance(pl_plan.get("cohorts"), list) else []
+                        pl_status = str(pl_payload.get("sourceStatus") or "ok")
+                        pl_summary = pl_plan.get("estateSummary") if isinstance(pl_plan.get("estateSummary"), dict) else {}
+                        pl_total = pl_summary.get("pricedCompleteTotalUsd")
+                        if pl_status == "missing-estate-telemetry":
+                            answer = (
+                                f"Opened placement ({focus}) at 0 tokens: no confined estate telemetry found in vault. "
+                                "Pass bounded key=value intake args (e.g. userCount=100 region=centralus) to model a workload."
+                            )
+                        else:
+                            total_str = (
+                                f"${pl_total:,.2f}/mo" if isinstance(pl_total, (int, float)) else "partial/quote-required"
+                            )
+                            answer = (
+                                f"Opened placement ({focus}) at 0 tokens: {len(pl_cohorts)} cohort(s), "
+                                f"primary total {total_str} (status: {pl_status})."
+                            )
+                        if cmd_token == "/cost":
+                            note = pl_payload.get("aiBudgetNote") or workload_placement.AI_BUDGET_NOTE_TEXT
+                            pl_payload["aiBudgetNote"] = note
+                            if note not in answer:
+                                answer = f"{answer}\n{note}"
+                    except (ValueError, mcp_contracts.InputValidationError) as exc:
+                        answer = f"Invalid {cmd_token} argument: {exc}"
+                    except Tier2PlacementUnavailableError:
+                        answer = "Workload placement is unavailable (tier2-placement-unavailable)."
+                    except (workload_placement.CatalogIntegrityError, mcp_tools.ToolExecutionError) as exc:
+                        answer = f"Workload placement unavailable: {exc}"
             elif cmd_token == "/why":
                 hits = self.brain_index.search(q_lower[len("/why"):].strip() or "0047")
                 top = hits[0] if hits else None
@@ -2238,6 +2493,8 @@ class BuddyState:
             "status": "completed",
             "closeoutStatus": "halted" if self.switch_position != "run" else ("failed" if "run-failed" in events else "completed"),
         }
+        if placement_env is not None:
+            turn_obj["placement"] = placement_env
         for idx, line in enumerate(raw_trace_lines):
             is_last = idx == len(raw_trace_lines) - 1
             self._append_trace_event(
@@ -2460,6 +2717,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     "maxReplicas": 1,
                     "ephemeralStateDisclosure": EPHEMERAL_STATE_DISCLOSURE,
                     "missionOverviewEnabled": mission_overview.mission_overview_enabled(),
+                    "workloadPlacementEnabled": workload_placement.workload_placement_enabled(),
                     "inboxItems": inbox_items,
                     "inboxStatus": inbox_status,
                     "waitingItems": waiting_items,
@@ -2585,13 +2843,78 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path.startswith("/api/artifacts/"):
+                art_kind = path.split("/api/artifacts/", 1)[1].strip("/")
+                if art_kind == "workload-placement":
+                    if not workload_placement.workload_placement_enabled():
+                        self._send_json(404, {"error": "workload-placement-disabled"}, no_store=True)
+                        return
+                    local_sw = mcp_tools.read_local_switch_position(state.mcp_core.switch_file)
+                    if state.switch_position == "halt-all" or local_sw in ("halt-all", "unreadable"):
+                        self._send_json(503, {"error": "halt-all"}, no_store=True)
+                        return
+                    principal = self._require_principal()
+                    if principal is None:
+                        return
+                    if "scp" in principal or "roles" in principal:
+                        caller_tokens = set((principal.get("scp") or "").split()) | set(
+                            (principal.get("roles") or "").split()
+                        )
+                        if not (caller_tokens & _ALLOWED_PLACEMENT_SCOPES_AND_ROLES):
+                            self._send_json(403, {"error": "insufficient-scope"}, no_store=True)
+                            return
+                    try:
+                        tool_args, canon_query = state.parse_workload_placement_query(parsed.query)
+                    except (mcp_contracts.InputValidationError, ValueError) as exc:
+                        self._send_json(
+                            400,
+                            {"error": "invalid-workload-input", "detail": str(exc)},
+                            no_store=True,
+                        )
+                        return
+                    try:
+                        artifact = state.build_workload_placement(
+                            query_string=canon_query,
+                            tool_args=tool_args,
+                            operator_claim=principal,
+                        )
+                    except Tier2PlacementUnavailableError as exc:
+                        self._send_json(
+                            502,
+                            {"error": "tier2-placement-unavailable", "detail": str(exc)},
+                            no_store=True,
+                        )
+                        return
+                    except workload_placement.CatalogIntegrityError as exc:
+                        self._send_json(
+                            503,
+                            {"error": "catalog-integrity-error", "detail": str(exc)},
+                            no_store=True,
+                        )
+                        return
+                    except mcp_tools.ToolExecutionError as exc:
+                        status_code = 503 if exc.code == -32001 else (404 if exc.code == -32002 else 400)
+                        self._send_json(
+                            status_code,
+                            {"error": "workload-placement-error", "detail": str(exc)},
+                            no_store=True,
+                        )
+                        return
+                    except (mcp_contracts.InputValidationError, ValueError) as exc:
+                        self._send_json(
+                            400,
+                            {"error": "invalid-workload-input", "detail": str(exc)},
+                            no_store=True,
+                        )
+                        return
+                    self._send_json(200, artifact, no_store=True)
+                    return
+
                 if state.switch_position == "halt-all":
                     self._send_json(503, {"error": "halt-all"})
                     return
                 principal = self._require_principal()
                 if principal is None:
                     return
-                art_kind = path.split("/api/artifacts/", 1)[1].strip("/")
                 if art_kind == "mission" and not mission_overview.mission_overview_enabled():
                     self._send_json(404, {"error": "mission-overview-disabled"}, no_store=True)
                     return
@@ -2951,6 +3274,8 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     "status": turn_obj["status"],
                     "turn": turn_obj,
                 }
+                if turn_obj.get("placement") is not None:
+                    post_resp["placement"] = turn_obj["placement"]
                 if mission_overview.mission_overview_enabled():
                     mission_env = state.get_mission_for_turn(turn_obj, principal)
                     if mission_env is not None:

@@ -48,6 +48,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m pip install --quiet pyyaml==6.0.2
+      - name: Verify vendored sizing engine and pricing catalog manifest
+        run: python3 scripts/sizing_engine_sync.py --verify
       - name: Unit tests (workflow and agent PR checks, gateway, runbooks, adapters)
         run: python3 -m unittest discover -s scripts/tests -v
       - name: Runbooks read only what their agent's allowlist and the KQL catalog allow (spec section 3c)

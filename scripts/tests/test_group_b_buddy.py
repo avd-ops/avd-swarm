@@ -451,7 +451,19 @@ class OwnershipIsolationAndAssertionTests(unittest.TestCase):
             self.assertEqual(verified["oid"], oid)
             self.assertEqual(verified["kid"], "k1")
 
-            # /cost command returns live bindingRemainingUsd ($0.87) from agent_api GET /cost
+            # /budget command returns live bindingRemainingUsd ($0.87) from agent_api GET /cost
+            st_budget, budget_data = _http(
+                base,
+                "/api/turns",
+                method="POST",
+                headers=hdr,
+                body={"question": "/budget", "idempotencyKey": "budget-1"},
+            )
+            self.assertEqual(st_budget, 200)
+            self.assertEqual(budget_data["turn"]["artifactTab"], "posture")
+            self.assertIn("$0.87", budget_data["turn"]["answer"])
+
+            # /cost routes to placement and fails closed in Tier 2 when /api/artifacts/workload-placement is unavailable
             st_cost, cost_data = _http(
                 base,
                 "/api/turns",
@@ -460,7 +472,21 @@ class OwnershipIsolationAndAssertionTests(unittest.TestCase):
                 body={"question": "/cost", "idempotencyKey": "cost-1"},
             )
             self.assertEqual(st_cost, 200)
-            self.assertIn("$0.87", cost_data["turn"]["answer"])
+            self.assertEqual(cost_data["turn"]["artifactTab"], "placement")
+            self.assertIn("tier2-placement-unavailable", cost_data["turn"]["answer"])
+
+            # With AVD_WORKLOAD_PLACEMENT=0, /cost falls back to /budget live bindingRemainingUsd ($0.87)
+            with mock.patch.dict(os.environ, {"AVD_WORKLOAD_PLACEMENT": "0"}):
+                st_cost_off, cost_off_data = _http(
+                    base,
+                    "/api/turns",
+                    method="POST",
+                    headers=hdr,
+                    body={"question": "/cost", "idempotencyKey": "cost-off-1"},
+                )
+            self.assertEqual(st_cost_off, 200)
+            self.assertEqual(cost_off_data["turn"]["artifactTab"], "posture")
+            self.assertIn("$0.87", cost_off_data["turn"]["answer"])
         finally:
             srv.shutdown()
             srv.server_close()

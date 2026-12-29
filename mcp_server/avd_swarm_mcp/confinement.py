@@ -33,6 +33,7 @@ _RAW_INPUT_PATTERNS = (
     re.compile(r"stratusphere[-_]raw", re.IGNORECASE),
     re.compile(r"(?:^|[/\\_-])c14(?:$|[/\\._-])", re.IGNORECASE),
     re.compile(r"target[-_]state[-_]manifest", re.IGNORECASE),
+    re.compile(r"override", re.IGNORECASE),
 )
 
 

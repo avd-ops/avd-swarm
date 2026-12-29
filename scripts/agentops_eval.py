@@ -995,13 +995,17 @@ def _check_mcp_frozen_allowlist(root: Path) -> dict[str, Any]:
 
     findings: list[str] = []
     allowlist = mcp_tools.FROZEN_TOOL_ALLOWLIST
-    if len(allowlist) != 11:
-        findings.append(f"FROZEN_TOOL_ALLOWLIST has {len(allowlist)} tools, expected 11")
+    # ADR 0074 Wave 3 adds avd_workload_model (11 -> 12 frozen-allowlist tools).
+    if len(allowlist) != 12:
+        findings.append(f"FROZEN_TOOL_ALLOWLIST has {len(allowlist)} tools, expected 12")
     if set(mcp_tools.TOOL_SPECS.keys()) != allowlist:
         findings.append("TOOL_SPECS keys differ from FROZEN_TOOL_ALLOWLIST")
     # ADR 0075 adds avd://missions/latest and avd://missions/{missionId} (5 -> 7 read-only resources).
     if len(mcp_tools.RESOURCE_SPECS) != 7:
         findings.append(f"RESOURCE_SPECS has {len(mcp_tools.RESOURCE_SPECS)} entries, expected 7")
+    # ADR 0074 Wave 3 adds ui://avd-workbench/placement (7 -> 8 zero-JS MCP App UI cards).
+    if len(mcp_tools.UI_RESOURCE_SPECS) != 8:
+        findings.append(f"UI_RESOURCE_SPECS has {len(mcp_tools.UI_RESOURCE_SPECS)} entries, expected 8")
     if len(mcp_tools.PROMPT_SPECS) != 8:
         findings.append(f"PROMPT_SPECS has {len(mcp_tools.PROMPT_SPECS)} entries, expected 8")
     if "halt" in mcp_tools.PROMPT_SPECS:
@@ -1015,7 +1019,10 @@ def _check_mcp_frozen_allowlist(root: Path) -> dict[str, Any]:
         "category": "mcp",
         "passed": len(findings) == 0,
         "findings": findings,
-        "detail": f"{len(allowlist)} tools, {len(mcp_tools.RESOURCE_SPECS)} resources, {len(mcp_tools.PROMPT_SPECS)} prompts verified",
+        "detail": (
+            f"{len(allowlist)} tools, {len(mcp_tools.RESOURCE_SPECS)} resources, "
+            f"{len(mcp_tools.UI_RESOURCE_SPECS)} UI apps, {len(mcp_tools.PROMPT_SPECS)} prompts verified"
+        ),
     }
 
 

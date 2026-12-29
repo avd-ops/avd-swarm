@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "sizing-engine-vendor-manifest/v1",
+  "upstreamRepo": "avd-ops/avd-ops",
+  "upstreamCommit": "3ba05f3714f30a98e65a76b53f870c47e29638c0",
+  "sourceCommit": "3ba05f3714f30a98e65a76b53f870c47e29638c0",
+  "files": {
+    "__init__.py": {
+      "upstreamPath": "scripts/sizing_cost_engine/__init__.py",
+      "upstreamSha256": "257a3343c93d522e2617be03c1259ce53d55e866fa58b32d91903dd7b3516077",
+      "vendoredSha256": "257a3343c93d522e2617be03c1259ce53d55e866fa58b32d91903dd7b3516077",
+      "bytes": 3762
+    },
+    "__main__.py": {
+      "upstreamPath": "scripts/sizing_cost_engine/__main__.py",
+      "upstreamSha256": "7766358de5e436f395f296cfc14aa1ce5f9390dc6b3cc406b2652ecb211fd765",
+      "vendoredSha256": "7766358de5e436f395f296cfc14aa1ce5f9390dc6b3cc406b2652ecb211fd765",
+      "bytes": 4916
+    },
+    "autoscale.py": {
+      "upstreamPath": "scripts/sizing_cost_engine/autoscale.py",
+      "upstreamSha256": "264a72a2387bba9d87d5316a420008e5b6aaa439499f713a1a79956383277ea5",
+      "vendoredSha256": "264a72a2387bba9d87d5316a420008e5b6aaa439499f713a1a79956383277ea5",
+      "bytes": 5757
+    },
+    "canonical.py": {
+      "upstreamPath": "scripts/sizing_cost_engine/canonical.py",
+      "upstreamSha256": "901066c6732a7da85e8f6cf947e0e5b4b4b60a41be7f1b9590e50f3690ab2f26",
+      "vendoredSha256": "901066c6732a7da85e8f6cf947e0e5b4b4b60a41be7f1b9590e50f3690ab2f26",
+      "bytes": 21449
+    },
+    "handoffs.py": {
+      "upstreamPath": "scripts/sizing_cost_engine/handoffs.py",
+      "upstreamSha256": "342387a89e0ef9feee27dc5aab49ce16e9480f40573bd44c73b12c8c40784090",
+      "vendoredSha256": "342387a89e0ef9feee27dc5aab49ce16e9480f40573bd44c73b12c8c40784090",
+      "bytes": 8539
+    },
+    "placement.py": {
+      "upstreamPath": "scripts/sizing_cost_engine/placement.py",
+      "upstreamSha256": "4970efee9de18817afa6fd9c275134061caab64582e4ba2da0fbd1971c7368f1",
+      "vendoredSha256": "4970efee9de18817afa6fd9c275134061caab64582e4ba2da0fbd1971c7368f1",
+      "bytes": 46897
+    },
+    "pricing.py": {
+      "upstreamPath": "scripts/sizing_cost_engine/pricing.py",
+      "upstreamSha256": "564ea811a8adf52002b195039619c78d727128e095ce7adf32cb673ea55f4022",
+      "vendoredSha256": "564ea811a8adf52002b195039619c78d727128e095ce7adf32cb673ea55f4022",
+      "bytes": 16186
+    },
+    "retail-catalog.lock.json": {
+      "upstreamPath": "data/pricing/retail-catalog.lock.json",
+      "upstreamSha256": "b80e28b939e0a51591862a414cb99568870f163bc8e3213d4a901a0f91f8bd95",
+      "vendoredSha256": "b80e28b939e0a51591862a414cb99568870f163bc8e3213d4a901a0f91f8bd95",
+      "bytes": 289
+    },
+    "retail-catalog.snapshot.json": {
+      "upstreamPath": "data/pricing/retail-catalog.snapshot.json",
+      "upstreamSha256": "a0c034046bb8570f878639c8d93eb043e697d969786e0e6104743c10040ceb7c",
+      "vendoredSha256": "a0c034046bb8570f878639c8d93eb043e697d969786e0e6104743c10040ceb7c",
+      "bytes": 211842
+    },
+    "sizing.py": {
+      "upstreamPath": "scripts/sizing_cost_engine/sizing.py",
+      "upstreamSha256": "426eec488865fa1fb01e4fbd4c55253fbc83c9fafca83b6a413e7fc587a7dc12",
+      "vendoredSha256": "426eec488865fa1fb01e4fbd4c55253fbc83c9fafca83b6a413e7fc587a7dc12",
+      "bytes": 24684
+    },
+    "tco.py": {
+      "upstreamPath": "scripts/sizing_cost_engine/tco.py",
+      "upstreamSha256": "8e3e1d54c935314d8b3509d199508332f04ac9dbe97a06c94511b678169df755",
+      "vendoredSha256": "8e3e1d54c935314d8b3509d199508332f04ac9dbe97a06c94511b678169df755",
+      "bytes": 20927
+    },
+    "ux_gate.py": {
+      "upstreamPath": "scripts/sizing_cost_engine/ux_gate.py",
+      "upstreamSha256": "2682fa5bff73067fea1956039823be8b44ddb9cde9ca806a56ef6f960add1861",
+      "vendoredSha256": "2682fa5bff73067fea1956039823be8b44ddb9cde9ca806a56ef6f960add1861",
+      "bytes": 4849
+    }
+  }
+}

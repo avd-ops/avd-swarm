@@ -1,8 +1,8 @@
 # Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
-"""Frozen 11-tool allowlist, 5 Resources, and 8 Prompts for `avd-swarm-mcp` (mcp-server-spec.md section 4).
+"""Frozen 12-tool allowlist, 7 Resources, 8 MCP App UI Resources, and 8 Prompts for `avd-swarm-mcp` (mcp-server-spec.md section 4).
 
 Invariants:
-- Positive frozen allowlist of EXACTLY 11 approved tools enforced at startup AND at `tools/call` dispatch.
+- Positive frozen allowlist of EXACTLY 12 approved tools enforced at startup AND at `tools/call` dispatch.
 - Zero Azure control-/data-plane mutations and zero L1 containment triggers.
 - Every Tool, Resource, and Prompt passes through: kill-switch check -> recursive forbidden-key rejection ->
   egress chokepoint (Ghost Trap exclusion, HMAC/secret scrubbing, F4 UX guard, nonce framing) ->
@@ -61,6 +61,18 @@ from .mission_overview import (
     build_plan_state_diff,
     mission_overview_enabled,
     validate_mission_id,
+)
+from .workload_placement import (
+    VALID_CLOUD_ENVIRONMENTS,
+    VALID_FOR_PRESETS,
+    VALID_PERSONA_IDS,
+    VALID_SHIFT_PATTERNS,
+    VALID_TARGET_FOCUSES,
+    CatalogIntegrityError,
+    build_demo_workload_placement,
+    build_workload_placement_envelope,
+    reject_forbidden_workload_inputs,
+    workload_placement_enabled,
 )
 
 # Make gate/avd_gate importable from source checkout or installed wheel.
@@ -488,10 +500,64 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
             "properties": {},
         },
     },
+    "avd_workload_model": {
+        "schemaVersion": "workload-placement/v1",
+        "uiResourceUri": "ui://avd-workbench/placement",
+        "category": "read",
+        "sideEffects": "none",
+        "approvable": False,
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+        "description": "Model right-sized AVD, Windows 365, and hybrid workload placement and layered TCO (L0 read-only).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["mode"],
+            "properties": {
+                "mode": {"type": "string", "enum": ["intake", "estate"]},
+                "cloudEnvironment": {"type": "string", "enum": list(VALID_CLOUD_ENVIRONMENTS)},
+                "region": {"type": "string", "pattern": "^[a-z0-9]{2,32}$"},
+                "cohorts": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["personaId", "userCount", "peakConcurrencyPct"],
+                        "properties": {
+                            "personaId": {"type": "string", "enum": list(VALID_PERSONA_IDS)},
+                            "userCount": {"type": "integer", "minimum": 10, "maximum": 1000000},
+                            "peakConcurrencyPct": {"type": "number", "minimum": 0.05, "maximum": 1.0},
+                            "needsLocalAdmin": {"type": "boolean"},
+                            "strict1to1": {"type": "boolean"},
+                            "gpuRequired": {"type": "boolean"},
+                            "remoteAppOnly": {"type": "boolean"},
+                            "externalUsers": {"type": "boolean"},
+                            "shiftPattern": {"type": "string", "enum": list(VALID_SHIFT_PATTERNS)},
+                            "hourlyConcurrency": {
+                                "type": "array",
+                                "minItems": 24,
+                                "maxItems": 24,
+                                "items": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                            },
+                        },
+                    },
+                },
+                "forPreset": {"type": "string", "enum": list(VALID_FOR_PRESETS)},
+                "ahubEligibleAttested": {"type": "boolean"},
+                "targetFocus": {"type": "string", "enum": list(VALID_TARGET_FOCUSES)},
+            },
+        },
+    },
 }
 
 FROZEN_TOOL_ALLOWLIST: frozenset[str] = frozenset(TOOL_SPECS.keys())
-assert len(FROZEN_TOOL_ALLOWLIST) == 11, "Frozen allowlist must contain exactly 11 tools"
+assert len(FROZEN_TOOL_ALLOWLIST) == 12, "Frozen allowlist must contain exactly 12 tools"
 
 RESOURCE_SPECS: list[dict[str, str]] = [
     {"uri": "avd://estate/posture", "name": "Estate Posture", "mimeType": "application/json", "description": "Redacted estate posture artifact."},
@@ -511,12 +577,13 @@ UI_RESOURCE_SPECS: list[dict[str, Any]] = [
         "description": f"Read-only zero-JS MCP App card for {SAMPLE_APP_SCHEMA_VERSIONS[kind]}.",
         "_meta": {"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}},
     }
-    for kind in ("posture", "plan", "evidence", "deploy", "benchmark", "lineage", "mission")
+    for kind in ("posture", "plan", "evidence", "deploy", "benchmark", "lineage", "mission", "placement")
 ]
 
 _MISSION_RESOURCE_URIS: frozenset[str] = frozenset(
     {"avd://missions/latest", "avd://missions/{missionId}", "ui://avd-workbench/mission"}
 )
+_PLACEMENT_RESOURCE_URIS: frozenset[str] = frozenset({"ui://avd-workbench/placement"})
 
 # Exact 8 Prompts (/halt intentionally excluded from MCP Prompts).
 PROMPT_SPECS: dict[str, dict[str, Any]] = {
@@ -652,7 +719,10 @@ def _validate_tool_arguments(tool_name: str, args: dict[str, Any]) -> None:
         raise InputValidationError("Inline KQL ('query'/'kql') is never allowed; pass catalog queryId.")
     if tool_name == "avd_evidence_query" and "runCommand" in args:
         raise InputValidationError("runCommand is L2 and excluded from avd_evidence_query.")
-    reject_forbidden_input_keys(args)
+    if tool_name == "avd_workload_model":
+        reject_forbidden_workload_inputs(args)
+    else:
+        reject_forbidden_input_keys(args)
     for req in schema.get("required") or []:
         if req not in args:
             raise InputValidationError(f"{tool_name}: missing required argument {req!r}")
@@ -672,6 +742,14 @@ def _validate_tool_arguments(tool_name: str, args: dict[str, Any]) -> None:
     schema_errors = validate_against_schema(args, schema, path="$")
     if schema_errors:
         raise InputValidationError(f"{tool_name}: " + "; ".join(schema_errors))
+    if tool_name == "avd_workload_model":
+        mode = args.get("mode")
+        if mode == "intake":
+            for req_key in ("cloudEnvironment", "region", "cohorts"):
+                if req_key not in args:
+                    raise InputValidationError(f"avd_workload_model: mode='intake' requires {req_key!r}")
+        elif mode == "estate" and "cohorts" in args:
+            raise InputValidationError("avd_workload_model: mode='estate' does not accept 'cohorts'")
 
 
 def _build_approval_route(plan_id: str) -> str:
@@ -681,7 +759,7 @@ def _build_approval_route(plan_id: str) -> str:
 
 
 class AvdSwarmMcpCore:
-    """Shared Phase A stdio MCP server core (zero Azure writes, frozen 11-tool allowlist)."""
+    """Shared Phase A stdio MCP server core (zero Azure writes, frozen 12-tool allowlist)."""
 
     def __init__(
         self,
@@ -695,6 +773,7 @@ class AvdSwarmMcpCore:
         prepaid_basic_aux_gb: float = 0.0,
         price_opener: Callable[..., Any] | None = None,
         kql_executor: Callable[[str, dict[str, Any]], list[dict[str, Any]]] | None = None,
+        workload_clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.repo_root = repo_root.resolve()
         self.vault_dir = vault_dir.resolve() if vault_dir else None
@@ -705,6 +784,7 @@ class AvdSwarmMcpCore:
         self.prepaid_basic_aux_gb = float(prepaid_basic_aux_gb)
         self.price_opener = price_opener
         self.kql_executor = kql_executor
+        self.workload_clock = workload_clock
         self._proposal_lock = threading.Lock()
 
         self.schemas = ArtifactSchemaRegistry(self.repo_root)
@@ -712,9 +792,9 @@ class AvdSwarmMcpCore:
         self._proposal_timestamps: list[float] = []
         self._session_proposals = 0
 
-        # Startup assertion: verify positive frozen 11-tool allowlist.
-        if frozenset(TOOL_SPECS.keys()) != FROZEN_TOOL_ALLOWLIST or len(TOOL_SPECS) != 11:
-            raise RuntimeError("Startup check failed: tool registry does not match frozen 11-tool allowlist.")
+        # Startup assertion: verify positive frozen 12-tool allowlist.
+        if frozenset(TOOL_SPECS.keys()) != FROZEN_TOOL_ALLOWLIST or len(TOOL_SPECS) != 12:
+            raise RuntimeError("Startup check failed: tool registry does not match frozen 12-tool allowlist.")
 
     def _check_switch(self, *, kind: str, name: str) -> tuple[str, bool]:
         pos = read_local_switch_position(self.switch_file)
@@ -779,31 +859,41 @@ class AvdSwarmMcpCore:
 
     def list_tools(self) -> list[dict[str, Any]]:
         self._check_switch(kind="tool", name="tools/list")
+        wp_enabled = workload_placement_enabled()
         out: list[dict[str, Any]] = []
         for name in sorted(FROZEN_TOOL_ALLOWLIST):
+            if name == "avd_workload_model" and not wp_enabled:
+                continue
             spec = TOOL_SPECS[name]
+            meta: dict[str, Any] = {
+                "category": spec["category"],
+                "sideEffects": spec["sideEffects"],
+                "schemaVersion": spec["schemaVersion"],
+                "ui": {"resourceUri": spec["uiResourceUri"]},
+            }
+            if name == "avd_workload_model":
+                meta["approvable"] = False
+                meta["io.avd-ops/approvable"] = False
+                meta["io.avd-ops/readOnly"] = {"untrusted": True, "hasApproveButton": False}
             out.append(
                 {
                     "name": name,
                     "description": spec["description"],
                     "inputSchema": spec["inputSchema"],
                     "annotations": dict(spec["annotations"]),
-                    "_meta": {
-                        "category": spec["category"],
-                        "sideEffects": spec["sideEffects"],
-                        "schemaVersion": spec["schemaVersion"],
-                        "ui": {"resourceUri": spec["uiResourceUri"]},
-                    },
+                    "_meta": meta,
                 }
             )
         return out
 
     def list_resources(self) -> list[dict[str, Any]]:
-        enabled = mission_overview_enabled()
+        mission_enabled = mission_overview_enabled()
+        placement_enabled = workload_placement_enabled()
         return [
             copy.deepcopy(r)
             for r in (*RESOURCE_SPECS, *UI_RESOURCE_SPECS)
-            if enabled or r["uri"] not in _MISSION_RESOURCE_URIS
+            if (mission_enabled or r["uri"] not in _MISSION_RESOURCE_URIS)
+            and (placement_enabled or r["uri"] not in _PLACEMENT_RESOURCE_URIS)
         ]
 
     def _pending_plans_count(self) -> int:
@@ -920,6 +1010,25 @@ class AvdSwarmMcpCore:
             "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
         }
 
+    def _load_workload_placement_for_ui(self) -> dict[str, Any]:
+        if self.vault_dir is not None:
+            env = build_workload_placement_envelope(
+                {"mode": "estate"},
+                egress=self.egress,
+                schemas=self.schemas,
+                vault_dir=self.vault_dir,
+                workload_clock=self.workload_clock,
+                runtime_tier="local",
+            )
+            if env["payload"].get("sourceStatus") != "missing-estate-telemetry":
+                return env
+        return build_demo_workload_placement(
+            self.egress,
+            self.schemas,
+            runtime_tier="local",
+            workload_clock=self.workload_clock,
+        )
+
     def read_resource(self, uri: str, *, caller_tid: str = "", caller_oid: str = "") -> dict[str, Any]:
         _ = (caller_tid, caller_oid)
         self._check_switch(kind="resource", name=uri)
@@ -930,11 +1039,20 @@ class AvdSwarmMcpCore:
         )
         if is_mission_uri and not mission_overview_enabled():
             raise ToolExecutionError("Mission overview is disabled (AVD_MISSION_OVERVIEW=0).", code=-32002)
+        if uri in _PLACEMENT_RESOURCE_URIS and not workload_placement_enabled():
+            raise ToolExecutionError("Workload placement is disabled (AVD_WORKLOAD_PLACEMENT=0).", code=-32002)
         if uri.startswith("ui://avd-workbench/"):
             kind = uri[len("ui://avd-workbench/"):].strip("/")
             try:
-                env = self._load_mission_overview(None) if kind == "mission" else build_sample_mcp_app_envelope(kind)
+                if kind == "mission":
+                    env = self._load_mission_overview(None)
+                elif kind == "placement":
+                    env = self._load_workload_placement_for_ui()
+                else:
+                    env = build_sample_mcp_app_envelope(kind)
                 app_res = render_mcp_app_resource(kind, env)
+            except CatalogIntegrityError as exc:
+                raise ToolExecutionError(str(exc), code=-32001) from exc
             except ValueError as exc:
                 raise ToolExecutionError(str(exc), code=-32002) from exc
             return {"contents": [app_res]}
@@ -1016,9 +1134,11 @@ class AvdSwarmMcpCore:
         # 1. Positive frozen allowlist check BEFORE anything else.
         if tool_name not in FROZEN_TOOL_ALLOWLIST:
             raise ToolExecutionError(
-                f"Tool {tool_name!r} is not in the frozen 11-tool allowlist (default deny).",
+                f"Tool {tool_name!r} is not in the frozen 12-tool allowlist (default deny).",
                 code=-32002,
             )
+        if tool_name == "avd_workload_model" and not workload_placement_enabled():
+            raise ToolExecutionError("Workload placement is disabled (AVD_WORKLOAD_PLACEMENT=0).", code=-32002)
         # 2. Kill-switch check (interactive-harness, isPerson: false).
         position, preview_only = self._check_switch(kind="tool", name=tool_name)
         eff_preview_only = bool(preview_only or force_preview_only)
@@ -1052,6 +1172,7 @@ class AvdSwarmMcpCore:
             ),
             "avd_status_get": self._tool_status_get,
             "avd_budget_check": self._tool_budget_check,
+            "avd_workload_model": self._tool_workload_model,
         }
         result = handlers[tool_name](args)
         if requested_by is not None:
@@ -1062,6 +1183,40 @@ class AvdSwarmMcpCore:
                     "callerProfile": caller_profile or self.caller_id,
                 }
         return result
+
+    def _tool_workload_model(self, args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            envelope = build_workload_placement_envelope(
+                args,
+                egress=self.egress,
+                schemas=self.schemas,
+                vault_dir=self.vault_dir,
+                workload_clock=self.workload_clock,
+                runtime_tier="local",
+            )
+        except CatalogIntegrityError as exc:
+            raise ToolExecutionError(str(exc), code=-32001) from exc
+        payload = envelope["payload"]
+        plan = payload.get("plan") if isinstance(payload.get("plan"), dict) else {}
+        cohorts = plan.get("cohorts") if isinstance(plan.get("cohorts"), list) else []
+        headline = (
+            f"Workload placement ({payload.get('mode')}, status={payload.get('sourceStatus')}, "
+            f"focus={payload.get('targetFocus')}): {len(cohorts)} surviving cohort(s), L0 read-only."
+        )
+        framed_text = self.egress.frame_summary(headline)
+        return {
+            "content": [{"type": "text", "text": framed_text}],
+            "structuredContent": envelope,
+            "isError": False,
+            "_meta": {
+                "approvable": False,
+                "io.avd-ops/approvable": False,
+                "io.avd-ops/readOnly": {
+                    "untrusted": True,
+                    "hasApproveButton": False,
+                },
+            },
+        }
 
     # ---------- Tool implementations ----------
 

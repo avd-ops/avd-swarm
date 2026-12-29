@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="assets/avd-ops.css" integrity="sha384-+UAdvbRtvst91Drml0O5DZw9T+/Qo6U/iZlrZKG0qUucYcdwhPDB0cyR/EwF/WAK">
   <link rel="stylesheet" href="assets/avd-ops-shell.css" integrity="sha384-Jhqk+2MNcvN1FkOCjmYnBw3AYYkAOc6mbwrzifnsEz8l3VW+NILdw4Dyalc11o/4">
   <link rel="stylesheet" href="assets/adopter-palettes.css" integrity="sha384-oEC3kVQ4mf1wfPT18mH5+BXt2C+owi6GptTNTkreIMxgtGyZ6MvcI1/Qmf0zdiSa">
-  <link rel="stylesheet" href="app.css?v=16" integrity="sha384-namBBYhHFIvj8v1Gu01ZyVqU041Al3o4HJm8iglFtL276SE7WEXO4f6Ut8Dl/8kj">
+  <link rel="stylesheet" href="app.css?v=17" integrity="sha384-7aYR96Si9KJhnMuOgPVlenegLSCRPOpOS49SSfcz6FnxruTln/LjJZjW8/kpRuzx">
   <script src="assets/portal-theme.js" integrity="sha384-kA2WTq7T80rdjdz/Zo90YEc7hK7zFP11biU5dtGWaVHoTtFvh6p9YFO0mVB/xWRd"></script>
 </head>
 <body class="buddy-body">
@@ -221,7 +221,7 @@
               <div id="starter-prompts" class="follow-ups">
                 <button type="button" class="follow-up-btn" data-prompt="/assess">Assess posture</button>
                 <button type="button" class="follow-up-btn" data-prompt="/redteam">Inspect plan gate</button>
-                <button type="button" class="follow-up-btn" data-prompt="/cost">Check binding caps</button>
+                <button type="button" class="follow-up-btn" data-prompt="/budget">Check binding caps</button>
               </div>
             </div>
           </div>
@@ -495,6 +495,7 @@
           <button type="button" role="tab" id="tab-evidence" class="wb-tab" aria-selected="false" data-tab="evidence">Evidence</button>
           <button type="button" role="tab" id="tab-deploy" class="wb-tab" aria-selected="false" data-tab="deploy">Deploy</button>
           <button type="button" role="tab" id="tab-benchmark" class="wb-tab" aria-selected="false" data-tab="benchmark">Benchmark</button>
+          <button type="button" role="tab" id="tab-placement" class="wb-tab" aria-selected="false" aria-controls="panel-placement" data-tab="placement">Placement</button>
         </div>
         <button type="button" id="wb-art-close" class="buddy-small-btn wb-art-close" aria-label="Close artifacts pane">Close</button>
       </div>
@@ -528,6 +529,10 @@
       <div id="panel-benchmark" class="wb-tabpanel" role="tabpanel" aria-labelledby="tab-benchmark" hidden>
         <div id="wb-benchmark-body" class="wb-panel-inner"></div>
       </div>
+
+      <div id="panel-placement" class="wb-tabpanel" role="tabpanel" aria-labelledby="tab-placement" hidden>
+        <div id="wb-placement-body" class="wb-panel-inner"></div>
+      </div>
     </aside>
   </div>
 
@@ -545,10 +550,14 @@
       <li><button type="button" class="wb-cmd-item" data-cmd="artifact:posture">Open Estate Posture artifact</button></li>
       <li><button type="button" class="wb-cmd-item" data-cmd="artifact:plan">Open Plan &amp; Gate inspector</button></li>
       <li><button type="button" class="wb-cmd-item" data-cmd="artifact:evidence">Open Evidence console</button></li>
+      <li><button type="button" class="wb-cmd-item" data-cmd="artifact:placement">Open Workload Placement &amp; TCO</button></li>
       <li><button type="button" class="wb-cmd-item" data-cmd="slash:/assess">Run /assess (0 tokens)</button></li>
       <li><button type="button" class="wb-cmd-item" data-cmd="slash:/triage">Run /triage (0 tokens)</button></li>
       <li><button type="button" class="wb-cmd-item" data-cmd="slash:/redteam">Run /redteam (0 tokens)</button></li>
+      <li><button type="button" class="wb-cmd-item" data-cmd="slash:/budget">Run /budget (0 tokens)</button></li>
+      <li><button type="button" class="wb-cmd-item" data-cmd="slash:/rightsize">Run /rightsize (0 tokens)</button></li>
       <li><button type="button" class="wb-cmd-item" data-cmd="slash:/cost">Run /cost (0 tokens)</button></li>
+      <li><button type="button" class="wb-cmd-item" data-cmd="slash:/place">Run /place (0 tokens)</button></li>
       <li><button type="button" class="wb-cmd-item" data-cmd="slash:/why">Run /why (0 tokens)</button></li>
       <li><button type="button" class="wb-cmd-item" data-cmd="nav:status">Open Status &amp; kill switch</button></li>
       <li><button type="button" class="wb-cmd-item" data-cmd="nav:settings">Open Settings</button></li>
@@ -562,8 +571,8 @@
     </details>
   </footer>
 
-  <script src="fixtures.js?v=2" defer integrity="sha384-dWbiZsuFkLjRTn/rfJSNxDDLtDnGTHBJ+AHArOOqO3P8XSbo51egLuqJAmLwLO1A"></script>
-  <script src="app.js?v=14" defer integrity="sha384-4V9DJxj8glpiOOxYQe8HUb4/bvyHO59RGAgoaQGk5I76EIAQdghTWO21/q4FOH5F"></script>
-  <script src="workbench.js?v=5" defer integrity="sha384-fQ/5nawJPWzCxPaNyuPnkyGt/LIaSrlz2k22sALjatwMFT+cr/WNB53gdj2T7WVO"></script>
+  <script src="fixtures.js?v=3" defer integrity="sha384-tmBg1EMB8dd1X7i/Ll1FgnTvAOwo1v+6ORq1t+XYymIDY+2mH0vrdqniaD32V2N5"></script>
+  <script src="app.js?v=15" defer integrity="sha384-LZjZCCst5Fpc5hmbXLEKNXpfRl2q1kWOhhbLRGSJKMBDvc6ICZZKF6IPLbL2zK5t"></script>
+  <script src="workbench.js?v=6" defer integrity="sha384-Gbr0Ey9SNKUQRu3GwAXYVgtC6BQFecycQ5mQLzPIXWP2qMhUNcnbvc0oc4M5jTkr"></script>
 </body>
 </html>

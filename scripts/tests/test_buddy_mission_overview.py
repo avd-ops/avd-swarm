@@ -544,7 +544,7 @@ class BuddyMissionOverviewServerTests(unittest.TestCase):
             self.assertLessEqual(val, 3)
         self.assertEqual(payload["stateDiff"]["boundPlanHash64"], payload["fullPlanHash64"])
         self.assertTrue(payload["approvalRoute"].startswith("https://github.com/avd-ops/"))
-        self.assertEqual(len(self.state.mcp_core.list_tools()), 11)
+        self.assertEqual(len(self.state.mcp_core.list_tools()), 12)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,8 @@
     { "name": "avd_propose_change", "description": "Draft non-approvable change plan bundle." },
     { "name": "avd_propose_playbook_run", "description": "Draft non-approvable playbook run proposal." },
     { "name": "avd_status_get", "description": "Read kill-switch position, triage queue, and read-only L1 holds." },
-    { "name": "avd_budget_check", "description": "Read policy.yml budgetGate caps and local ledger summary." }
+    { "name": "avd_budget_check", "description": "Read policy.yml budgetGate caps and local ledger summary." },
+    { "name": "avd_workload_model", "description": "Model right-sized AVD, Windows 365, and hybrid workload placement and layered TCO." }
   ],
   "runtimes": [
     {
@@ -46,7 +47,8 @@
         "avd_propose_change",
         "avd_propose_playbook_run",
         "avd_status_get",
-        "avd_budget_check"
+        "avd_budget_check",
+        "avd_workload_model"
       ]
     }
   ]

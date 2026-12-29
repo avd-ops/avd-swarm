@@ -25,7 +25,7 @@ import vendor_sync
 from avd_gate import apply as gate_apply
 from avd_swarm_mcp import contracts, tools
 
-EXPECTED_PIN_COMMIT = "10ac7885e47730c12476f63d413b363d7d9200b0"
+EXPECTED_PIN_COMMIT = "56ca0d4a947218eeab4810cdcbcbde55e2d2e821"
 STATIC_LEARN_LINKS = [
     "https://learn.microsoft.com/azure/virtual-desktop/azure-local-overview",
     "https://learn.microsoft.com/azure/virtual-desktop/hybrid-overview",
@@ -553,7 +553,7 @@ class R3McpServerAndUiXssTests(unittest.TestCase):
         self.assertIs(srv_env["payload"]["hybridIdleSpendWarning"], False)
 
     def test_tool_blueprint_draft_byo_and_hardened_azure_branches(self) -> None:
-        self.assertEqual(len(tools.FROZEN_TOOL_ALLOWLIST), 11)
+        self.assertEqual(len(tools.FROZEN_TOOL_ALLOWLIST), 12)
         for commit_name in ("approve_plan", "apply_plan", "commit_pr", "deploy_apply"):
             self.assertNotIn(commit_name, tools.FROZEN_TOOL_ALLOWLIST)
 

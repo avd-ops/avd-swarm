@@ -2714,7 +2714,8 @@
       "home": {
         "decision": "proposed:hostPool.security",
         "facts": [
-          "c11.policy.assignments"
+          "c11.policy.assignments",
+          "c11.policy.builtInDefinitions"
         ]
       },
       "baseline": {
@@ -5876,7 +5877,8 @@
         "decision": "proposed:governance.policy",
         "facts": [
           "c11.policy.assignments",
-          "c11.policy.doNotEnforce"
+          "c11.policy.doNotEnforce",
+          "c11.policy.builtInDefinitions"
         ],
         "intake": [
           "proposed:intake.platformGovernance"
@@ -5894,16 +5896,19 @@
           "ref:policy-built-ins#allowed-locations",
           "ref:policy-assignment-structure#do-not-enforce",
           "ref:policy-assignment-structure#do-not-enforce-for-testing",
+          "ref:azure-policy-avd#desktop-virtualization-definitions",
+          "ref:azure-policy-avd#monitoring-dine-definitions",
+          "ref:azure-policy-avd#sovereign-mission-definitions",
           "gap:governance-scope"
         ],
-        "says": "Audit and enforce the service's configuration with Azure Policy; DoNotEnforce is for trying an assignment, not for keeping it. No source lists a minimum set for AVD."
+        "says": "Audit and enforce the service's configuration with Azure Policy across Commercial and US Government/Mission built-ins (cited by displayName, never GUID); DoNotEnforce is for trying an assignment, not for keeping it. No source lists a minimum set for AVD."
       },
       "measure": "fact",
       "landingZone": [
         "enablePolicyGuardrails",
         "deploySubscriptionSettings"
       ],
-      "note": "intake.platformGovernance (optional on avd-intake/v2) records whether policy guardrails, activity log export, and budgets are platform-managed ALZ or AVD-self-contained."
+      "note": "intake.platformGovernance (optional on avd-intake/v2) records whether policy guardrails, activity log export, and budgets are platform-managed ALZ or AVD-self-contained. C26 (cloud-environments.json policyBuiltIns) lists the 40 pinned Azure/azure-policy AVD definitions and initiatives by displayName for commercial and usgov."
     },
     {
       "id": "governance.locations",
@@ -5916,7 +5921,7 @@
         "facts": [
           "c11.subscription.regions",
           "c11.hostPool.region",
-          "proposed:c11.policy.builtInDefinitions"
+          "c11.policy.builtInDefinitions"
         ],
         "intake": [
           "intake.residency"
@@ -5952,7 +5957,7 @@
         "decision": "hostPool.vmSize",
         "facts": [
           "c11.hostPool.vmSizes",
-          "proposed:c11.policy.builtInDefinitions"
+          "c11.policy.builtInDefinitions"
         ]
       },
       "baseline": {
@@ -9541,6 +9546,495 @@
         },
         "negativeFixture": {
           "diskSku": "StandardSSD_LRS"
+        }
+      },
+      {
+        "id": "win365-flex-shared-global-only",
+        "scope": "sub",
+        "when": [
+          {
+            "field": "placementTarget",
+            "op": "eq",
+            "value": "win365-flex-shared"
+          },
+          {
+            "field": "cloud",
+            "op": "ne",
+            "value": "commercial"
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:win365-gov-requirements#flex-shared-single-region"
+        ],
+        "summary": "Windows 365 Flex in Shared mode is Global Commercial Cloud only and is unavailable in US Government clouds.",
+        "positiveFixture": {
+          "placementTarget": "win365-flex-shared",
+          "cloud": "usgov"
+        },
+        "negativeFixture": {
+          "placementTarget": "win365-flex-shared",
+          "cloud": "commercial"
+        }
+      },
+      {
+        "id": "win365-gov-gpu-unavailable",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "placementTarget",
+            "op": "in",
+            "value": [
+              "win365-enterprise",
+              "win365-flex-dedicated",
+              "win365-flex-shared",
+              "win365-reserve"
+            ]
+          },
+          {
+            "field": "cloud",
+            "op": "ne",
+            "value": "commercial"
+          },
+          {
+            "field": "gpuRequired",
+            "op": "eq",
+            "value": true
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:win365-gpu-cloud-pc#gpu-regions-exclude-usgov"
+        ],
+        "summary": "Windows 365 GPU Cloud PC offerings are published only for Commercial regions and are unavailable in US Government clouds.",
+        "positiveFixture": {
+          "placementTarget": "win365-enterprise",
+          "cloud": "usgov",
+          "gpuRequired": true
+        },
+        "negativeFixture": {
+          "placementTarget": "win365-enterprise",
+          "cloud": "usgov",
+          "gpuRequired": false
+        }
+      },
+      {
+        "id": "win365-single-session-only",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "placementTarget",
+            "op": "in",
+            "value": [
+              "win365-enterprise",
+              "win365-flex-dedicated",
+              "win365-flex-shared",
+              "win365-reserve"
+            ]
+          },
+          {
+            "field": "multiSessionRequired",
+            "op": "eq",
+            "value": true
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "migrate-off-multisession",
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:win365-enterprise-overview#single-session-client-os"
+        ],
+        "summary": "Windows 365 Cloud PCs support single-session Windows 10 or Windows 11 client operating systems only and do not support multi-session hosts.",
+        "positiveFixture": {
+          "placementTarget": "win365-enterprise",
+          "multiSessionRequired": true
+        },
+        "negativeFixture": {
+          "placementTarget": "win365-enterprise",
+          "multiSessionRequired": false
+        }
+      },
+      {
+        "id": "win365-no-entra-ds",
+        "scope": "est",
+        "when": [
+          {
+            "field": "placementTarget",
+            "op": "in",
+            "value": [
+              "win365-enterprise",
+              "win365-flex-dedicated",
+              "win365-flex-shared",
+              "win365-reserve"
+            ]
+          },
+          {
+            "field": "identityLane",
+            "op": "eq",
+            "value": "entra-ds"
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "switch-identity-lane"
+        ],
+        "claims": [
+          "ref:win365-gov-requirements#no-entra-ds"
+        ],
+        "summary": "Windows 365 Cloud PCs do not support Microsoft Entra Domain Services.",
+        "positiveFixture": {
+          "placementTarget": "win365-enterprise",
+          "identityLane": "entra-ds"
+        },
+        "negativeFixture": {
+          "placementTarget": "win365-enterprise",
+          "identityLane": "entra-only"
+        }
+      },
+      {
+        "id": "win365-no-gateway-privatelink",
+        "scope": "sub",
+        "when": [
+          {
+            "field": "placementTarget",
+            "op": "in",
+            "value": [
+              "win365-enterprise",
+              "win365-flex-dedicated",
+              "win365-flex-shared",
+              "win365-reserve"
+            ]
+          },
+          {
+            "field": "gatewayPrivateLinkRequired",
+            "op": "eq",
+            "value": true
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "enable-alternate-control",
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:win365-rdp-connectivity#no-gateway-private-link"
+        ],
+        "summary": "Windows 365 initial Direct Stream connectivity uses public Reverse Connect gateways and does not expose a Private Link gateway sub-resource.",
+        "positiveFixture": {
+          "placementTarget": "win365-enterprise",
+          "gatewayPrivateLinkRequired": true
+        },
+        "negativeFixture": {
+          "placementTarget": "win365-enterprise",
+          "gatewayPrivateLinkRequired": false
+        }
+      },
+      {
+        "id": "azure-local-eos-23h2-or-outside-n6",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "placementTarget",
+            "op": "eq",
+            "value": "azure-local"
+          },
+          {
+            "field": "azureLocalBuildSupported",
+            "op": "eq",
+            "value": false
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "enable-alternate-control",
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:azure-local-releases#23h2-eos-april-2026"
+        ],
+        "summary": "Azure Local 23H2 reached end of support in April 2026 and builds outside the N-6 release window are unsupported.",
+        "positiveFixture": {
+          "placementTarget": "azure-local",
+          "azureLocalBuildSupported": false
+        },
+        "negativeFixture": {
+          "placementTarget": "azure-local",
+          "azureLocalBuildSupported": true
+        }
+      },
+      {
+        "id": "avd-hybrid-no-client-multisession",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "placementTarget",
+            "op": "eq",
+            "value": "avd-hybrid"
+          },
+          {
+            "field": "multiSessionRequired",
+            "op": "eq",
+            "value": true
+          },
+          {
+            "field": "osFamily",
+            "op": "eq",
+            "value": "windows-client"
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "migrate-off-multisession",
+          "enable-alternate-control"
+        ],
+        "claims": [
+          "ref:avd-hybrid-overview#no-client-multisession",
+          "ref:avd-hybrid-overview#supported-os"
+        ],
+        "summary": "AVD Hybrid does not support Windows 10 or Windows 11 Enterprise multi-session client hosts.",
+        "positiveFixture": {
+          "placementTarget": "avd-hybrid",
+          "multiSessionRequired": true,
+          "osFamily": "windows-client"
+        },
+        "negativeFixture": {
+          "placementTarget": "avd-hybrid",
+          "multiSessionRequired": true,
+          "osFamily": "windows-server"
+        }
+      },
+      {
+        "id": "avd-hybrid-no-entra-only-server",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "placementTarget",
+            "op": "eq",
+            "value": "avd-hybrid"
+          },
+          {
+            "field": "osFamily",
+            "op": "eq",
+            "value": "windows-server"
+          },
+          {
+            "field": "identityLane",
+            "op": "eq",
+            "value": "entra-only"
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "switch-identity-lane"
+        ],
+        "claims": [
+          "ref:avd-hybrid-deploy#join-types-by-os"
+        ],
+        "summary": "Windows Server session hosts on AVD Hybrid require AD DS or hybrid join and cannot run Entra-only.",
+        "positiveFixture": {
+          "placementTarget": "avd-hybrid",
+          "osFamily": "windows-server",
+          "identityLane": "entra-only"
+        },
+        "negativeFixture": {
+          "placementTarget": "avd-hybrid",
+          "osFamily": "windows-server",
+          "identityLane": "hybrid-ad"
+        }
+      },
+      {
+        "id": "avd-pooled-needs-local-admin",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "placementTarget",
+            "op": "in",
+            "value": [
+              "avd-pooled",
+              "avd-remoteapp"
+            ]
+          },
+          {
+            "field": "needsLocalAdmin",
+            "op": "eq",
+            "value": true
+          }
+        ],
+        "class": "ineligible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "enable-alternate-control",
+          "migrate-off-multisession"
+        ],
+        "claims": [
+          "ref:avd-security-guide#tiered-admin",
+          "ref:avd-security-guide#trust-boundary"
+        ],
+        "summary": "Pooled and RemoteApp multi-session host pools cannot grant local administrator rights to users.",
+        "positiveFixture": {
+          "placementTarget": "avd-pooled",
+          "needsLocalAdmin": true
+        },
+        "negativeFixture": {
+          "placementTarget": "avd-pooled",
+          "needsLocalAdmin": false
+        }
+      },
+      {
+        "id": "avd-pooled-strict-1to1",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "placementTarget",
+            "op": "in",
+            "value": [
+              "avd-pooled",
+              "avd-remoteapp"
+            ]
+          },
+          {
+            "field": "strict1to1Isolation",
+            "op": "eq",
+            "value": true
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "migrate-off-multisession"
+        ],
+        "claims": [
+          "ref:avd-terminology#pooled-vs-personal",
+          "ref:avd-security-guide#trust-boundary"
+        ],
+        "summary": "Strict 1:1 user isolation requires personal or dedicated compute rather than shared multi-session pools.",
+        "positiveFixture": {
+          "placementTarget": "avd-pooled",
+          "strict1to1Isolation": true
+        },
+        "negativeFixture": {
+          "placementTarget": "avd-pooled",
+          "strict1to1Isolation": false
+        }
+      },
+      {
+        "id": "cpu-multisession-32-vcpu-cap",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "placementTarget",
+            "op": "in",
+            "value": [
+              "avd-pooled",
+              "avd-remoteapp"
+            ]
+          },
+          {
+            "field": "hostVcpu",
+            "op": "gt",
+            "value": 32
+          }
+        ],
+        "class": "tension",
+        "defaultOutcome": "conditional",
+        "waivable": true,
+        "resolutions": [
+          "enable-alternate-control",
+          "attest-waiver"
+        ],
+        "claims": [
+          "ref:session-host-sizing#multisession-vcpu-range",
+          "ref:session-host-sizing#cpu-scaling-factor",
+          "ref:session-host-sizing#more-smaller-vms"
+        ],
+        "summary": "Multi-session CPU hosts above 32 vCPUs hit diminishing scaling returns and larger maintenance blast radius compared to more smaller VMs.",
+        "positiveFixture": {
+          "placementTarget": "avd-pooled",
+          "hostVcpu": 64
+        },
+        "negativeFixture": {
+          "placementTarget": "avd-pooled",
+          "hostVcpu": 16
+        }
+      },
+      {
+        "id": "devbox-retiring-excluded",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "placementTarget",
+            "op": "eq",
+            "value": "dev-box"
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:devbox-retirement#devbox-retiring-2028-09-18"
+        ],
+        "summary": "Microsoft Dev Box retires on September 18, 2028 and is excluded as a target placement in favor of Windows 365.",
+        "positiveFixture": {
+          "placementTarget": "dev-box"
+        },
+        "negativeFixture": {
+          "placementTarget": "win365-enterprise"
+        }
+      },
+      {
+        "id": "avd-classic-retired-excluded",
+        "scope": "hp",
+        "when": [
+          {
+            "field": "placementTarget",
+            "op": "eq",
+            "value": "avd-classic"
+          }
+        ],
+        "class": "infeasible",
+        "defaultOutcome": "blocked",
+        "waivable": false,
+        "resolutions": [
+          "unsupported-environment"
+        ],
+        "claims": [
+          "ref:avd-classic-retirement#avd-classic-retiring-2026-09-30"
+        ],
+        "summary": "Azure Virtual Desktop (classic) retires on September 30, 2026 and is excluded as a target placement (migration source only).",
+        "positiveFixture": {
+          "placementTarget": "avd-classic"
+        },
+        "negativeFixture": {
+          "placementTarget": "avd-pooled"
         }
       }
     ]

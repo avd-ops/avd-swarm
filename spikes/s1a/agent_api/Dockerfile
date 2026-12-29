@@ -22,10 +22,17 @@ COPY runner/avd_runner/ /app/runner/avd_runner/
 COPY scripts/claim_check.py /app/scripts/claim_check.py
 COPY scripts/sot_tools/ /app/scripts/sot_tools/
 COPY mcp_server/avd_swarm_mcp/__init__.py /app/mcp_server/avd_swarm_mcp/__init__.py
+COPY mcp_server/avd_swarm_mcp/azure_readonly.py /app/mcp_server/avd_swarm_mcp/azure_readonly.py
+COPY mcp_server/avd_swarm_mcp/benchmark.py /app/mcp_server/avd_swarm_mcp/benchmark.py
 COPY mcp_server/avd_swarm_mcp/confinement.py /app/mcp_server/avd_swarm_mcp/confinement.py
 COPY mcp_server/avd_swarm_mcp/contracts.py /app/mcp_server/avd_swarm_mcp/contracts.py
 COPY mcp_server/avd_swarm_mcp/egress.py /app/mcp_server/avd_swarm_mcp/egress.py
+COPY mcp_server/avd_swarm_mcp/kill_switch.py /app/mcp_server/avd_swarm_mcp/kill_switch.py
+COPY mcp_server/avd_swarm_mcp/mcp_apps.py /app/mcp_server/avd_swarm_mcp/mcp_apps.py
 COPY mcp_server/avd_swarm_mcp/mission_overview.py /app/mcp_server/avd_swarm_mcp/mission_overview.py
+COPY mcp_server/avd_swarm_mcp/tools.py /app/mcp_server/avd_swarm_mcp/tools.py
+COPY mcp_server/avd_swarm_mcp/workload_placement.py /app/mcp_server/avd_swarm_mcp/workload_placement.py
+COPY mcp_server/avd_swarm_mcp/vendor/ /app/mcp_server/avd_swarm_mcp/vendor/
 COPY spikes/s1a/agent_api/ /app/spikes/s1a/agent_api/
 
 RUN chmod -R a-w /app /opt/pydeps
