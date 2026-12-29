@@ -1056,7 +1056,9 @@ async def run_specialist(agent: str, question: str, model: str, identity_app_id:
         concierge_facts=concierge_facts_call if (CONCIERGE_URL or CONCIERGE_FACTS_SNAPSHOT or CONCIERGE_FACTS_STORE) else None,
         shield=guard,
     )
-    async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as http_client:
+    async with httpx.AsyncClient(
+        headers={"Authorization": f"Bearer {token}"}, timeout=specialists.STEP_TIMEOUT_S
+    ) as http_client:
         async with streamable_http_client(MCP_URL, http_client=http_client) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
@@ -2311,7 +2313,9 @@ async def runbook_tool(name: str, args: dict) -> str:
     if name in win365_graph.WIN365_READ_TOOLS:
         return json.dumps(await execute_win365_tool(name, args))
     token = await agent_identity_token(RUNBOOK_IDENTITY_APP_ID, f"api://{MCP_APP_ID}/.default")
-    async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as http_client:
+    async with httpx.AsyncClient(
+        headers={"Authorization": f"Bearer {token}"}, timeout=specialists.STEP_TIMEOUT_S
+    ) as http_client:
         async with streamable_http_client(MCP_URL, http_client=http_client) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
