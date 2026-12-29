@@ -32,6 +32,8 @@ RUN chmod -R a-w /app /opt/pydeps
 
 FROM gcr.io/distroless/python3-debian13:nonroot
 
+LABEL org.opencontainers.image.source="https://github.com/avd-ops/avd-swarm"
+
 WORKDIR /app
 
 COPY --from=builder --chown=0:0 /opt/pydeps /opt/pydeps
