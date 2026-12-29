@@ -102,6 +102,7 @@ def _signed_request(
         idempotency_key=idempotency_key,
         body=raw,
         nonce=nonce,
+        caller_class="person",
     )
     headers = {ASSERTION_HEADER: assertion}
     if idempotency_key:

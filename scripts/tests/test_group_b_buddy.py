@@ -434,7 +434,7 @@ class OwnershipIsolationAndAssertionTests(unittest.TestCase):
             idem = captured["headers"].get("idempotency-key", "")
             self.assertEqual(str(uuid.UUID(idem)), idem)
 
-            # X-Avd-Operator-Assertion verifies cleanly against Track A contract
+            # X-Avd-Operator-Assertion verifies cleanly against Track A v2 contract
             assertion = captured["headers"].get(operator_assertion.ASSERTION_HEADER.lower(), "")
             verified = operator_assertion.verify_assertion(
                 assertion,
@@ -443,7 +443,10 @@ class OwnershipIsolationAndAssertionTests(unittest.TestCase):
                 path="/synthesize",
                 idempotency_key=idem,
                 body=captured["raw_body"],
+                require_v2=True,
             )
+            self.assertEqual(verified["version"], "v2")
+            self.assertEqual(verified["caller_class"], "person")
             self.assertEqual(verified["tid"], tid)
             self.assertEqual(verified["oid"], oid)
             self.assertEqual(verified["kid"], "k1")

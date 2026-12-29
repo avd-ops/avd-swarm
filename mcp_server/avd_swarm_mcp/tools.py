@@ -920,7 +920,8 @@ class AvdSwarmMcpCore:
             "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
         }
 
-    def read_resource(self, uri: str) -> dict[str, Any]:
+    def read_resource(self, uri: str, *, caller_tid: str = "", caller_oid: str = "") -> dict[str, Any]:
+        _ = (caller_tid, caller_oid)
         self._check_switch(kind="resource", name=uri)
         is_mission_uri = (
             uri == "avd://missions/latest"

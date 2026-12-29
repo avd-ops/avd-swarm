@@ -41,7 +41,9 @@ from typing import Any
 
 from . import __version__, resolve_repo_root
 from .contracts import InputValidationError, SchemaValidationError
+from .egress import wrap_untrusted_data
 from .mcp_apps import compute_m365_widget_origin, validate_mcp_hostname
+from .mission_proxy import MissionApiProxy, MissionProxyError
 from .server import (
     PROTOCOL_2026,
     SERVER_NAME,
@@ -61,6 +63,9 @@ HUMAN_RW_SCOPE = "Mcp.Tools.ReadWrite"
 PROPOSE_TOOLS = frozenset({"avd_propose_change", "avd_propose_playbook_run"})
 _API_GUID_AUD_RE = re.compile(
     r"^api://([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+)
+_UUID_CANONICAL_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 _WIDGET_ORIGIN_RE = re.compile(
     r"\Ahttps://[0-9a-f]{8,63}\.widget-renderer\.usercontent\.microsoft\Z"
@@ -114,6 +119,9 @@ class TokenClaims:
     exp: float
     nbf: float = 0.0
     is_harness: bool = False
+    idtyp: str = ""
+    delegated_scopes: frozenset[str] | None = None
+    app_roles: frozenset[str] = field(default_factory=frozenset)
 
 
 class AuthError(Exception):
@@ -156,8 +164,9 @@ def validate_bearer_claims(
     expected_tid: str,
     harness_app_ids: frozenset[str],
     now_ts: float | None = None,
+    require_canonical_uuids: bool = False,
 ) -> dict[str, Any]:
-    """Validate RFC 8707 audience, issuer, tenant, lifetime, and interactive-harness scope invariants."""
+    """Validate RFC 8707 audience, issuer, tenant, lifetime, delegated scopes, and harness invariants."""
     if claims is None:
         raise AuthError(401, "missing-bearer", "Bearer token required.")
     now = float(now_ts if now_ts is not None else time.time())
@@ -177,20 +186,34 @@ def validate_bearer_claims(
         raise AuthError(401, "token-not-yet-valid", "Token is not yet valid.")
     if not claims.oid:
         raise AuthError(401, "missing-oid", "Token oid claim required.")
+    if require_canonical_uuids and (
+        not _UUID_CANONICAL_RE.match(claims.tid) or not _UUID_CANONICAL_RE.match(claims.oid)
+    ):
+        raise AuthError(401, "invalid-identity-uuid", "Token tid and oid must be canonical UUIDs.")
     if harness_app_ids and not claims.azp:
         raise AuthError(401, "missing-azp", "Token azp/appid claim required.")
 
+    effective_delegated = claims.scopes if claims.delegated_scopes is None else claims.delegated_scopes
     is_harness = claims.is_harness or (claims.azp in harness_app_ids)
-    # Hard 403: interactive-harness clients must never present privileged Mcp.Tools.ReadWrite.
-    if is_harness and HUMAN_RW_SCOPE in claims.scopes:
+    # Hard 403: interactive-harness clients must never present privileged Mcp.Tools.ReadWrite
+    # (checked across both delegated scopes and app roles before app-only rejection).
+    if is_harness and HUMAN_RW_SCOPE in (effective_delegated | claims.app_roles):
         raise AuthError(
             403,
             "harness-scope-escalation",
             "interactive-harness client may not present Mcp.Tools.ReadWrite.",
         )
 
+    # Hard 403: reject app-only tokens (idtyp=app or missing delegated scp claims).
+    if claims.idtyp.lower() == "app" or not effective_delegated:
+        raise AuthError(
+            403,
+            "app-only-token-rejected",
+            "App-only tokens are not permitted; delegated user scopes (scp) are required.",
+        )
+
     allowed_scopes = {HARNESS_READ_SCOPE, HARNESS_PROPOSE_SCOPE, HUMAN_RW_SCOPE}
-    if not (claims.scopes & allowed_scopes):
+    if not (effective_delegated & allowed_scopes):
         raise AuthError(
             403,
             "insufficient-scope",
@@ -200,12 +223,41 @@ def validate_bearer_claims(
 
     caller_profile = "interactive-harness" if is_harness else "browser-workbench"
     return {
+        "tid": claims.tid,
         "oid": claims.oid,
         "azp": claims.azp,
-        "scopes": claims.scopes,
+        "scopes": effective_delegated,
+        "delegatedScopes": effective_delegated,
+        "appRoles": claims.app_roles,
         "isHarness": is_harness,
         "callerProfile": caller_profile,
     }
+
+
+def _is_mission_resource_uri(uri: str) -> bool:
+    return uri in ("avd://missions/latest", "ui://avd-workbench/mission") or uri.startswith("avd://missions/")
+
+
+def enforce_mission_resource_scope(
+    principal: dict[str, Any],
+    uri: str,
+    *,
+    expected_aud: str,
+) -> None:
+    """Requires strictly Mcp.Tools.Harness.Read (harness) or Mcp.Tools.ReadWrite (person) on mission URIs."""
+    if not _is_mission_resource_uri(uri):
+        return
+    scopes = principal.get("delegatedScopes") or principal.get("scopes") or frozenset()
+    is_harness = bool(principal["isHarness"])
+    required = HARNESS_READ_SCOPE if is_harness else HUMAN_RW_SCOPE
+    if required not in scopes:
+        qualified = _qualify_scope(expected_aud, required)
+        raise AuthError(
+            403,
+            "insufficient-scope",
+            f"Resource {uri!r} requires delegated scope {required}.",
+            www_authenticate=f'Bearer error="insufficient_scope", scope="{qualified}"',
+        )
 
 
 def enforce_tool_scope(
@@ -291,15 +343,19 @@ def parse_easy_auth_principal(
     aud = _first("aud")
     iss = _first("iss")
     tid = _first("http://schemas.microsoft.com/identity/claims/tenantid", "tid")
-    scopes: set[str] = set()
+    idtyp = _first("idtyp").lower()
+    delegated: set[str] = set()
     for t in ("http://schemas.microsoft.com/identity/claims/scope", "scp"):
         for val in by_typ.get(t, []):
-            scopes.update(tok for tok in val.split() if tok)
+            delegated.update(tok for tok in val.split() if tok)
+    app_roles: set[str] = set()
     for t in ("http://schemas.microsoft.com/ws/2008/06/identity/claims/role", "roles"):
         for val in by_typ.get(t, []):
             tok = val.strip()
             if tok:
-                scopes.add(tok)
+                app_roles.add(tok)
+    delegated_frozen = frozenset(delegated)
+    roles_frozen = frozenset(app_roles)
 
     exp_raw = _first("exp")
     if not exp_raw:
@@ -328,10 +384,13 @@ def parse_easy_auth_principal(
         tid=tid,
         oid=oid,
         azp=azp,
-        scopes=frozenset(scopes),
+        scopes=delegated_frozen,
         exp=exp,
         nbf=nbf,
         is_harness=False,
+        idtyp=idtyp,
+        delegated_scopes=delegated_frozen,
+        app_roles=roles_frozen,
     )
 
 
@@ -567,6 +626,12 @@ class HttpMcpConfig:
     switch_position: str = "run"
     switch_unreadable: bool = False
     trust_easy_auth: bool = False
+    avd_hosted: bool = False
+    agent_api_url: str = ""
+    mcp_internal_signing_key: str = ""
+    mcp_internal_signing_kid: str = "mcp-k1"
+    mcp_app_id: str = ""
+    uami_client_id: str = ""
 
 
 class HttpMcpState:
@@ -576,6 +641,7 @@ class HttpMcpState:
         core: AvdSwarmMcpCore,
         config: HttpMcpConfig,
         token_verifier: Callable[[str], TokenClaims | None] | None = None,
+        mission_proxy: MissionApiProxy | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         if config.egress_mode != "redacted":
@@ -592,6 +658,14 @@ class HttpMcpState:
         self.core = core
         self.config = config
         self.token_verifier = token_verifier or (lambda _: None)
+        self.mission_proxy = mission_proxy or MissionApiProxy(
+            agent_api_url=config.agent_api_url,
+            signing_key=config.mcp_internal_signing_key,
+            signing_kid=config.mcp_internal_signing_kid,
+            mcp_app_id=config.mcp_app_id,
+            uami_client_id=config.uami_client_id,
+            avd_hosted=config.avd_hosted,
+        )
         self.clock = clock
         self._lock = threading.Lock()
         self.sessions = SessionManager(clock=clock)
@@ -840,6 +914,7 @@ def make_http_handler(state: HttpMcpState):
                     expected_tid=state.config.expected_tid,
                     harness_app_ids=state.config.harness_app_ids,
                     now_ts=state.clock(),
+                    require_canonical_uuids=state.config.avd_hosted,
                 )
             except AuthError as err:
                 self._drain_small_body()
@@ -944,6 +1019,7 @@ def make_http_handler(state: HttpMcpState):
             eff_ver: str,
             principal: dict[str, Any],
             preview_only: bool,
+            extra_headers: dict[str, str] | None = None,
         ) -> tuple[int, dict[str, Any] | None, dict[str, Any] | None]:
             """Version-aware MCP method dispatcher returning (http_status, result_dict, error_dict)."""
             is_2026 = eff_ver == PROTOCOL_2026
@@ -1065,8 +1141,69 @@ def make_http_handler(state: HttpMcpState):
 
             if method == "resources/read":
                 uri = str(params.get("uri") or "")
+                if _is_mission_resource_uri(uri):
+                    use_mode_b = bool(
+                        state.config.avd_hosted
+                        or state.config.agent_api_url
+                        or state.config.mcp_internal_signing_key
+                    )
+                    if use_mode_b:
+                        if not state.mission_proxy.is_configured():
+                            return (
+                                503,
+                                None,
+                                {"code": -32000, "message": "mission_proxy_unconfigured"},
+                            )
+                        inm = (self.headers.get("If-None-Match") or "").strip()
+                        try:
+                            st, data, etag = state.mission_proxy.read_mission_resource(
+                                uri,
+                                tid=str(principal.get("tid") or ""),
+                                oid=str(principal.get("oid") or ""),
+                                is_harness=bool(principal.get("isHarness")),
+                                if_none_match=inm,
+                            )
+                        except MissionProxyError as exc:
+                            code = -32002 if exc.status_code == 404 else -32000
+                            return exc.status_code, None, {"code": code, "message": exc.reason_code}
+                        if extra_headers is not None:
+                            extra_headers["Cache-Control"] = "no-store"
+                            if etag:
+                                extra_headers["ETag"] = etag
+                        if st == 304:
+                            res = {
+                                "contents": [
+                                    {
+                                        "uri": uri,
+                                        "mimeType": "application/json",
+                                        "text": json.dumps(data, sort_keys=True),
+                                    }
+                                ]
+                            }
+                            return 200, (_attach_2026_envelope_fields(method, res) if is_2026 else res), None
+                        if uri == "ui://avd-workbench/mission":
+                            env = data.get("envelope", data) if isinstance(data, dict) else {}
+                            from .mcp_apps import render_mcp_app_resource
+                            res = {"contents": [render_mcp_app_resource("mission", env)]}
+                            return 200, (_attach_2026_envelope_fields(method, res) if is_2026 else res), None
+                        env = data.get("envelope", data) if isinstance(data, dict) else {}
+                        raw_json = json.dumps(env, sort_keys=True)
+                        res = {
+                            "contents": [
+                                {
+                                    "uri": uri,
+                                    "mimeType": "application/json",
+                                    "text": wrap_untrusted_data(raw_json, egress_mode="redacted"),
+                                }
+                            ]
+                        }
+                        return 200, (_attach_2026_envelope_fields(method, res) if is_2026 else res), None
                 try:
-                    res = state.core.read_resource(uri)
+                    res = state.core.read_resource(
+                        uri,
+                        caller_tid=str(principal.get("tid") or ""),
+                        caller_oid=str(principal.get("oid") or ""),
+                    )
                     return 200, (_attach_2026_envelope_fields(method, res) if is_2026 else res), None
                 except ToolExecutionError as exc:
                     status = (404 if exc.code == -32002 else 400) if is_2026 else 200
@@ -1516,7 +1653,7 @@ def make_http_handler(state: HttpMcpState):
                         return
                     extra["Mcp-Session-Id"] = sid_hdr
 
-            # 11. Per-tool OAuth scope enforcement
+            # 11. Per-tool / per-resource OAuth scope enforcement
             target_name = str(params.get("name") or params.get("uri") or method)
             if method == "tools/call":
                 try:
@@ -1524,6 +1661,28 @@ def make_http_handler(state: HttpMcpState):
                 except AuthError as err:
                     state.rejections.record(
                         tool=str(params.get("name") or ""),
+                        status=err.status,
+                        reason_code=err.reason_code,
+                        oid=principal["oid"],
+                    )
+                    err_hdrs = dict(extra)
+                    if err.www_authenticate:
+                        err_hdrs["WWW-Authenticate"] = err.www_authenticate
+                    self._send_json(
+                        err.status,
+                        {"error": err.reason_code, "message": err.detail},
+                        extra_headers=err_hdrs,
+                        include_cors=True,
+                    )
+                    return
+            elif method == "resources/read":
+                try:
+                    enforce_mission_resource_scope(
+                        principal, str(params.get("uri") or ""), expected_aud=state.config.expected_aud
+                    )
+                except AuthError as err:
+                    state.rejections.record(
+                        tool=str(params.get("uri") or ""),
                         status=err.status,
                         reason_code=err.reason_code,
                         oid=principal["oid"],
@@ -1553,6 +1712,7 @@ def make_http_handler(state: HttpMcpState):
                 eff_ver=eff_ver,
                 principal=principal,
                 preview_only=preview_only,
+                extra_headers=extra,
             )
             if rpc_error is not None:
                 self._send_json(
@@ -1603,6 +1763,15 @@ def main(argv: list[str] | None = None) -> int:
         switch_position=raw_switch if not switch_unreadable else "halt-all",
         switch_unreadable=switch_unreadable,
         trust_easy_auth=trust_easy_auth,
+        avd_hosted=os.environ.get("AVD_HOSTED", "0").strip() == "1",
+        agent_api_url=os.environ.get("AGENT_API_URL", "").strip(),
+        mcp_internal_signing_key=(
+            os.environ.get("AVD_MCP_INTERNAL_SIGNING_KEY", "").strip()
+            or os.environ.get("AVD_INTERNAL_SIGNING_KEY", "").strip()
+        ),
+        mcp_internal_signing_kid=os.environ.get("AVD_MCP_INTERNAL_SIGNING_KID", "mcp-k1").strip() or "mcp-k1",
+        mcp_app_id=os.environ.get("MCP_APP_ID", "").strip(),
+        uami_client_id=os.environ.get("UAMI_CLIENT_ID", "").strip(),
     )
     state = HttpMcpState(core=core, config=cfg)
     httpd = BoundedThreadingHTTPServer(("0.0.0.0", args.port), make_http_handler(state))

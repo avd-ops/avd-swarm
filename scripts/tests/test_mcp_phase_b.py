@@ -463,7 +463,7 @@ class McpPhaseBConformanceTests(unittest.TestCase):
             {"typ": "tid", "val": "contoso-tid"},
             {"typ": "oid", "val": "oid-ea-human"},
             {"typ": "azp", "val": "app-workbench-ui"},
-            {"typ": "roles", "val": http_server.HUMAN_RW_SCOPE},
+            {"typ": "scp", "val": http_server.HUMAN_RW_SCOPE},
             {"typ": "exp", "val": str(int(self.now + 1800))},
         ])
         bad_aud_hdr = _b64_principal([

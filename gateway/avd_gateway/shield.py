@@ -23,12 +23,13 @@ Stdlib only, so the guard's unit tests run it without the spike's dependencies; 
 
 from __future__ import annotations
 
+import asyncio
 import math
 import threading
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Awaitable, Callable
+from datetime import UTC, datetime
 
 from .ledger import Conflict
 
@@ -156,6 +157,8 @@ class Shield:
     events: list = field(default_factory=list)
     marked: str = ""  # '', 'flagged' or 'unscanned': why plans from this conversation would need the observer
     last_error: str = ""  # the last failed call's error type and message (a status, never the scanned text)
+    budget: F0MonthlyBudget | None = None
+    consumer: str = "workbench"
 
     def __post_init__(self):
         if self.mode not in MODES:
@@ -188,6 +191,22 @@ class Shield:
             return text
         segments, documents, rest = chunk(text)
         evidence_id = uuid.uuid4().hex[:12]
+        if self.budget is not None:
+            for doc in documents:
+                if utf16_len(doc) > RECORD_CHARS * 2:
+                    self.failed(ShieldRefused("document_utf16_limit_exceeded"))
+                    self.counts["unscannedChars"] += sum(len(s) for s in segments) + len(rest)
+                    self.mark("unscanned")
+                    return text if self.mode == "observe" else UNSCANNED_STUB.format(id=evidence_id)
+            try:
+                self.budget.consume(self.consumer, len(documents))
+            except ShieldBudgetExhausted as exc:
+                self.failed(exc)
+                self.counts["unscannedChars"] += sum(len(s) for s in segments) + len(rest)
+                self.mark("unscanned")
+                if self.mode == "enforce":
+                    raise
+                return text
         hits: list[bool] = []
         try:
             for batch in batches(documents):
@@ -210,14 +229,39 @@ class Shield:
                 self.counts["withheldDocuments"] += found
         return assemble(segments, hits, rest, self.mode, evidence_id)
 
-    async def scan_prompt(self, text: str, agent: str) -> None:
-        """The operator's own message, sent as the user prompt. Counted only: the operator sees their own question."""
+    async def scan_prompt(self, text: str, agent: str, *, raise_on_block: bool = False) -> None:
+        """The operator's own message, sent as the user prompt.
+
+        In legacy observe/ask paths (raise_on_block=False), hits and errors are counted only.
+        When raise_on_block=True and mode=='enforce' (e.g., POST /fanout), hits or errors raise
+        ShieldRefused and budget exhaustion propagates ShieldBudgetExhausted.
+        """
         if not self.on or not text:
             return
         scanned, rest = text[:PROMPT_CHARS], text[PROMPT_CHARS:]
         if rest:
             self.counts["unscannedChars"] += len(rest)
             self.mark("unscanned")
+            if raise_on_block and self.mode == "enforce":
+                raise ShieldRefused("prompt_exceeds_scan_cap")
+        if self.budget is not None:
+            docs = Shield.chunk(scanned)
+            if any(utf16_len(d) > RECORD_CHARS * 2 for d in docs):
+                err = ShieldRefused("prompt_utf16_limit_exceeded")
+                self.failed(err)
+                self.mark("unscanned")
+                if raise_on_block and self.mode == "enforce":
+                    raise err
+                return
+            try:
+                self.budget.consume(self.consumer, len(docs) or 1)
+            except ShieldBudgetExhausted as exc:
+                self.failed(exc)
+                self.counts["unscannedChars"] += len(scanned)
+                self.mark("unscanned")
+                if raise_on_block and self.mode == "enforce":
+                    raise
+                return
         try:
             hit = prompt_hit(await self._call(request_body(user_prompt=scanned)))
             self.counts["scannedRecords"] += records([scanned])
@@ -225,11 +269,15 @@ class Shield:
             self.failed(error)
             self.counts["unscannedChars"] += len(scanned)
             self.mark("unscanned")
+            if raise_on_block and self.mode == "enforce":
+                raise ShieldRefused(f"shield-error-fail-closed: {type(error).__name__}") from error
             return
         if hit:
             self.counts["promptHits"] += 1
             self.mark("flagged")
             self.events.append(self._event("injection.suspected", agent, "(operator prompt)", count=1))
+            if raise_on_block and self.mode == "enforce":
+                raise ShieldRefused("injection-detected-prompt")
 
     def failed(self, error: Exception) -> None:
         # Messages come from content_safety_post (status only), document_hits (counts) or the HTTP client
@@ -262,7 +310,7 @@ class Shield:
         window: list[str] | None = None,
         context: dict[str, str] | str | None = None,
         *,
-        budget: "F0MonthlyBudget",
+        budget: F0MonthlyBudget,
         consumer: str = "workbench",
         max_total_chars: int = 16000,
     ) -> dict[str, object]:
@@ -408,6 +456,10 @@ class ShieldBudgetExhausted(Exception):
     """Raised when Content Safety F0 monthly or reserved sub-budget would be exceeded."""
 
 
+class ShieldRefused(ValueError):
+    """Raised when Prompt Shields enforce mode blocks a payload or fails closed."""
+
+
 class F0MonthlyBudget:
     """Tracks shared monthly Content Safety F0 quota while reserving capacity for secops-triage."""
 
@@ -426,7 +478,7 @@ class F0MonthlyBudget:
         self.secops_reserved = int(secops_reserved)
         self.workbench_cap = self.monthly_limit - self.secops_reserved
         self.store = store
-        self.partition = month or datetime.now(timezone.utc).strftime("%Y-%m")
+        self.partition = month or datetime.now(UTC).strftime("%Y-%m")
         self._retries = max(1, int(retries))
         self._lock = threading.Lock()
         self.used_by_consumer: dict[str, int] = {"workbench": 0, "secops-triage": 0}
@@ -547,12 +599,85 @@ class F0MonthlyBudget:
             return self._result(self.total_used, self.used_by_consumer["workbench"])
 
 
-def chunk_for_shield(text: str, *, max_chunk_chars: int = 4000) -> list[str]:
-    """Splits retrieval payloads into <= max_chunk_chars pieces so every chunk is scanned."""
+def chunk_for_shield(text: str, *, max_chunk_chars: int = 4000, overlap_chars: int = 0) -> list[str]:
+    """Splits retrieval payloads into <= max_chunk_chars pieces (with optional overlap)."""
     if not text:
         return []
     step = max(1, int(max_chunk_chars))
-    return [text[i:i + step] for i in range(0, len(text), step)]
+    overlap = max(0, int(overlap_chars))
+    if overlap >= step:
+        raise ValueError("overlap_chars must be less than max_chunk_chars")
+    if overlap == 0:
+        return [text[i:i + step] for i in range(0, len(text), step)]
+    stride = step - overlap
+    chunks: list[str] = []
+    pos = 0
+    while pos < len(text):
+        chunks.append(text[pos:pos + step])
+        if pos + step >= len(text):
+            break
+        pos += stride
+    return chunks
+
+
+async def rescan_specialist_payload_async(
+    payload_text: str,
+    *,
+    scan_fn: Callable[[str], Awaitable[bool]],
+    budget: F0MonthlyBudget | None,
+    consumer: str = "workbench",
+    mode: str = "enforce",
+    max_total_chars: int = 32000,
+    batch_size: int = DOCS_PER_CALL,
+    min_interval_s: float = 0.2,
+    sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> dict[str, object]:
+    """Async Prompt Shields 'enforce' rescan over overlapping Shield.chunk() segments.
+
+    Enforces 1:1 parity between scanned segments and billed Azure Content Safety F0 records,
+    checks utf16_len before debiting F0MonthlyBudget, paces batches at 5 RPS, and raises
+    ShieldRefused (or ShieldBudgetExhausted) unconditionally on any refusal or error.
+    """
+    if mode != "enforce":
+        raise ShieldRefused("enforce_mode_required")
+    if not isinstance(payload_text, str):
+        raise ShieldRefused("payload_must_be_str")
+    if isinstance(max_total_chars, bool) or not isinstance(max_total_chars, int) or max_total_chars <= 0:
+        raise ValueError("max_total_chars must be a positive integer")
+    if len(payload_text) > max_total_chars:
+        raise ShieldRefused(f"payload_too_large: {len(payload_text)} > {max_total_chars}")
+    if not payload_text:
+        return {"allowed": True, "chunksScanned": 0, "recordsBilled": 0, "budget": None}
+
+    segments = Shield.chunk(payload_text, size=SEGMENT_CHARS, overlap=OVERLAP_CHARS, cap=max_total_chars)
+    for seg in segments:
+        if utf16_len(seg) > RECORD_CHARS:
+            raise ShieldRefused("segment_utf16_limit_exceeded")
+
+    total_records = len(segments)
+    budget_state: dict[str, int] | None = None
+    if budget is not None:
+        budget_state = budget.consume(consumer, total_records)
+
+    step = max(1, int(batch_size))
+    for idx, piece in enumerate(segments):
+        if idx > 0 and idx % step == 0 and min_interval_s > 0:
+            await sleep_fn(min_interval_s)
+        try:
+            flagged = bool(await scan_fn(piece))
+        except ShieldRefused:
+            raise
+        except Exception as exc:
+            raise ShieldRefused(f"shield-error-fail-closed: {type(exc).__name__}") from exc
+        if flagged:
+            raise ShieldRefused(f"injection-detected-mid-fanout: chunk={idx}")
+
+    return {
+        "allowed": True,
+        "chunksScanned": len(segments),
+        "recordsBilled": total_records,
+        "budget": budget_state,
+    }
 
 
 def rescan_specialist_payload(
