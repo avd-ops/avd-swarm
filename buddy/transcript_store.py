@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import hmac
 import json
 import re
 import sys
@@ -63,10 +64,43 @@ def redact_text(text: str) -> str:
     return out
 
 
-def generalize_turn(turn: dict[str, Any], *, operator_id: str = "operator", now_ts: float | None = None) -> dict[str, Any]:
+_UUID_CANONICAL_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+def _derive_local_operator_hash(operator_id: str) -> str:
+    """Return a 128-bit domain-separated hex hash without ever storing raw GUIDs."""
+    raw = str(operator_id or "operator").strip()
+    if ":" in raw:
+        parts = raw.split(":", 1)
+        if _UUID_CANONICAL_RE.match(parts[0]) and _UUID_CANONICAL_RE.match(parts[1]):
+            try:
+                from gateway.avd_gateway import operator_assertion as _oa
+
+                return _oa.derive_operator_hash(parts[0], parts[1])
+            except ImportError:
+                digest = hashlib.sha256(
+                    f"avd-op-v1:{parts[0].lower()}:{parts[1].lower()}".encode("utf-8")
+                ).hexdigest()
+                return digest[:32]
+    return hashlib.sha256(f"avd-op-local-v1:{raw}".encode("utf-8")).hexdigest()[:32]
+
+
+def _operator_hash(operator_id: str) -> str:
+    return _derive_local_operator_hash(operator_id)
+
+
+def generalize_turn(
+    turn: dict[str, Any],
+    *,
+    operator_id: str = "operator",
+    operator_hash: str | None = None,
+    now_ts: float | None = None,
+) -> dict[str, Any]:
     """Build a minimal, redacted transcript record safe for validation and Improve."""
     ts = float(now_ts if now_ts is not None else time.time())
-    op_hash = hashlib.sha256(operator_id.encode("utf-8")).hexdigest()[:12]
+    op_hash = str(operator_hash).strip() if operator_hash else _operator_hash(operator_id)
     return {
         "ts": int(ts),
         "turnId": str(turn.get("id", "")),
@@ -81,10 +115,6 @@ def generalize_turn(turn: dict[str, Any], *, operator_id: str = "operator", now_
         "redactedAnswer": redact_text(str(turn.get("answer", ""))),
         "feedback": turn.get("feedback"),
     }
-
-
-def _operator_hash(operator_id: str) -> str:
-    return hashlib.sha256(str(operator_id or "operator").encode("utf-8")).hexdigest()[:12]
 
 
 def _redact_mission_envelope(envelope: dict[str, Any]) -> dict[str, Any]:
@@ -136,9 +166,16 @@ class TranscriptStore:
                             continue
                     self.records.append(parsed)
 
-    def append_turn(self, turn: dict[str, Any], *, operator_id: str = "operator", now_ts: float | None = None) -> dict[str, Any]:
+    def append_turn(
+        self,
+        turn: dict[str, Any],
+        *,
+        operator_id: str = "operator",
+        operator_hash: str | None = None,
+        now_ts: float | None = None,
+    ) -> dict[str, Any]:
         ts = float(now_ts if now_ts is not None else time.time())
-        record = generalize_turn(turn, operator_id=operator_id, now_ts=ts)
+        record = generalize_turn(turn, operator_id=operator_id, operator_hash=operator_hash, now_ts=ts)
         with self._lock:
             self.records.append(record)
             self.prune(now_ts=ts)
@@ -150,6 +187,7 @@ class TranscriptStore:
         mission_envelope: dict[str, Any],
         *,
         operator_id: str = "operator",
+        operator_hash: str | None = None,
         now_ts: float | None = None,
     ) -> dict[str, Any]:
         """Validate `missionId`, redact prose fields, and store as a typed JSONL record inside `self.path`."""
@@ -160,7 +198,7 @@ class TranscriptStore:
             raise ValueError("mission_envelope.payload must be a dict.")  # noqa: TRY004
         mission_id = mission_overview.validate_mission_id(payload.get("missionId", ""))
         ts = float(now_ts if now_ts is not None else time.time())
-        op_hash = _operator_hash(operator_id)
+        op_hash = str(operator_hash).strip() if operator_hash else _operator_hash(operator_id)
         safe_env = _redact_mission_envelope(mission_envelope)
         safe_env["payload"]["missionId"] = mission_id
         record: dict[str, Any] = {
@@ -185,46 +223,87 @@ class TranscriptStore:
             self._flush()
         return copy.deepcopy(record)
 
-    def get_mission(self, mission_id: str, *, operator_id: str | None = None) -> dict[str, Any] | None:
+    def get_mission(
+        self,
+        mission_id: str,
+        *,
+        operator_id: str | None = None,
+        operator_hash: str | None = None,
+    ) -> dict[str, Any] | None:
         """Return the redacted mission envelope matching `mission_id` (validated strictly) or None."""
         valid_id = mission_overview.validate_mission_id(mission_id)
-        op_hash = _operator_hash(operator_id) if operator_id is not None else None
+        op_hash = (
+            str(operator_hash).strip()
+            if operator_hash is not None
+            else (_operator_hash(operator_id) if operator_id is not None else None)
+        )
+        if op_hash == "":
+            return None
         with self._lock:
             for rec in reversed(self.records):
                 if rec.get("kind") != "mission" or rec.get("missionId") != valid_id:
                     continue
-                if op_hash is not None and rec.get("operatorHash") != op_hash:
-                    continue
+                if op_hash is not None:
+                    rec_oh = str(rec.get("operatorHash") or "")
+                    if not rec_oh or not hmac.compare_digest(rec_oh, op_hash):
+                        continue
                 env = rec.get("envelope")
                 return copy.deepcopy(env) if isinstance(env, dict) else None
         return None
 
-    def get_latest_mission(self, *, operator_id: str | None = None) -> dict[str, Any] | None:
-        """Return the newest redacted mission envelope (optionally scoped to `operator_id`) or None."""
-        op_hash = _operator_hash(operator_id) if operator_id is not None else None
+    def get_latest_mission(
+        self,
+        *,
+        operator_id: str | None = None,
+        operator_hash: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Return the newest redacted mission envelope (optionally scoped to `operator_id`/`operator_hash`) or None."""
+        op_hash = (
+            str(operator_hash).strip()
+            if operator_hash is not None
+            else (_operator_hash(operator_id) if operator_id is not None else None)
+        )
+        if op_hash == "":
+            return None
         with self._lock:
             for rec in reversed(self.records):
                 if rec.get("kind") != "mission":
                     continue
-                if op_hash is not None and rec.get("operatorHash") != op_hash:
-                    continue
+                if op_hash is not None:
+                    rec_oh = str(rec.get("operatorHash") or "")
+                    if not rec_oh or not hmac.compare_digest(rec_oh, op_hash):
+                        continue
                 env = rec.get("envelope")
                 return copy.deepcopy(env) if isinstance(env, dict) else None
         return None
 
-    def list_missions(self, *, operator_id: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
-        """List up to `limit` newest redacted mission envelopes (optionally scoped to `operator_id`)."""
+    def list_missions(
+        self,
+        *,
+        operator_id: str | None = None,
+        operator_hash: str | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """List up to `limit` newest redacted mission envelopes (optionally scoped to `operator_id`/`operator_hash`)."""
         max_items = max(0, int(limit))
         if max_items == 0:
             return []
-        op_hash = _operator_hash(operator_id) if operator_id is not None else None
+        op_hash = (
+            str(operator_hash).strip()
+            if operator_hash is not None
+            else (_operator_hash(operator_id) if operator_id is not None else None)
+        )
+        if op_hash == "":
+            return []
         results: list[dict[str, Any]] = []
         with self._lock:
             for rec in reversed(self.records):
                 if rec.get("kind") != "mission":
                     continue
-                if op_hash is not None and rec.get("operatorHash") != op_hash:
-                    continue
+                if op_hash is not None:
+                    rec_oh = str(rec.get("operatorHash") or "")
+                    if not rec_oh or not hmac.compare_digest(rec_oh, op_hash):
+                        continue
                 env = rec.get("envelope")
                 if isinstance(env, dict):
                     results.append(copy.deepcopy(env))
@@ -232,13 +311,27 @@ class TranscriptStore:
                         break
         return results
 
-    def record_feedback(self, turn_id: str, rating: str, reason: str = "") -> bool:
+    def record_feedback(
+        self,
+        turn_id: str,
+        rating: str,
+        reason: str = "",
+        operator_hash: str | None = None,
+    ) -> bool:
+        owner = str(operator_hash).strip() if operator_hash is not None else None
+        if owner == "":
+            return False
         with self._lock:
             for rec in reversed(self.records):
-                if rec.get("turnId") == turn_id:
-                    rec["feedback"] = {"rating": rating, "reason": redact_text(reason)[:120]}
-                    self._flush()
-                    return True
+                if rec.get("turnId") != turn_id:
+                    continue
+                if owner is not None:
+                    rec_oh = str(rec.get("operatorHash") or "")
+                    if not rec_oh or not hmac.compare_digest(rec_oh, owner):
+                        continue
+                rec["feedback"] = {"rating": rating, "reason": redact_text(reason)[:120]}
+                self._flush()
+                return True
         return False
 
     def prune(self, *, now_ts: float | None = None) -> int:
@@ -260,9 +353,23 @@ class TranscriptStore:
             self.records = capped
             return before - len(self.records)
 
-    def export_jsonl(self) -> str:
+    def export_jsonl(self, operator_hash: str | None = None, *, require_owner: bool = False) -> str:
+        owner = str(operator_hash).strip() if operator_hash is not None else ""
+        if require_owner and not owner:
+            raise ValueError("operator_hash is required when require_owner=True")
+        if operator_hash is not None and not owner:
+            return ""
         with self._lock:
-            return "\n".join(json.dumps(r, separators=(",", ":")) for r in self.records)
+            rows = (
+                [
+                    r
+                    for r in self.records
+                    if r.get("operatorHash") and hmac.compare_digest(str(r.get("operatorHash")), owner)
+                ]
+                if owner
+                else self.records
+            )
+            return "\n".join(json.dumps(r, separators=(",", ":")) for r in rows)
 
     def _flush(self) -> None:
         if not self.path:

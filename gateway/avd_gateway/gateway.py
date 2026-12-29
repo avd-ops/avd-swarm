@@ -156,13 +156,29 @@ class Gateway:
         self.emit(usage_event(run.caller, run.run_id, run.provider, ticket.model, usage, cost))
         return cost
 
-    def failed(self, ticket: Ticket) -> None:
-        """The call failed before a response: nothing is booked."""
+    def failed(self, ticket_or_reservation_id: Ticket | str, *, definitive_refusal: bool = True) -> None:
+        """The call failed before a response: definitive refusals release to 0.0; ambiguous failures hold."""
+        if isinstance(ticket_or_reservation_id, str):
+            reservation_id = ticket_or_reservation_id
+            if definitive_refusal:
+                try:
+                    self.ledger.settle_reservation(reservation_id, 0.0)
+                except SpendRefused:
+                    self.settle_failures += 1
+            else:
+                self.ledger.hold_reservation(reservation_id)
+            return
+        ticket = ticket_or_reservation_id
         if ticket.settled:
             raise SpendRefused("ticket already settled; refusing duplicate release")
-        ticket.run.meter.release(ticket.reservation)
-        ticket.settled = True
-        self._settle(ticket, 0.0)
+        if definitive_refusal:
+            ticket.run.meter.release(ticket.reservation)
+            ticket.settled = True
+            self._settle(ticket, 0.0)
+        else:
+            # Ambiguous failure (timeout / dropped response): leave counter and run meter held.
+            ticket.settled = True
+            self.settle_failures += 1
 
     def _settle(self, ticket: Ticket, actual: float) -> None:
         # The call already happened. If the counter can't be settled it keeps the worst case, which

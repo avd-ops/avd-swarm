@@ -201,7 +201,7 @@
     switchMeaning: "Normal operation. Agents may read and propose plans; approved plans may run.",
     switchReason: "",
     tokenSpendUsd: 1.42,
-    tokenCapUsd: 15.0,
+    tokenCapUsd: 5.0,
     operator: "operator@contoso.com",
     simMode: true,
     missionOverviewEnabled: true,

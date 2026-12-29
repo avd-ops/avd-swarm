@@ -24,9 +24,13 @@ Stdlib only, so the guard's unit tests run it without the spike's dependencies; 
 from __future__ import annotations
 
 import math
+import threading
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Awaitable, Callable
+
+from .ledger import Conflict
 
 API_VERSION = "2024-09-01"
 SCOPE = "https://cognitiveservices.azure.com/.default"
@@ -157,6 +161,14 @@ class Shield:
         if self.mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
 
+    @staticmethod
+    def chunk(text: str, size: int = SEGMENT_CHARS, overlap: int = OVERLAP_CHARS,
+              cap: int = RESULT_CAP_CHARS) -> list[str]:
+        """Returns overlapping <= 1000-char Prompt Shields documents for exact F0 record billing."""
+        if not text:
+            return []
+        return chunk(text, size=size, overlap=overlap, cap=cap)[1]
+
     @property
     def on(self) -> bool:
         return bool(self.endpoint)
@@ -244,6 +256,153 @@ class Shield:
         return {"mode": self.mode if self.on else "off", "conversation": self.conversation, "marked": self.marked,
                 **self.counts, "lastError": self.last_error, "events": list(self.events)}
 
+    async def scan_synthesis_inputs(
+        self,
+        question: str,
+        window: list[str] | None = None,
+        context: dict[str, str] | str | None = None,
+        *,
+        budget: "F0MonthlyBudget",
+        consumer: str = "workbench",
+        max_total_chars: int = 16000,
+    ) -> dict[str, object]:
+        """Scans all synthesis inputs under Prompt Shields 'enforce' mode before synthesis runs.
+
+        Enforces strict typing, rejects payloads > max_total_chars (no silent truncation), checks UTF-16
+        length bounds, bills exact sum(len(Shield.chunk(p)) for p in parts) before calling Azure Content
+        Safety, and fails closed on budget exhaustion, scan error, or detected injection.
+        """
+        if not isinstance(question, str):
+            raise TypeError("question must be a str")
+        if window is not None and (not isinstance(window, list) or not all(isinstance(x, str) for x in window)):
+            raise TypeError("window must be a list[str] or None")
+        if context is not None and not isinstance(context, str) and (
+            not isinstance(context, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in context.items())
+        ):
+            raise TypeError("context must be a dict[str, str], str, or None")
+        if isinstance(max_total_chars, bool) or not isinstance(max_total_chars, int) or max_total_chars <= 0:
+            raise ValueError("max_total_chars must be a positive integer")
+        if self.mode != "enforce" or not self.on:
+            raise ValueError("scan_synthesis_inputs requires mode='enforce' and a non-empty endpoint")
+
+        doc_parts: list[str] = []
+        if window:
+            doc_parts.extend(w for w in window if w)
+        if isinstance(context, str):
+            if context:
+                doc_parts.append(context)
+        elif isinstance(context, dict):
+            for key, value in context.items():
+                doc_parts.append(f"{key}: {value}")
+        all_parts = ([question] if question else []) + doc_parts
+
+        total_chars = sum(len(p) for p in all_parts)
+        if total_chars > max_total_chars:
+            raise ValueError(
+                f"synthesis inputs exceed max_total_chars ({total_chars} > {max_total_chars})"
+            )
+        total_utf16 = sum(utf16_len(p) for p in all_parts)
+        if total_utf16 > max_total_chars * 2:
+            raise ValueError(
+                f"synthesis inputs exceed UTF-16 sanity bound ({total_utf16} > {max_total_chars * 2})"
+            )
+
+        q_docs = Shield.chunk(question) if question else []
+        d_docs: list[str] = []
+        for part in doc_parts:
+            d_docs.extend(Shield.chunk(part))
+        total_records = len(q_docs) + len(d_docs)
+
+        try:
+            budget_state = budget.consume(consumer, total_records)
+        except ShieldBudgetExhausted as exc:
+            self.mark("unscanned")
+            return {
+                "allowed": False,
+                "fallbackStage": 1,
+                "reason": f"f0-budget-exhausted: {exc}",
+                "recordsBilled": 0,
+            }
+
+        evidence_id = uuid.uuid4().hex[:12]
+        chunks_scanned = 0
+        try:
+            if len(q_docs) == 1:
+                resp = await self._call(request_body(user_prompt=q_docs[0]))
+                self.counts["scannedRecords"] += 1
+                chunks_scanned += 1
+                if prompt_hit(resp):
+                    self.counts["promptHits"] += 1
+                    self.mark("flagged")
+                    self.events.append(
+                        self._event("injection.suspected", "synthesis", "(question)", count=1, evidence=evidence_id)
+                    )
+                    return {
+                        "allowed": False,
+                        "fallbackStage": 1,
+                        "reason": "injection-detected-synthesis-input",
+                        "recordsBilled": total_records,
+                        "chunksScanned": chunks_scanned,
+                        "budget": budget_state,
+                    }
+            elif len(q_docs) > 1:
+                for batch in batches(q_docs):
+                    hits = document_hits(await self._call(request_body(documents=batch)), len(batch))
+                    self.counts["scannedRecords"] += len(batch)
+                    chunks_scanned += len(batch)
+                    if any(hits):
+                        self.counts["promptHits"] += sum(hits)
+                        self.mark("flagged")
+                        self.events.append(
+                            self._event("injection.suspected", "synthesis", "(question)", count=sum(hits), evidence=evidence_id)
+                        )
+                        return {
+                            "allowed": False,
+                            "fallbackStage": 1,
+                            "reason": "injection-detected-synthesis-input",
+                            "recordsBilled": total_records,
+                            "chunksScanned": chunks_scanned,
+                            "budget": budget_state,
+                        }
+
+            for batch in batches(d_docs):
+                hits = document_hits(await self._call(request_body(documents=batch)), len(batch))
+                self.counts["scannedRecords"] += len(batch)
+                chunks_scanned += len(batch)
+                if any(hits):
+                    found = sum(hits)
+                    self.counts["shieldHits"] += found
+                    self.mark("flagged")
+                    self.events.append(
+                        self._event("injection.suspected", "synthesis", "(context)", count=found, evidence=evidence_id)
+                    )
+                    return {
+                        "allowed": False,
+                        "fallbackStage": 1,
+                        "reason": "injection-detected-synthesis-input",
+                        "recordsBilled": total_records,
+                        "chunksScanned": chunks_scanned,
+                        "budget": budget_state,
+                    }
+        except Exception as exc:
+            self.failed(exc)
+            self.mark("unscanned")
+            return {
+                "allowed": False,
+                "fallbackStage": 1,
+                "reason": f"shield-error-fail-closed: {type(exc).__name__}",
+                "recordsBilled": total_records,
+                "chunksScanned": chunks_scanned,
+                "budget": budget_state,
+            }
+
+        return {
+            "allowed": True,
+            "recordsBilled": total_records,
+            "chunksScanned": chunks_scanned,
+            "budget": budget_state,
+        }
+
 
 class ShieldBudgetExhausted(Exception):
     """Raised when Content Safety F0 monthly or reserved sub-budget would be exceeded."""
@@ -252,39 +411,140 @@ class ShieldBudgetExhausted(Exception):
 class F0MonthlyBudget:
     """Tracks shared monthly Content Safety F0 quota while reserving capacity for secops-triage."""
 
-    def __init__(self, *, monthly_limit: int = 5000, secops_reserved: int = 1500) -> None:
+    def __init__(
+        self,
+        *,
+        monthly_limit: int = 5000,
+        secops_reserved: int = 1500,
+        store: object | None = None,
+        month: str | None = None,
+        retries: int = 5,
+    ) -> None:
         if monthly_limit <= 0 or secops_reserved < 0 or secops_reserved >= monthly_limit:
             raise ValueError("Invalid F0MonthlyBudget bounds")
         self.monthly_limit = int(monthly_limit)
         self.secops_reserved = int(secops_reserved)
         self.workbench_cap = self.monthly_limit - self.secops_reserved
+        self.store = store
+        self.partition = month or datetime.now(timezone.utc).strftime("%Y-%m")
+        self._retries = max(1, int(retries))
+        self._lock = threading.Lock()
         self.used_by_consumer: dict[str, int] = {"workbench": 0, "secops-triage": 0}
 
     @property
     def total_used(self) -> int:
         return sum(self.used_by_consumer.values())
 
+    def _result(self, total_used: int, workbench_used: int) -> dict[str, int]:
+        return {
+            "totalUsed": total_used,
+            "workbenchUsed": workbench_used,
+            "workbenchRemaining": max(0, self.workbench_cap - workbench_used),
+            "secopsReserved": self.secops_reserved,
+            "monthlyRemaining": max(0, self.monthly_limit - total_used),
+        }
+
+    def _check_caps(self, consumer: str, count: int, total_used: int, consumer_used: int) -> None:
+        if total_used + count > self.monthly_limit:
+            raise ShieldBudgetExhausted(
+                f"F0 monthly limit exceeded ({total_used + count} > {self.monthly_limit})"
+            )
+        if consumer == "workbench" and consumer_used + count > self.workbench_cap:
+            raise ShieldBudgetExhausted(
+                f"Workbench F0 sub-budget exhausted ({consumer_used + count} > {self.workbench_cap}); "
+                f"{self.secops_reserved} reserved for secops-triage"
+            )
+
+    def _consume_counter_store(self, consumer: str, other: str, count: int) -> dict[str, int]:
+        consumer_key = f"f0-{consumer}"
+        other_key = f"f0-{other}"
+        total_key = "f0-total"
+        for _ in range(self._retries):
+            try:
+                cur = self.store.read(self.partition, [consumer_key, other_key, total_key])  # type: ignore[union-attr]
+            except Exception as exc:
+                raise ShieldBudgetExhausted(f"F0 budget store unreadable: {type(exc).__name__}") from exc
+            consumer_used = int(round(cur[consumer_key][0]))
+            other_used = int(round(cur[other_key][0]))
+            total_used = int(round(cur[total_key][0]))
+            effective_total = max(total_used, consumer_used + other_used)
+            self._check_caps(consumer, count, effective_total, consumer_used)
+            new_consumer = consumer_used + count
+            new_total = effective_total + count
+            rows = {
+                consumer_key: (float(new_consumer), cur[consumer_key][1]),
+                total_key: (float(new_total), cur[total_key][1]),
+            }
+            try:
+                self.store.write(self.partition, rows)  # type: ignore[union-attr]
+            except Conflict:
+                continue
+            except Exception as exc:
+                raise ShieldBudgetExhausted(f"F0 budget store unwritable: {type(exc).__name__}") from exc
+            self.used_by_consumer[consumer] = new_consumer
+            self.used_by_consumer[other] = other_used
+            wb_used = new_consumer if consumer == "workbench" else other_used
+            return self._result(new_total, wb_used)
+        raise ShieldBudgetExhausted(f"F0 budget store busy after {self._retries} tries")
+
+    def _consume_entity_store(self, consumer: str, other: str, count: int) -> dict[str, int]:
+        consumer_key = f"f0-{consumer}"
+        other_key = f"f0-{other}"
+        total_key = "f0-total"
+        for _ in range(self._retries):
+            try:
+                c_ent, c_etag = self.store.get(self.partition, consumer_key)  # type: ignore[union-attr]
+                o_ent, _ = self.store.get(self.partition, other_key)  # type: ignore[union-attr]
+                t_ent, t_etag = self.store.get(self.partition, total_key)  # type: ignore[union-attr]
+            except Exception as exc:
+                raise ShieldBudgetExhausted(f"F0 budget store unreadable: {type(exc).__name__}") from exc
+
+            def _val(ent: dict | None) -> int:
+                if not ent:
+                    return 0
+                raw = ent.get("records", ent.get("usd", 0))
+                return int(round(float(raw)))
+
+            consumer_used = _val(c_ent)
+            other_used = _val(o_ent)
+            total_used = _val(t_ent)
+            effective_total = max(total_used, consumer_used + other_used)
+            self._check_caps(consumer, count, effective_total, consumer_used)
+            new_consumer = consumer_used + count
+            new_total = effective_total + count
+            ops = [
+                ("create" if c_etag is None else "update", consumer_key, {"records": new_consumer}, c_etag),
+                ("create" if t_etag is None else "update", total_key, {"records": new_total}, t_etag),
+            ]
+            try:
+                self.store.batch(self.partition, ops)  # type: ignore[union-attr]
+            except Conflict:
+                continue
+            except Exception as exc:
+                raise ShieldBudgetExhausted(f"F0 budget store unwritable: {type(exc).__name__}") from exc
+            self.used_by_consumer[consumer] = new_consumer
+            self.used_by_consumer[other] = other_used
+            wb_used = new_consumer if consumer == "workbench" else other_used
+            return self._result(new_total, wb_used)
+        raise ShieldBudgetExhausted(f"F0 budget store busy after {self._retries} tries")
+
     def consume(self, consumer: str, record_count: int) -> dict[str, int]:
         if consumer not in ("workbench", "secops-triage"):
             raise ValueError(f"Unknown F0 consumer: {consumer!r}")
-        count = max(0, int(record_count))
-        if self.total_used + count > self.monthly_limit:
-            raise ShieldBudgetExhausted(
-                f"F0 monthly limit exceeded ({self.total_used + count} > {self.monthly_limit})"
-            )
-        if consumer == "workbench" and self.used_by_consumer["workbench"] + count > self.workbench_cap:
-            raise ShieldBudgetExhausted(
-                f"Workbench F0 sub-budget exhausted ({self.used_by_consumer['workbench'] + count} > {self.workbench_cap}); "
-                f"{self.secops_reserved} reserved for secops-triage"
-            )
-        self.used_by_consumer[consumer] += count
-        return {
-            "totalUsed": self.total_used,
-            "workbenchUsed": self.used_by_consumer["workbench"],
-            "workbenchRemaining": max(0, self.workbench_cap - self.used_by_consumer["workbench"]),
-            "secopsReserved": self.secops_reserved,
-            "monthlyRemaining": max(0, self.monthly_limit - self.total_used),
-        }
+        if isinstance(record_count, bool) or not isinstance(record_count, int) or record_count < 0:
+            raise ValueError("record_count must be a non-negative integer")
+        count = record_count
+        other = "secops-triage" if consumer == "workbench" else "workbench"
+        if self.store is not None:
+            if hasattr(self.store, "read") and hasattr(self.store, "write"):
+                return self._consume_counter_store(consumer, other, count)
+            if hasattr(self.store, "get") and hasattr(self.store, "batch"):
+                return self._consume_entity_store(consumer, other, count)
+            raise ShieldBudgetExhausted("F0 budget store does not implement CounterStore or EntityStore")
+        with self._lock:
+            self._check_caps(consumer, count, self.total_used, self.used_by_consumer[consumer])
+            self.used_by_consumer[consumer] += count
+            return self._result(self.total_used, self.used_by_consumer["workbench"])
 
 
 def chunk_for_shield(text: str, *, max_chunk_chars: int = 4000) -> list[str]:
@@ -307,7 +567,7 @@ def rescan_specialist_payload(
     if mode != "enforce":
         return {"allowed": False, "fallbackStage": 1, "reason": "prompt-shields-must-be-enforce"}
     chunks = chunk_for_shield(payload_text, max_chunk_chars=4000)
-    total_records = sum(max(1, math.ceil(len(c) / RECORD_CHARS)) for c in chunks)
+    total_records = sum(len(Shield.chunk(c)) for c in chunks)
     try:
         budget_state = budget.consume(consumer, total_records)
     except ShieldBudgetExhausted as exc:
@@ -322,6 +582,7 @@ def rescan_specialist_payload(
                 "fallbackStage": 1,
                 "reason": f"shield-error-fail-closed: {type(exc).__name__}",
                 "chunkIndex": idx,
+                "recordsBilled": total_records,
             }
         if flagged:
             return {
@@ -329,6 +590,13 @@ def rescan_specialist_payload(
                 "fallbackStage": 1,
                 "reason": "injection-detected-mid-fanout",
                 "chunkIndex": idx,
+                "recordsBilled": total_records,
                 "budget": budget_state,
             }
-    return {"allowed": True, "chunksScanned": len(chunks), "recordsConsumed": total_records, "budget": budget_state}
+    return {
+        "allowed": True,
+        "chunksScanned": len(chunks),
+        "recordsConsumed": total_records,
+        "recordsBilled": total_records,
+        "budget": budget_state,
+    }

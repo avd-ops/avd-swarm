@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
 import urllib.error
 import urllib.request
 import zipfile
@@ -420,7 +421,8 @@ class AssessStatusServerParityTests(unittest.TestCase):
                 json.dumps(
                     {
                         "claims": [
-                            {"typ": "oid", "val": "op-assess-1"},
+                            {"typ": "tid", "val": str(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/tid"))},
+                            {"typ": "oid", "val": str(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/op-assess-1"))},
                             {"typ": "preferred_username", "val": "operator@contoso.com"},
                             {"typ": "exp", "val": str(int(time.time()) + 1800)},
                         ]

@@ -20,6 +20,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import uuid
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -186,7 +187,7 @@ class StaticShellAndBudgetTests(unittest.TestCase):
         app_js = (ROOT / "buddy/app/app.js").read_text(encoding="utf-8")
         self.assertIn("Review and approve in GitHub", app_js)
         self.assertIn('target = "_blank"', app_js)
-        self.assertIn('rel = "noopener noreferrer"', app_js)
+        self.assertIn('rel = "noopener noreferrer nofollow"', app_js)
 
     def test_optional_voice_chat_controls_and_default_off(self) -> None:
         html_text = (ROOT / "buddy/app/index.html").read_text(encoding="utf-8")
@@ -375,7 +376,8 @@ class ServerAndIntegrationTests(unittest.TestCase):
             "auth_typ": "aad",
             "claims": [
                 {"typ": "preferred_username", "val": "alice@contoso.com"},
-                {"typ": "oid", "val": "operator-claim-1"},
+                {"typ": "tid", "val": str(uuid.uuid4())},
+                {"typ": "oid", "val": str(uuid.uuid4())},
                 {"typ": "exp", "val": str(int(time.time()) + 1800)},
             ],
         }
@@ -423,7 +425,7 @@ class LiveAgentApiRelayTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.agent_jobs: dict[str, dict] = {}
-        self.agent_meter = {"spentUsd": 3.75, "capUsd": 15.0, "stopped": False}
+        self.agent_meter = {"spentUsd": 3.75, "capUsd": 5.0, "stopped": False}
         self.last_auth_header = ""
         self.last_operator_oid = ""
         self.stop_reasons: list[str] = []
@@ -460,7 +462,7 @@ class LiveAgentApiRelayTests(unittest.TestCase):
                 body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
                 test_case.last_auth_header = self.headers.get("Authorization", "")
                 test_case.last_operator_oid = self.headers.get("X-Avd-Operator-Oid", "")
-                if self.path == "/ask":
+                if self.path in ("/ask", "/synthesize"):
                     job_id = "job-live-01"
                     test_case.agent_jobs[job_id] = {
                         "status": "running",
@@ -485,6 +487,7 @@ class LiveAgentApiRelayTests(unittest.TestCase):
             sim_mode=False,
             agent_api_url=f"http://127.0.0.1:{agent_port}",
             token_provider=lambda: "mock-msi-token",
+            internal_signing_key="test-internal-signing-key-" + "x" * 32,
         )
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), buddy_server.make_handler(self.state))
         self.base_url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
@@ -617,6 +620,7 @@ class LiveAgentApiRelayTests(unittest.TestCase):
         spend_turn_id = "turn-spend-test"
         self.state.turns[spend_turn_id] = {
             "id": spend_turn_id,
+            "operatorHash": self.state.operator_hash_for({"oid": "sim-operator", "name": "operator@contoso.com"}),
             "jobId": "job-spend-fail",
             "operatorText": "Idle hosts?",
             "humor": "light",
@@ -833,6 +837,7 @@ class Tier2PostureGuardTests(unittest.TestCase):
             sim_mode=False,
             agent_api_url=f"http://127.0.0.1:{agent_port}",
             token_provider=lambda: "mock-tier2-token",
+            internal_signing_key="test-tier2-signing-key-" + "y" * 32,
         )
         buddy_httpd = ThreadingHTTPServer(("127.0.0.1", 0), buddy_server.make_handler(state))
         buddy_thread = threading.Thread(target=buddy_httpd.serve_forever, daemon=True)

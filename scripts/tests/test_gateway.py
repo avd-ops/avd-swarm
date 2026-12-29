@@ -17,8 +17,9 @@ from avd_gateway.prices import PriceBook, SpendRefused  # noqa: E402
 
 PRICES = ROOT / "governance/model-prices.yml"
 CONFIG = ROOT / "governance/gateway.yml"
-BOOK = PriceBook.load(PRICES)
 NOON = datetime(2026, 10, 21, 12, tzinfo=timezone.utc)
+PRICE_DATE = datetime(2026, 12, 29, tzinfo=timezone.utc).date()
+BOOK = PriceBook.load(PRICES, clock=lambda: PRICE_DATE)
 
 
 def config(daily=5.0, monthly=50.0, per_run=1.0, callers=None):
