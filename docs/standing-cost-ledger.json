@@ -365,5 +365,93 @@
       ],
       "failClosedNote": "Budgets deploy only when budgetAlertEmail or budgetActionGroupIds is non-empty; owner must provision out-of-band auto-halt action groups before unattended hosted operation."
     }
+  },
+  "phaseBPricingDate": "2026-12-28",
+  "phaseBActiveScenarios": {
+    "description": "Active Mode B cost scenarios for ADR 0075 Phase B (missions Blob persistence, VNet/Service Endpoint vs opt-in Private Endpoint networking, 4-app wake-up accounting, and Prompt Shields F0 monthly burn). Keeps standing idle items[*].monthlyRecurringUsd == 0.0 and existing pricingDate values intact.",
+    "pricingDate": "2026-12-28",
+    "missionsBlobHotLrs": {
+      "pricingSource": "azure-mcp/pricing_get",
+      "regions": [
+        "eastus2",
+        "centralus"
+      ],
+      "capacityPerGbMonthUsd": 0.0184,
+      "globalCapMiB": 512,
+      "globalCapGb": 0.5,
+      "maxCapacityMonthlyUsd": 0.0092,
+      "retentionDays": 90,
+      "transactions": {
+        "writePer10kUsd": 0.05,
+        "readPer10kUsd": 0.004,
+        "listPer10kUsd": 0.05,
+        "allOtherPer10kUsd": 0.004
+      },
+      "note": "Capacity ($0.0184/GB-mo Hot LRS, tier 0) is tracked separately from transaction meters. 512 MiB global cap bounds worst-case Blob capacity at $0.0092/mo; 90-day lifecycle policy and read-time expiry prune old mission blobs."
+    },
+    "tableStorageStandardLrs": {
+      "pricingSource": "azure-mcp/pricing_get",
+      "regions": [
+        "eastus2",
+        "centralus"
+      ],
+      "capacityPerGbMonthUsd": 0.045,
+      "operationsPer10kUsd": 0.00036,
+      "ttlPurgeNote": "purge_expired_table_rows bounds jobs, nonces, and reservations table growth; compact <= 48 KiB recent trace windows keep rows under Azure Table's 64 KiB property limit."
+    },
+    "storageNetworking": {
+      "defaultMode": "service-endpoint",
+      "serviceEndpointDefault": {
+        "monthlyRecurringUsd": 0.0,
+        "vnetAddressSpace": "10.200.0.0/24",
+        "acaSubnetPrefix": "10.200.0.0/27",
+        "note": "The Microsoft.Storage Service Endpoint meter itself is $0.00/mo, using a VNet-delegated /27 ACA subnet with networkAcls.defaultAction='Deny', bypass='None', and allowSharedKeyAccess=false. However, binding a Workload Profiles ACA environment to a custom VNet (vnetConfiguration) creates a managed ME_* resource group billed for Standard Static Public IP(s) and a Standard Load Balancer (see customVnetManagedResources). Verify Microsoft.Storage Service Endpoint routing on the Microsoft.App/environments-delegated subnet during the live lab validation run."
+      },
+      "customVnetManagedResources": {
+        "pricingSource": "azure-mcp/pricing_get",
+        "region": "eastus2",
+        "managedResourceGroupPrefix": "ME_",
+        "standardStaticPublicIpHourlyUsd": 0.005,
+        "egressPublicIpMonthlyUsd": 3.65,
+        "ingressPublicIpIfExternalMonthlyUsd": 3.65,
+        "loadBalancerIncluded": true,
+        "note": "Per Microsoft Learn (azure/container-apps/custom-virtual-networks#managed-resources), custom-VNet Workload Profiles environments bill 1 Standard Static Public IP for egress ($0.005/hr, $3.65/mo), plus 1 for ingress when external ($3.65/mo), plus 1 Standard Load Balancer and processed data (ingress/egress GB). Keep standing idle templates (templates/buddy/main.bicep, templates/mcp-server/main.bicep) free of custom vnetConfiguration."
+      },
+      "privateEndpointOptIn": {
+        "pricingSource": "azure-mcp/pricing_get",
+        "privateEndpointCount": 2,
+        "privateEndpointHourlyUsd": 0.01,
+        "hoursPerMonth": 730,
+        "privateEndpointsMonthlyUsd": 14.6,
+        "privateDnsZoneCount": 2,
+        "privateDnsZoneMonthlyUsd": 0.5,
+        "privateDnsZonesMonthlyUsd": 1.0,
+        "fixedMonthlyTotalUsd": 15.6,
+        "dataProcessedIngressPerGbUsd": 0.01,
+        "dataProcessedEgressPerGbUsd": 0.01,
+        "privateDnsQueriesPer1mUsd": 0.4,
+        "note": "Opt-in storageNetworkMode='private-endpoint' disables publicNetworkAccess and deploys blob + table Standard Private Endpoints (Global $0.01/hr each) plus 2 Azure DNS Private Zones ($0.50/zone/mo first 25 zones), totaling $15.60/mo fixed before per-GB data processing ($0.01/GB ingress/egress) and DNS queries ($0.40/1M)."
+      }
+    },
+    "combinedAcaFreeGrant": {
+      "apps": [
+        "ca-avdswarm-buddy",
+        "ca-avdswarm-mcp",
+        "ca-avdswarm-mcp-spike",
+        "ca-avdswarm-agents"
+      ],
+      "reconciledWith": "groupBActiveScenarios.companionContainerApps",
+      "agentsWakeActiveCostUsd": 0.0045,
+      "postGrantWakeupNote": "4-app wake-up accounting: MCP mission reads wake ca-avdswarm-agents (0.5 vCPU / 1 GiB) alongside buddy (0.25 vCPU / 0.5 GiB), ca-avdswarm-mcp (0.5 vCPU / 1 GiB), and ca-avdswarm-mcp-spike (0.5 vCPU / 1 GiB). Shared subscription free grant (180,000 vCPU-s, 360,000 GiB-s) is consumed across all 4 apps; post-grant 300s active-rate wake cost per agents wake is $0.0045 (0.5*300*0.000024 + 1.0*300*0.000003)."
+    },
+    "promptShieldsF0MonthlyBurn": {
+      "sku": "F0",
+      "monthlyRecordLimit": 5000,
+      "secopsReservedRecords": 1500,
+      "workbenchAvailableRecords": 3500,
+      "rpsCeiling": 5,
+      "overageUsd": 0.0,
+      "note": "Content Safety F0 enforces 3,500 workbench text records/month after reserving 1,500 records/month for SecOps triage, paced at 5 RPS with zero overage."
+    }
   }
 }

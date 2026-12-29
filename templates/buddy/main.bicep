@@ -67,6 +67,10 @@ param budgetStartDate string = utcNow('yyyy-MM-01')
 @allowed(['0', '1'])
 param enableLearnSearch string = '0'
 
+@description('Enable concurrent 3-specialist fan-out proxy to agent_api POST /fanout (default off: 0).')
+@allowed(['0', '1'])
+param workbenchFanout string = '0'
+
 @description('Short unique suffix for resource names.')
 param suffix string = take(uniqueString(resourceGroup().id), 6)
 
@@ -123,6 +127,7 @@ resource buddyApp 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'BUDDY_REQUIRE_EASY_AUTH', value: 'true' }
             { name: 'BUDDY_ENFORCE_CSRF', value: 'true' }
             { name: 'AVD_LEARN_SEARCH', value: enableLearnSearch }
+            { name: 'AVD_WORKBENCH_FANOUT', value: workbenchFanout }
             { name: 'BUDDY_SIM_MODE', value: simMode }
             { name: 'AGENT_API_URL', value: agentApiInternalUrl }
             { name: 'BUDDY_UAMI_CLIENT_ID', value: buddyIdentity.properties.clientId }
@@ -236,21 +241,23 @@ resource assistantBudget 'Microsoft.Consumption/budgets@2023-11-01' = if (hasBud
     }
     notifications: {
       forecasted80: {
-        enabled: !empty(budgetAlertEmail)
+        enabled: true
         operator: 'GreaterThan'
         threshold: 80
         contactEmails: empty(budgetAlertEmail) ? [] : [
           budgetAlertEmail
         ]
+        contactGroups: budgetActionGroupIds
         thresholdType: 'Forecasted'
       }
       actual80: {
-        enabled: !empty(budgetAlertEmail)
+        enabled: true
         operator: 'GreaterThan'
         threshold: 80
         contactEmails: empty(budgetAlertEmail) ? [] : [
           budgetAlertEmail
         ]
+        contactGroups: budgetActionGroupIds
         thresholdType: 'Actual'
       }
       actual100: {

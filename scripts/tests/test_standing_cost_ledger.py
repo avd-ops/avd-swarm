@@ -264,6 +264,51 @@ class StandingCostLedgerTests(unittest.TestCase):
         self.assertEqual(budgets["buddyMonthlyBudgetUsd"], 1)
         self.assertEqual(budgets["mcpMonthlyBudgetUsd"], 1)
 
+    def test_phase_b_active_scenarios_blob_networking_and_f0(self) -> None:
+        self.assertEqual(self.ledger["phaseBPricingDate"], "2026-12-28")
+        pb = self.ledger["phaseBActiveScenarios"]
+        self.assertEqual(pb["pricingDate"], "2026-12-28")
+
+        blob = pb["missionsBlobHotLrs"]
+        self.assertEqual(blob["pricingSource"], "azure-mcp/pricing_get")
+        self.assertAlmostEqual(blob["capacityPerGbMonthUsd"], 0.0184, places=6)
+        self.assertEqual(blob["globalCapMiB"], 512)
+        self.assertAlmostEqual(
+            blob["maxCapacityMonthlyUsd"],
+            round(blob["globalCapGb"] * blob["capacityPerGbMonthUsd"], 4),
+            places=6,
+        )
+        self.assertEqual(blob["retentionDays"], 90)
+        self.assertAlmostEqual(blob["transactions"]["writePer10kUsd"], 0.05, places=6)
+        self.assertAlmostEqual(blob["transactions"]["readPer10kUsd"], 0.004, places=6)
+        self.assertAlmostEqual(blob["transactions"]["listPer10kUsd"], 0.05, places=6)
+
+        net = pb["storageNetworking"]
+        self.assertEqual(net["defaultMode"], "service-endpoint")
+        self.assertEqual(net["serviceEndpointDefault"]["monthlyRecurringUsd"], 0.0)
+        pe = net["privateEndpointOptIn"]
+        self.assertEqual(pe["privateEndpointCount"], 2)
+        self.assertEqual(pe["privateDnsZoneCount"], 2)
+        exp_pe_mo = round(pe["privateEndpointCount"] * pe["privateEndpointHourlyUsd"] * pe["hoursPerMonth"], 2)
+        exp_dns_mo = round(pe["privateDnsZoneCount"] * pe["privateDnsZoneMonthlyUsd"], 2)
+        self.assertAlmostEqual(pe["privateEndpointsMonthlyUsd"], exp_pe_mo, places=2)
+        self.assertAlmostEqual(pe["privateDnsZonesMonthlyUsd"], exp_dns_mo, places=2)
+        self.assertAlmostEqual(pe["fixedMonthlyTotalUsd"], round(exp_pe_mo + exp_dns_mo, 2), places=2)
+
+        aca = pb["combinedAcaFreeGrant"]
+        self.assertEqual(len(aca["apps"]), 4)
+        self.assertIn("ca-avdswarm-agents", aca["apps"])
+        rates = self.ledger["unitRates"]
+        exp_wake = round(0.5 * 300 * rates["standardVcpuActivePerSec"] + 1.0 * 300 * rates["standardMemoryActivePerGibSec"], 6)
+        self.assertAlmostEqual(aca["agentsWakeActiveCostUsd"], exp_wake, places=6)
+
+        f0 = pb["promptShieldsF0MonthlyBurn"]
+        self.assertEqual(f0["monthlyRecordLimit"], 5000)
+        self.assertEqual(f0["secopsReservedRecords"], 1500)
+        self.assertEqual(f0["workbenchAvailableRecords"], 3500)
+        self.assertEqual(f0["rpsCeiling"], 5)
+        self.assertEqual(f0["overageUsd"], 0.0)
+
     def test_encoding_and_public_safety_isolation(self) -> None:
         allowed_ids = {
             line.split()[0].lower()

@@ -114,7 +114,25 @@ if ($Provider -in @('Anthropic', 'AzureOpenAI')) {
 }
 
 Write-SpikeStep 'Checking what is left'
-if (Invoke-SpikeAz -Step 'check-rg' -AllowNotFound -Arguments @('group', 'show', '-n', $SpikeResourceGroup)) { $leftovers.Add("resource group $SpikeResourceGroup") }
+if (Invoke-SpikeAz -Step 'check-rg' -AllowNotFound -Arguments @('group', 'show', '-n', $SpikeResourceGroup)) {
+    $leftovers.Add("resource group $SpikeResourceGroup")
+    # Detect stuck ACA serviceAssociationLinks blocking subnet/VNet/RG deletion.
+    $vnets = @(Invoke-SpikeAz -Step 'check-vnets' -AllowNotFound -Arguments @('network', 'vnet', 'list', '-g', $SpikeResourceGroup, '--query', '[].name'))
+    foreach ($vnetName in @($vnets | Where-Object { $_ })) {
+        $sals = @(Invoke-SpikeAz -Step 'check-sal' -AllowNotFound -Arguments @('network', 'vnet', 'subnet', 'show', '-g', $SpikeResourceGroup, '--vnet-name', $vnetName, '-n', 'snet-aca', '--query', 'serviceAssociationLinks[].{name:name, link:link}'))
+        foreach ($sal in @($sals | Where-Object { $_ })) {
+            $leftovers.Add("stuck serviceAssociationLinks $($sal.name) on $vnetName/snet-aca")
+        }
+    }
+    $pes = @(Invoke-SpikeAz -Step 'check-private-endpoints' -AllowNotFound -Arguments @('network', 'private-endpoint', 'list', '-g', $SpikeResourceGroup, '--query', '[].name'))
+    foreach ($peName in @($pes | Where-Object { $_ })) {
+        $leftovers.Add("private endpoint $peName")
+    }
+    $dnsZones = @(Invoke-SpikeAz -Step 'check-private-dns-zones' -AllowNotFound -Arguments @('network', 'private-dns', 'zone', 'list', '-g', $SpikeResourceGroup, '--query', '[].name'))
+    foreach ($zoneName in @($dnsZones | Where-Object { $_ })) {
+        $leftovers.Add("private DNS zone $zoneName")
+    }
+}
 $exemption = Invoke-SpikeAz -Step 'check-exemption' -AllowNotFound -Arguments @('rest', '--method', 'get', '--url',
     "https://management.azure.com$rgId/providers/Microsoft.Authorization/policyExemptions/avdswarm-spike-$($RunId)?api-version=2022-07-01-preview")
 if ($exemption) { $leftovers.Add("policy exemption avdswarm-spike-$RunId") }

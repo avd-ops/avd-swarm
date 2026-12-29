@@ -36,6 +36,16 @@ param corsAllowedOrigins array = []
 @allowed(['run', 'halt-actions', 'halt-agents', 'halt-all'])
 param switchPosition string = 'run'
 
+@description('Optional internal HTTPS URL of agent_api inside the Container Apps environment for Mode B mission reads (must start with https://).')
+param agentApiInternalUrl string = ''
+
+@description('Optional client ID of the MCP / agent_api Entra app registration (UAMI token target api://<mcpAppId>).')
+param mcpAppId string = ''
+
+@description('Optional dedicated internal HMAC signing key shared with agent_api via direct ACA secretRef (read-only mission routes only; never hardcoded, never Key Vault).')
+@secure()
+param internalSigningKey string = ''
+
 @description('Monthly Azure resource group budget alert in USD (default $1).')
 param monthlyBudgetUsd int = 1
 
@@ -52,6 +62,8 @@ param budgetStartDate string = utcNow('yyyy-MM-01')
 param suffix string = take(uniqueString(resourceGroup().id), 6)
 
 var openIdIssuer = '${environment().authentication.loginEndpoint}${tenantId}/v2.0'
+var wireAgentApi = !empty(agentApiInternalUrl) && startsWith(agentApiInternalUrl, 'https://')
+var wireSigningKey = wireAgentApi && !empty(internalSigningKey)
 var hasBudgetNotification = !empty(budgetAlertEmail) || !empty(budgetActionGroupIds)
 
 // Zero Azure RBAC write roles and zero Plan Store write permissions.
@@ -73,6 +85,12 @@ resource mcpApp 'Microsoft.App/containerApps@2024-03-01' = {
     managedEnvironmentId: managedEnvironmentId
     configuration: {
       activeRevisionsMode: 'Single'
+      secrets: wireSigningKey ? [
+        {
+          name: 'mcp-internal-signing-key'
+          value: internalSigningKey
+        }
+      ] : []
       ingress: {
         external: true
         targetPort: 8080
@@ -111,7 +129,7 @@ resource mcpApp 'Microsoft.App/containerApps@2024-03-01' = {
             cpu: json('0.5')
             memory: '1Gi'
           }
-          env: [
+          env: concat([
             { name: 'PORT', value: '8080' }
             { name: 'MCP_EGRESS_MODE', value: 'redacted' }
             { name: 'SWARM_MCP_AUD', value: 'api://${swarmMcpAppId}' }
@@ -126,7 +144,14 @@ resource mcpApp 'Microsoft.App/containerApps@2024-03-01' = {
             // platform Log Analytics billing unless the Consumption managed environment sets
             // appLogsConfiguration.destination == 'none' (--logs-destination none).
             { name: 'APPINSIGHTS_DISABLED', value: 'true' }
-          ]
+          ], wireAgentApi ? [
+            { name: 'AVD_HOSTED', value: '1' }
+            { name: 'AGENT_API_URL', value: agentApiInternalUrl }
+            { name: 'MCP_APP_ID', value: mcpAppId }
+            { name: 'UAMI_CLIENT_ID', value: mcpIdentity.properties.clientId }
+          ] : [], wireSigningKey ? [
+            { name: 'AVD_MCP_INTERNAL_SIGNING_KEY', secretRef: 'mcp-internal-signing-key' }
+          ] : [])
           probes: [
             {
               type: 'Liveness'
@@ -219,21 +244,23 @@ resource mcpBudget 'Microsoft.Consumption/budgets@2023-11-01' = if (hasBudgetNot
     }
     notifications: {
       forecasted80: {
-        enabled: !empty(budgetAlertEmail)
+        enabled: true
         operator: 'GreaterThan'
         threshold: 80
         contactEmails: empty(budgetAlertEmail) ? [] : [
           budgetAlertEmail
         ]
+        contactGroups: budgetActionGroupIds
         thresholdType: 'Forecasted'
       }
       actual80: {
-        enabled: !empty(budgetAlertEmail)
+        enabled: true
         operator: 'GreaterThan'
         threshold: 80
         contactEmails: empty(budgetAlertEmail) ? [] : [
           budgetAlertEmail
         ]
+        contactGroups: budgetActionGroupIds
         thresholdType: 'Actual'
       }
       actual100: {

@@ -26,8 +26,9 @@ param provider string = 'azure-openai'
 @description('Default Azure OpenAI / model deployment name passed to agent_api.')
 param agentModel string = 'gpt-4.1-nano'
 
-@description('Expose ca-avdswarm-agents ingress externally. Keep false so agents are reachable only over internal Container Apps environment ingress.')
-param agentsExternalIngress bool = false
+@description('Storage networking mode for stateStorage. service-endpoint (default, $0/mo) uses a VNet-delegated ACA subnet with Microsoft.Storage Service Endpoint and defaultAction Deny; private-endpoint opts into publicNetworkAccess Disabled with blob/table Private Endpoints and Private DNS Zones.')
+@allowed(['service-endpoint', 'private-endpoint'])
+param storageNetworkMode string = 'service-endpoint'
 
 @description('Expose the spike Azure MCP Server ingress externally. Keep false so MCP is reachable only over internal Container Apps environment ingress.')
 param mcpExternalIngress bool = false
@@ -46,6 +47,7 @@ var desktopVirtualizationReaderRoleId = '49a72310-ab8d-41df-bbb0-79b649203868'
 var cognitiveServicesUserRoleId = 'a97b65f3-24c7-4388-baec-2e87135dc908'
 var cognitiveServicesOpenAiUserRoleId = '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
 var storageTableDataContributorRoleId = '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
+var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 var readerRoleId = 'acdd72a7-3385-48ef-bd42-f606fba81ae7'
 var stateTableNames = [
   'ledger'
@@ -101,11 +103,68 @@ resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = if (enable
 @description('Client ID of the MCP server\'s Entra app (Start-Spike.ps1 registers it).')
 param mcpAppId string
 
+// Greenfield environment/RG note: adding vnetConfiguration and workloadProfiles to an existing
+// Container Apps managed environment is immutable in Azure; migrate by recreating in a new RG/environment
+// with a rollback plan before switching traffic.
+// Cost & routing note: binding a Workload Profiles environment to a custom VNet creates a managed ME_* RG
+// with billable Standard Static Public IP(s) and a Standard Load Balancer (see docs/standing-cost-ledger.json).
+// Verify Microsoft.Storage Service Endpoint behavior on the Microsoft.App/environments-delegated subnet in a live lab run.
+resource vnet 'Microsoft.Network/virtualNetworks@2024-01-01' = {
+  name: 'vnet-avdswarm-${suffix}'
+  location: location
+  tags: tags
+  properties: {
+    addressSpace: {
+      addressPrefixes: [
+        '10.200.0.0/24'
+      ]
+    }
+    subnets: concat([
+      {
+        name: 'snet-aca'
+        properties: {
+          addressPrefix: '10.200.0.0/27'
+          delegations: [
+            {
+              name: 'aca-delegation'
+              properties: {
+                serviceName: 'Microsoft.App/environments'
+              }
+            }
+          ]
+          serviceEndpoints: storageNetworkMode == 'service-endpoint' ? [
+            {
+              service: 'Microsoft.Storage'
+            }
+          ] : []
+        }
+      }
+    ], storageNetworkMode == 'private-endpoint' ? [
+      {
+        name: 'snet-pe'
+        properties: {
+          addressPrefix: '10.200.0.32/27'
+          privateEndpointNetworkPolicies: 'Disabled'
+        }
+      }
+    ] : [])
+  }
+}
+
 resource mcpEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' = {
   name: 'cae-avdswarm-spike-${suffix}'
   location: location
   tags: tags
   properties: {
+    workloadProfiles: [
+      {
+        name: 'Consumption'
+        workloadProfileType: 'Consumption'
+      }
+    ]
+    vnetConfiguration: {
+      infrastructureSubnetId: vnet.properties.subnets[0].id
+    }
     appLogsConfiguration: {
       destination: enableKqlLogs ? 'log-analytics' : 'none'
       logAnalyticsConfiguration: enableKqlLogs ? {
@@ -123,6 +182,7 @@ resource mcpServer 'Microsoft.App/containerApps@2024-03-01' = {
   identity: { type: 'SystemAssigned' }
   properties: {
     managedEnvironmentId: mcpEnvironment.id
+    workloadProfileName: 'Consumption'
     configuration: {
       activeRevisionsMode: 'Single'
       ingress: {
@@ -232,6 +292,9 @@ param operatorObjectId string = ''
 @description('anthropic/azure-openai only: optional object ID (principalId) of avd-buddy\'s user-assigned managed identity allowed to call /ask, /ask/{id}, /stop and /runbook/findings.')
 param buddyCallerObjectId string = ''
 
+@description('anthropic/azure-openai only: optional object ID (principalId) of ca-avdswarm-mcp\'s user-assigned managed identity allowed to read /missions/latest and /missions/{mission_id} via dedicated v2 HMAC key.')
+param mcpCallerObjectId string = ''
+
 @description('Deprecated: retained for Start-Spike.ps1 parameter compatibility. Production agents use digest-pinned agentsImage instead of runtime tarball downloads.')
 param repo string = 'avd-ops/avd-swarm'
 
@@ -245,6 +308,14 @@ param agentsImage string = 'ghcr.io/avd-ops/avd-swarm-agents@sha256:000000000000
 @description('Internal HMAC signing key shared with avd-buddy via direct ACA secretRef (never hardcoded, never Key Vault). Leave empty to omit secretRef during offline compilation.')
 @secure()
 param internalSigningKey string = ''
+
+@description('Dedicated internal HMAC signing key shared with ca-avdswarm-mcp via direct ACA secretRef (read-only mission routes only; never hardcoded, never Key Vault).')
+@secure()
+param mcpInternalSigningKey string = ''
+
+@description('Enable concurrent 3-specialist POST /fanout endpoint (default off: 0).')
+@allowed(['0', '1'])
+param workbenchFanout string = '0'
 
 @description('anthropic only: the second-brain repository (owner/name) bundled for the in-process deterministic Concierge when brainCommit is set.')
 param brainRepo string = 'avd-ops/avd-second-brain'
@@ -282,6 +353,8 @@ param budgetStartDate string = utcNow('yyyy-MM-01')
 
 var scanOn = promptShields
 var wireSigningKey = useContainerAppAgents && !empty(internalSigningKey)
+var wireMcpSigningKey = useContainerAppAgents && !empty(mcpInternalSigningKey)
+var deployPrivateEndpoints = useContainerAppAgents && storageNetworkMode == 'private-endpoint'
 var hasBudgetNotification = !empty(budgetAlertEmail) || !empty(budgetActionGroupIds)
 
 // Two jobs, both without a secret: the blueprint's federated credential (FIC subject), and the identity
@@ -302,8 +375,9 @@ resource agentsRgReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = i
   }
 }
 
-// Durable hosted state & ledger storage (StorageV2, Standard_LRS, Entra-only, no public network access).
-// Note: live Container Apps without VNet integration require a private endpoint or explicit network decision before connecting.
+// Durable hosted state, ledger, and missions Blob storage (StorageV2, Standard_LRS, Entra-only).
+// Default storageNetworkMode='service-endpoint' ($0/mo) locks access to the delegated ACA subnet;
+// opt-in storageNetworkMode='private-endpoint' disables publicNetworkAccess and deploys blob/table PEs + Private DNS Zones.
 resource stateStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = if (useContainerAppAgents) {
   name: 'stswarm${suffix}'
   location: location
@@ -315,10 +389,16 @@ resource stateStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = if (useCo
     allowBlobPublicAccess: false
     allowSharedKeyAccess: false
     supportsHttpsTrafficOnly: true
-    publicNetworkAccess: 'Disabled'
+    publicNetworkAccess: storageNetworkMode == 'private-endpoint' ? 'Disabled' : 'Enabled'
     networkAcls: {
       defaultAction: 'Deny'
-      bypass: 'AzureServices'
+      bypass: 'None'
+      virtualNetworkRules: storageNetworkMode == 'service-endpoint' ? [
+        {
+          id: vnet.properties.subnets[0].id
+          action: 'Allow'
+        }
+      ] : []
     }
   }
 }
@@ -334,6 +414,169 @@ resource stateBlobService 'Microsoft.Storage/storageAccounts/blobServices@2023-0
     containerDeleteRetentionPolicy: {
       enabled: false
     }
+  }
+}
+
+resource missionsContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = if (useContainerAppAgents) {
+  parent: stateBlobService
+  name: 'missions'
+  properties: {
+    publicAccess: 'None'
+  }
+}
+
+resource missionsLifecyclePolicy 'Microsoft.Storage/storageAccounts/managementPolicies@2023-05-01' = if (useContainerAppAgents) {
+  parent: stateStorage
+  name: 'default'
+  properties: {
+    policy: {
+      rules: [
+        {
+          name: 'delete-missions-after-90-days'
+          enabled: true
+          type: 'Lifecycle'
+          definition: {
+            filters: {
+              blobTypes: [
+                'blockBlob'
+              ]
+              prefixMatch: [
+                'missions/'
+              ]
+            }
+            actions: {
+              baseBlob: {
+                delete: {
+                  daysAfterCreationGreaterThan: 90
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
+
+// Container-scoped Storage Blob Data Contributor on missions container ONLY (never account-level).
+resource agentsMissionsBlobContributor 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (useContainerAppAgents) {
+  name: guid(missionsContainer.id, agentsIdentity.id, storageBlobDataContributorRoleId)
+  scope: missionsContainer
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataContributorRoleId)
+    principalId: agentsIdentity!.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// Opt-in Private Endpoints + Private DNS Zones when storageNetworkMode == 'private-endpoint'.
+resource blobPrivateDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' = if (deployPrivateEndpoints) {
+  name: 'privatelink.blob.${environment().suffixes.storage}'
+  location: 'global'
+  tags: tags
+}
+
+resource tablePrivateDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' = if (deployPrivateEndpoints) {
+  name: 'privatelink.table.${environment().suffixes.storage}'
+  location: 'global'
+  tags: tags
+}
+
+resource blobPrivateDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = if (deployPrivateEndpoints) {
+  parent: blobPrivateDnsZone
+  name: 'link-blob-${suffix}'
+  location: 'global'
+  properties: {
+    registrationEnabled: false
+    virtualNetwork: {
+      id: vnet.id
+    }
+  }
+}
+
+resource tablePrivateDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = if (deployPrivateEndpoints) {
+  parent: tablePrivateDnsZone
+  name: 'link-table-${suffix}'
+  location: 'global'
+  properties: {
+    registrationEnabled: false
+    virtualNetwork: {
+      id: vnet.id
+    }
+  }
+}
+
+resource blobPrivateEndpoint 'Microsoft.Network/privateEndpoints@2024-01-01' = if (deployPrivateEndpoints) {
+  name: 'pe-stswarm-blob-${suffix}'
+  location: location
+  tags: tags
+  properties: {
+    subnet: {
+      id: vnet.properties.subnets[1].id
+    }
+    privateLinkServiceConnections: [
+      {
+        name: 'plsc-blob-${suffix}'
+        properties: {
+          privateLinkServiceId: stateStorage.id
+          groupIds: [
+            'blob'
+          ]
+        }
+      }
+    ]
+  }
+}
+
+resource tablePrivateEndpoint 'Microsoft.Network/privateEndpoints@2024-01-01' = if (deployPrivateEndpoints) {
+  name: 'pe-stswarm-table-${suffix}'
+  location: location
+  tags: tags
+  properties: {
+    subnet: {
+      id: vnet.properties.subnets[1].id
+    }
+    privateLinkServiceConnections: [
+      {
+        name: 'plsc-table-${suffix}'
+        properties: {
+          privateLinkServiceId: stateStorage.id
+          groupIds: [
+            'table'
+          ]
+        }
+      }
+    ]
+  }
+}
+
+resource blobPrivateDnsZoneGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-01-01' = if (deployPrivateEndpoints) {
+  parent: blobPrivateEndpoint
+  name: 'default'
+  properties: {
+    privateDnsZoneConfigs: [
+      {
+        name: 'privatelink-blob'
+        properties: {
+          privateDnsZoneId: blobPrivateDnsZone.id
+        }
+      }
+    ]
+  }
+}
+
+resource tablePrivateDnsZoneGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-01-01' = if (deployPrivateEndpoints) {
+  parent: tablePrivateEndpoint
+  name: 'default'
+  properties: {
+    privateDnsZoneConfigs: [
+      {
+        name: 'privatelink-table'
+        properties: {
+          privateDnsZoneId: tablePrivateDnsZone.id
+        }
+      }
+    ]
   }
 }
 
@@ -372,24 +615,30 @@ resource agentsApp 'Microsoft.App/containerApps@2024-03-01' = if (useContainerAp
   name: 'ca-avdswarm-agents-${suffix}'
   location: location
   tags: tags
-  // The scan's, Foundry's, RG Reader, and table-scoped role assignments exist before the app starts (propagation can still take minutes).
-  dependsOn: [contentSafetyUser, agentsFoundryOpenAiUser, agentsRgReader, agentsTableContributor]
+  // The scan's, Foundry's, RG Reader, table-scoped, and missions container-scoped role assignments exist before the app starts.
+  dependsOn: [contentSafetyUser, agentsFoundryOpenAiUser, agentsRgReader, agentsTableContributor, agentsMissionsBlobContributor]
   identity: {
     type: 'UserAssigned'
     userAssignedIdentities: { '${agentsIdentity.id}': {} }
   }
   properties: {
     managedEnvironmentId: mcpEnvironment.id
+    workloadProfileName: 'Consumption'
     configuration: {
       activeRevisionsMode: 'Single'
-      secrets: wireSigningKey ? [
+      secrets: concat(wireSigningKey ? [
         {
           name: 'internal-signing-key'
           value: internalSigningKey
         }
-      ] : []
+      ] : [], wireMcpSigningKey ? [
+        {
+          name: 'mcp-internal-signing-key'
+          value: mcpInternalSigningKey
+        }
+      ] : [])
       ingress: {
-        external: agentsExternalIngress
+        external: false
         targetPort: 8080
         allowInsecure: false
         transport: 'http'
@@ -411,6 +660,11 @@ resource agentsApp 'Microsoft.App/containerApps@2024-03-01' = if (useContainerAp
             { name: 'RESERVATIONS_TABLE_NAME', value: 'reservations' }
             { name: 'F0_TABLE_NAME', value: 'f0budget' }
             { name: 'NONCE_TABLE_NAME', value: 'nonces' }
+            { name: 'JOBS_TABLE_NAME', value: 'jobs' }
+            { name: 'STATE_TABLE_NAME', value: 'state' }
+            { name: 'MISSIONS_BLOB_ENDPOINT', value: useContainerAppAgents ? 'https://${stateStorage!.name}.blob.${environment().suffixes.storage}' : '' }
+            { name: 'MISSIONS_BLOB_CONTAINER', value: 'missions' }
+            { name: 'AVD_WORKBENCH_FANOUT', value: workbenchFanout }
             { name: 'CLAUDE_AUDIENCE_APP_ID', value: claudeAudienceAppId }
             // Anthropic federation IDs (organization, service account, rule, workspace): not secrets, set by Invoke-Spike.ps1 once the rule exists
             { name: 'AZURE_TENANT_ID', value: tenant().tenantId }
@@ -420,6 +674,7 @@ resource agentsApp 'Microsoft.App/containerApps@2024-03-01' = if (useContainerAp
             { name: 'MCP_URL', value: 'https://${mcpServer.properties.configuration.ingress.fqdn}' }
             { name: 'OPERATOR_OID', value: operatorObjectId }
             { name: 'BUDDY_CALLER_OID', value: buddyCallerObjectId }
+            { name: 'MCP_CALLER_OID', value: mcpCallerObjectId }
             { name: 'HOSTS_ALLOWED_TOOLS', value: '' } // set after Q3
             { name: 'HOSTS_EFFORT', value: 'medium' }
             { name: 'COORDINATOR_EFFORT', value: 'low' }
@@ -442,6 +697,8 @@ resource agentsApp 'Microsoft.App/containerApps@2024-03-01' = if (useContainerAp
             { name: 'SOURCE_COMMIT', value: repoCommit }
           ], wireSigningKey ? [
             { name: 'AVD_INTERNAL_SIGNING_KEY', secretRef: 'internal-signing-key' }
+          ] : [], wireMcpSigningKey ? [
+            { name: 'AVD_MCP_INTERNAL_SIGNING_KEY', secretRef: 'mcp-internal-signing-key' }
           ] : [])
         }
       ]
@@ -457,6 +714,7 @@ resource agentsApp 'Microsoft.App/containerApps@2024-03-01' = if (useContainerAp
 // ---------- Budget alert (fail-closed notice) ----------
 // Fail-closed metadata: omitting both budgetAlertEmail and budgetActionGroupIds skips budget provisioning.
 // Operators MUST supply owner-provisioned out-of-band auto-halt budgetActionGroupIds before unattended hosted operation.
+// Size monthlyBudgetUsd for shared RGs (agents + buddy + mcp + storage) or deploy separate RGs per workload.
 resource s1aBudget 'Microsoft.Consumption/budgets@2023-11-01' = if (hasBudgetNotification) {
   name: 'budget-avdswarm-s1a-${suffix}'
   properties: {
@@ -468,21 +726,23 @@ resource s1aBudget 'Microsoft.Consumption/budgets@2023-11-01' = if (hasBudgetNot
     }
     notifications: {
       forecasted80: {
-        enabled: !empty(budgetAlertEmail)
+        enabled: true
         operator: 'GreaterThan'
         threshold: 80
         contactEmails: empty(budgetAlertEmail) ? [] : [
           budgetAlertEmail
         ]
+        contactGroups: budgetActionGroupIds
         thresholdType: 'Forecasted'
       }
       actual80: {
-        enabled: !empty(budgetAlertEmail)
+        enabled: true
         operator: 'GreaterThan'
         threshold: 80
         contactEmails: empty(budgetAlertEmail) ? [] : [
           budgetAlertEmail
         ]
+        contactGroups: budgetActionGroupIds
         thresholdType: 'Actual'
       }
       actual100: {
@@ -539,5 +799,7 @@ output mcpUrl string = 'https://${mcpServer.properties.configuration.ingress.fqd
 output mcpAppId string = mcpAppId
 output logWorkspaceId string = enableKqlLogs ? logs!.id : ''
 output ledgerTableEndpoint string = useContainerAppAgents ? 'https://${stateStorage!.name}.table.${environment().suffixes.storage}' : ''
+output missionsBlobEndpoint string = useContainerAppAgents ? 'https://${stateStorage!.name}.blob.${environment().suffixes.storage}' : ''
 output stateStorageAccountName string = useContainerAppAgents ? stateStorage!.name : ''
+output vnetId string = vnet.id
 output promptShields string = scanOn ? promptShieldsMode : 'off'

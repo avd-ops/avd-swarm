@@ -191,10 +191,14 @@ function Invoke-SpikeDeployment {
         [Parameter(Mandatory)][string] $ResourceGroup,
         [Parameter(Mandatory)][string] $Name,
         [Parameter(Mandatory)][string] $TemplateFile,
-        [Parameter(Mandatory)][string[]] $Parameters
+        [Parameter(Mandatory)][string[]] $Parameters,
+        [string] $ParameterFile
     )
+    $paramArgs = @()
+    if ($ParameterFile) { $paramArgs += "@$ParameterFile" }
+    $paramArgs += $Parameters
     $null = Invoke-SpikeAz -Step 'deploy-start' -Arguments (@('deployment', 'group', 'create', '--no-wait',
-            '-g', $ResourceGroup, '-n', $Name, '-f', $TemplateFile, '-p') + $Parameters)
+            '-g', $ResourceGroup, '-n', $Name, '-f', $TemplateFile, '-p') + $paramArgs)
     $started = [datetime]::UtcNow
     while ($true) {
         Start-Sleep -Seconds 15

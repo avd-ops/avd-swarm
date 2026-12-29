@@ -1,0 +1,194 @@
+name: Build and Push avd-swarm-agents Image
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+    paths:
+      - 'spikes/s1a/agent_api/**'
+      - 'gateway/avd_gateway/**'
+      - 'governance/**'
+      - 'contracts/**'
+      - 'catalog/**'
+      - 'runbooks/**'
+      - 'gate/**'
+      - 'runner/avd_runner/**'
+      - 'scripts/claim_check.py'
+      - 'scripts/sot_tools/**'
+      - 'mcp_server/avd_swarm_mcp/__init__.py'
+      - 'mcp_server/avd_swarm_mcp/confinement.py'
+      - 'mcp_server/avd_swarm_mcp/contracts.py'
+      - 'mcp_server/avd_swarm_mcp/egress.py'
+      - 'mcp_server/avd_swarm_mcp/mission_overview.py'
+      - '.github/workflows/agent-api-image.yml'
+  pull_request:
+    paths:
+      - 'spikes/s1a/agent_api/**'
+      - 'gateway/avd_gateway/**'
+      - 'governance/**'
+      - 'contracts/**'
+      - 'catalog/**'
+      - 'runbooks/**'
+      - 'gate/**'
+      - 'runner/avd_runner/**'
+      - 'scripts/claim_check.py'
+      - 'scripts/sot_tools/**'
+      - 'mcp_server/avd_swarm_mcp/__init__.py'
+      - 'mcp_server/avd_swarm_mcp/confinement.py'
+      - 'mcp_server/avd_swarm_mcp/contracts.py'
+      - 'mcp_server/avd_swarm_mcp/egress.py'
+      - 'mcp_server/avd_swarm_mcp/mission_overview.py'
+      - '.github/workflows/agent-api-image.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke:
+    name: Build, scan, and smoke-test spikes/s1a/agent_api/Dockerfile
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build container image
+        id: build
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE="ghcr.io/${OWNER_LOWER}/avd-swarm-agents"
+          TAG_SHA="sha-${GITHUB_SHA::12}"
+          docker build -f spikes/s1a/agent_api/Dockerfile -t "${IMAGE}:${TAG_SHA}" -t "${IMAGE}:latest" .
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "tag_sha=${TAG_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Trivy container image CVE gate (HIGH,CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: '${{ steps.build.outputs.image }}:${{ steps.build.outputs.tag_sha }}'
+          severity: 'HIGH,CRITICAL'
+          ignore-unfixed: true
+          exit-code: '1'
+          format: 'table'
+
+      - name: Smoke-test hardened read-only distroless container
+        env:
+          IMAGE_REF: '${{ steps.build.outputs.image }}:${{ steps.build.outputs.tag_sha }}'
+        run: |
+          set -euo pipefail
+          EPHEMERAL_BUDDY_KEY=$(python3 -c 'import os; print(os.urandom(32).hex())')
+          EPHEMERAL_MCP_KEY=$(python3 -c 'import os; print(os.urandom(32).hex())')
+          TENANT_ID=$(python3 -c 'import uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/tenant"))')
+          BLUEPRINT_ID=$(python3 -c 'import uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/blueprint"))')
+          UAMI_ID=$(python3 -c 'import uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/uami"))')
+          MCP_APP_ID=$(python3 -c 'import uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/mcp-app"))')
+          OPERATOR_OID=$(python3 -c 'import uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/operator"))')
+          BUDDY_OID=$(python3 -c 'import uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/buddy"))')
+          MCP_OID=$(python3 -c 'import uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "https://contoso.example/mcp-oid"))')
+
+          CID=$(docker run -d \
+            --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            -e AVD_HOSTED=0 \
+            -e MODEL_PROVIDER=azure-openai \
+            -e AZURE_TENANT_ID="$TENANT_ID" \
+            -e BLUEPRINT_APP_ID="$BLUEPRINT_ID" \
+            -e UAMI_CLIENT_ID="$UAMI_ID" \
+            -e MCP_APP_ID="$MCP_APP_ID" \
+            -e MCP_URL=https://mcp.contoso.example \
+            -e OPERATOR_OID="$OPERATOR_OID" \
+            -e BUDDY_CALLER_OID="$BUDDY_OID" \
+            -e MCP_CALLER_OID="$MCP_OID" \
+            -e AVD_INTERNAL_SIGNING_KEY="$EPHEMERAL_BUDDY_KEY" \
+            -e AVD_MCP_INTERNAL_SIGNING_KEY="$EPHEMERAL_MCP_KEY" \
+            -e PROMPT_SHIELDS_MODE=enforce \
+            -e AVD_WORKBENCH_FANOUT=0 \
+            -p 18082:8080 \
+            "$IMAGE_REF")
+          trap 'docker logs "$CID" || true; docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
+
+          python3 - <<'PY'
+          import json, time, urllib.error, urllib.request
+
+          base = "http://127.0.0.1:18082"
+
+          # 1. Readiness /healthz
+          for _ in range(30):
+              try:
+                  with urllib.request.urlopen(f"{base}/healthz", timeout=2) as r:
+                      if r.status == 200:
+                          health = json.loads(r.read().decode("utf-8"))
+                          break
+              except Exception:
+                  time.sleep(0.5)
+          else:
+              raise RuntimeError("Container did not become ready on /healthz")
+          assert health.get("ok") is True, health
+
+          # 2. Fail-closed unauthenticated endpoints return 401
+          for method, path, data in (
+              ("POST", "/fanout", b'{"question":"test"}'),
+              ("POST", "/synthesize", b'{"question":"test","tier":"fast"}'),
+              ("GET", "/missions/latest", None),
+          ):
+              req = urllib.request.Request(
+                  f"{base}{path}",
+                  data=data,
+                  headers={"Content-Type": "application/json"} if data else {},
+                  method=method,
+              )
+              try:
+                  urllib.request.urlopen(req, timeout=5)
+                  raise AssertionError(f"Expected 401 on unauthenticated {method} {path}")
+              except urllib.error.HTTPError as e:
+                  assert e.code == 401, (method, path, e.code)
+
+          print("Container smoke PASS: /healthz 200, unauthenticated /fanout /synthesize /missions/latest -> 401")
+          PY
+
+  push:
+    name: Push digest-pinned avd-swarm-agents image to GHCR
+    needs: build-and-smoke
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and push digest-pinned image to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE="ghcr.io/${OWNER_LOWER}/avd-swarm-agents"
+          TAG_SHA="sha-${GITHUB_SHA::12}"
+          docker build -f spikes/s1a/agent_api/Dockerfile -t "${IMAGE}:${TAG_SHA}" -t "${IMAGE}:latest" .
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "${IMAGE}:${TAG_SHA}"
+          if [ "$REF_TYPE" = "tag" ]; then
+            docker tag "${IMAGE}:${TAG_SHA}" "${IMAGE}:${REF_NAME}"
+            docker push "${IMAGE}:${REF_NAME}"
+          else
+            docker push "${IMAGE}:latest"
+          fi
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "${IMAGE}:${TAG_SHA}")
+          echo "### Published avd-swarm-agents image" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Tag: \`${IMAGE}:${TAG_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$REF_TYPE" = "tag" ]; then
+            echo "- Release Tag: \`${IMAGE}:${REF_NAME}\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "- Digest: \`${DIGEST}\`" >> "$GITHUB_STEP_SUMMARY"
