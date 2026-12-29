@@ -314,10 +314,11 @@ class Win365GraphReadHandlersTests(unittest.TestCase):
                 cpc, pol, uset, anc, lic = asyncio.run(run_all())
 
                 self.assertEqual(len(seen_requests), 5)
-                for method, url, auth in seen_requests:
+                for idx, (method, url, auth) in enumerate(seen_requests):
                     self.assertEqual(method, "GET")
+                    expected_ver = "beta" if idx == 0 else "v1.0"
                     self.assertTrue(
-                        url.startswith(f"https://{expected_host}/v1.0/"), url
+                        url.startswith(f"https://{expected_host}/{expected_ver}/"), url
                     )
                     self.assertEqual(auth, "Bearer tok-test")
 
@@ -328,7 +329,7 @@ class Win365GraphReadHandlersTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     cpc["source"],
-                    f"https://{expected_host}/v1.0/deviceManagement/virtualEndpoint/cloudPCs",
+                    f"https://{expected_host}/beta/deviceManagement/virtualEndpoint/cloudPCs",
                 )
                 cpc_serialized = json.dumps(cpc)
                 self.assertNotIn("alice@contoso.com", cpc_serialized)
@@ -440,7 +441,7 @@ class Win365GraphReadHandlersTests(unittest.TestCase):
                 200,
                 json_data={
                     "value": [{"id": "cpc-1", "status": "provisioned"}],
-                    "@odata.nextLink": "https://graph.microsoft.us/v1.0/deviceManagement/virtualEndpoint/cloudPCs?$skiptoken=page2",
+                    "@odata.nextLink": "https://graph.microsoft.us/beta/deviceManagement/virtualEndpoint/cloudPCs?$skiptoken=page2",
                 },
             )
 
@@ -455,11 +456,11 @@ class Win365GraphReadHandlersTests(unittest.TestCase):
         self.assertEqual(len(pages_seen), 2)
 
         bad_links = [
-            "http://graph.microsoft.com/v1.0/deviceManagement/virtualEndpoint/cloudPCs?$skiptoken=2",
-            "https://evil.example.com/v1.0/deviceManagement/virtualEndpoint/cloudPCs?$skiptoken=2",
-            "https://graph.microsoft.us/v1.0/deviceManagement/virtualEndpoint/cloudPCs?$skiptoken=2",
-            "https://user@graph.microsoft.com/v1.0/deviceManagement/virtualEndpoint/cloudPCs?$skiptoken=2",
-            "https://graph.microsoft.com:8443/v1.0/deviceManagement/virtualEndpoint/cloudPCs?$skiptoken=2",
+            "http://graph.microsoft.com/beta/deviceManagement/virtualEndpoint/cloudPCs?$skiptoken=2",
+            "https://evil.example.com/beta/deviceManagement/virtualEndpoint/cloudPCs?$skiptoken=2",
+            "https://graph.microsoft.us/beta/deviceManagement/virtualEndpoint/cloudPCs?$skiptoken=2",
+            "https://user@graph.microsoft.com/beta/deviceManagement/virtualEndpoint/cloudPCs?$skiptoken=2",
+            "https://graph.microsoft.com:8443/beta/deviceManagement/virtualEndpoint/cloudPCs?$skiptoken=2",
         ]
         for bad_link in bad_links:
             with self.subTest(bad_link=bad_link):
@@ -491,7 +492,7 @@ class Win365GraphReadHandlersTests(unittest.TestCase):
                 200,
                 json_data={
                     "value": [{"id": "cpc-1"}],
-                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/deviceManagement/virtualEndpoint/cloudPCs?$skiptoken=loop",
+                    "@odata.nextLink": "https://graph.microsoft.com/beta/deviceManagement/virtualEndpoint/cloudPCs?$skiptoken=loop",
                 },
             )
 
