@@ -45,9 +45,12 @@ def _install_stubs() -> dict[str, types.ModuleType | None]:
         pass
 
     class _FakeResponse:
-        def __init__(self, body, status_code=200):
-            self.body = body
+        def __init__(self, body=b"", status_code=200, headers=None, media_type="", content=None):
+            self.body = body if content is None else content
+            self.content = content
             self.status_code = status_code
+            self.headers = dict(headers or {})
+            self.media_type = media_type
 
     class _FakeRoute:
         def __init__(self, path, endpoint, methods=None):
@@ -91,7 +94,7 @@ def _install_stubs() -> dict[str, types.ModuleType | None]:
         "starlette": {},
         "starlette.applications": {"Starlette": _FakeStarlette},
         "starlette.requests": {"Request": object},
-        "starlette.responses": {"JSONResponse": _FakeResponse},
+        "starlette.responses": {"JSONResponse": _FakeResponse, "Response": _FakeResponse},
         "starlette.routing": {"Route": _FakeRoute},
     }
     for mod_name, attrs in needed.items():
@@ -137,7 +140,8 @@ class AgentApiStartupTests(unittest.TestCase):
         _restore_stubs(self._saved_modules)
 
     def test_app_constructs_with_expected_routes(self):
-        paths = {route.path for route in self.main.app.routes}
+        ordered_paths = [route.path for route in self.main.app.routes]
+        paths = set(ordered_paths)
         self.assertEqual(
             paths,
             {
@@ -145,8 +149,13 @@ class AgentApiStartupTests(unittest.TestCase):
                 "/setup",
                 "/claude-check",
                 "/synthesize",
+                "/fanout",
                 "/ask",
                 "/ask/{job_id}",
+                "/missions/latest",
+                "/missions/export",
+                "/missions/{mission_id}",
+                "/missions/{mission_id}/feedback",
                 "/cost",
                 "/stop",
                 "/runbook",
@@ -154,6 +163,10 @@ class AgentApiStartupTests(unittest.TestCase):
                 "/mcp",
             },
         )
+        # Static mission routes MUST precede parameterized /missions/{mission_id}.
+        param_idx = ordered_paths.index("/missions/{mission_id}")
+        self.assertLess(ordered_paths.index("/missions/latest"), param_idx)
+        self.assertLess(ordered_paths.index("/missions/export"), param_idx)
 
     def test_healthz_answers_ok(self):
         resp = asyncio.run(self.main.health(object()))
@@ -207,7 +220,7 @@ class AgentApiStartupTests(unittest.TestCase):
         local_modules = (
             {p.stem for p in agent_api_dir.glob("*.py")}
             | {p.stem for p in (ROOT / "scripts").glob("*.py")}
-            | {"avd_concierge", "avd_gateway", "avd_runner", "avd_gate"}
+            | {"avd_concierge", "avd_gateway", "avd_runner", "avd_gate", "avd_swarm_mcp"}
         )
         for py_file in sorted(agent_api_dir.glob("*.py")):
             tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))

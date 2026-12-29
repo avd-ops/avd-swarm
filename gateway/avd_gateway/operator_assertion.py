@@ -13,9 +13,13 @@ import re
 import secrets
 import threading
 import time
+from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from typing import Any
+from urllib.parse import parse_qsl, urlencode
 
 ASSERTION_HEADER = "X-Avd-Operator-Assertion"
+CALLER_CLASSES = frozenset({"person", "harness"})
 MAX_HEADER_LEN = 512
 MAX_SKEW_SECONDS = 60
 MIN_KEY_BYTES = 32
@@ -57,8 +61,20 @@ def _validate_field_no_crlf(value: str, *, label: str) -> str:
     return value
 
 
+def _canonicalize_query(query: str) -> str:
+    """Canonicalizes a URL query string deterministically, rejecting CR/LF/NUL."""
+    _validate_field_no_crlf(query, label="query")
+    raw = query.removeprefix("?")
+    if not raw:
+        return ""
+    pairs = parse_qsl(raw, keep_blank_values=True)
+    pairs.sort(key=lambda kv: (kv[0], kv[1]))
+    return urlencode(pairs, doseq=True)
+
+
 def _canonical_payload(
     *,
+    version: str = "v1",
     kid: str,
     ts: int,
     nonce: str,
@@ -68,25 +84,42 @@ def _canonical_payload(
     path: str,
     idempotency_key: str,
     body: bytes,
+    caller_class: str | None = None,
+    query: str = "",
 ) -> bytes:
     if not isinstance(body, (bytes, bytearray)):
         raise OperatorAssertionError("body must be bytes")
+    _validate_field_no_crlf(kid, label="kid")
+    _validate_field_no_crlf(nonce, label="nonce")
+    _validate_field_no_crlf(tid, label="tid")
+    _validate_field_no_crlf(oid, label="oid")
     _validate_field_no_crlf(method, label="method")
     _validate_field_no_crlf(path, label="path")
     _validate_field_no_crlf(idempotency_key, label="idempotency_key")
     body_sha256 = hashlib.sha256(body).hexdigest()
-    payload = (
-        f"v1\n{kid}\n{ts}\n{nonce}\n{tid}\n{oid}\n"
-        f"{method.upper()}\n{path}\n{idempotency_key}\n{body_sha256}"
-    )
-    return payload.encode("utf-8")
+    if version == "v1":
+        payload = (
+            f"v1\n{kid}\n{ts}\n{nonce}\n{tid}\n{oid}\n"
+            f"{method.upper()}\n{path}\n{idempotency_key}\n{body_sha256}"
+        )
+        return payload.encode("utf-8")
+    if version == "v2":
+        if caller_class not in CALLER_CLASSES:
+            raise OperatorAssertionError(f"caller_class must be one of {sorted(CALLER_CLASSES)}")
+        canon_query = _canonicalize_query(query)
+        payload = (
+            f"v2\n{kid}\n{ts}\n{nonce}\n{tid}\n{oid}\n{caller_class}\n"
+            f"{method.upper()}\n{path}\n{canon_query}\n{idempotency_key}\n{body_sha256}"
+        )
+        return payload.encode("utf-8")
+    raise OperatorAssertionError(f"unsupported assertion version: {version!r}")
 
 
 def derive_operator_hash(tid: str, oid: str, *, signing_key: str | None = None) -> str:
     """Derives a 32-hex (128-bit) domain-separated hash for a canonical UUID tenant/operator pair."""
     tid_norm = _validate_uuid(tid, label="tid", require_lower=False)
     oid_norm = _validate_uuid(oid, label="oid", require_lower=False)
-    msg = f"avd-op-v1:{tid_norm}:{oid_norm}".encode("utf-8")
+    msg = f"avd-op-v1:{tid_norm}:{oid_norm}".encode()
     if signing_key is not None:
         key_bytes = _validate_key(signing_key)
         return hmac.new(key_bytes, msg, hashlib.sha256).hexdigest()[:32]
@@ -105,13 +138,17 @@ def sign_assertion(
     body: bytes = b"",
     now_ts: int | None = None,
     nonce: str | None = None,
+    caller_class: str | None = None,
+    query: str = "",
 ) -> str:
-    """Signs a canonical v1 operator assertion header value."""
+    """Signs a canonical v1 (caller_class=None) or v2 (caller_class in person|harness) operator assertion."""
     key_bytes = _validate_key(signing_key)
     if not isinstance(kid, str) or not _KID_RE.fullmatch(kid):
         raise OperatorAssertionError("kid must match ^[A-Za-z0-9_-]{1,32}$")
     tid_norm = _validate_uuid(tid, label="tid", require_lower=False)
     oid_norm = _validate_uuid(oid, label="oid", require_lower=False)
+    if caller_class is not None and caller_class not in CALLER_CLASSES:
+        raise OperatorAssertionError(f"caller_class must be one of {sorted(CALLER_CLASSES)}")
     if now_ts is None:
         ts = int(time.time())
     else:
@@ -125,7 +162,9 @@ def sign_assertion(
             raise OperatorAssertionError("nonce must be 32 lowercase hex characters")
         nonce_val = nonce
 
+    version = "v1" if caller_class is None else "v2"
     payload = _canonical_payload(
+        version=version,
         kid=kid,
         ts=ts,
         nonce=nonce_val,
@@ -135,9 +174,14 @@ def sign_assertion(
         path=path,
         idempotency_key=idempotency_key,
         body=body,
+        caller_class=caller_class,
+        query=query,
     )
     sig_hex = hmac.new(key_bytes, payload, hashlib.sha256).hexdigest()
-    header = f"v1:{kid}:{ts}:{nonce_val}:{tid_norm}:{oid_norm}:{sig_hex}"
+    if version == "v1":
+        header = f"v1:{kid}:{ts}:{nonce_val}:{tid_norm}:{oid_norm}:{sig_hex}"
+    else:
+        header = f"v2:{kid}:{ts}:{nonce_val}:{tid_norm}:{oid_norm}:{caller_class}:{sig_hex}"
     if len(header) > MAX_HEADER_LEN:
         raise OperatorAssertionError(f"assertion header exceeds {MAX_HEADER_LEN} characters")
     return header
@@ -191,8 +235,16 @@ def verify_assertion(
     now_ts: int | None = None,
     max_skew_s: int = MAX_SKEW_SECONDS,
     nonce_store: Any = None,
+    query: str = "",
+    require_v2: bool = False,
+    allowed_caller_classes: Mapping[str, AbstractSet[str]] | None = None,
 ) -> dict[str, str]:
-    """Verifies a v1 operator assertion header and returns {kid, tid, oid, nonce, ts}."""
+    """Verifies a v1 or v2 operator assertion header.
+
+    When require_v2=True, v1 headers are rejected unconditionally. For v1 (only when
+    require_v2=False), caller_class is omitted from the returned dict so callers never
+    silently assume 'person'.
+    """
     if not isinstance(header, str) or not header:
         raise OperatorAssertionError("missing assertion header")
     if len(header) > MAX_HEADER_LEN:
@@ -201,9 +253,22 @@ def verify_assertion(
         raise OperatorAssertionError("assertion header contains forbidden whitespace or control characters")
 
     parts = header.split(":")
-    if len(parts) != 7 or parts[0] != "v1":
-        raise OperatorAssertionError("assertion header must be v1 with exact 7 colon-separated segments")
-    _, kid, ts_str, nonce, tid, oid, sig_hex = parts
+    version = parts[0]
+    caller_class: str | None = None
+    if version == "v1":
+        if require_v2:
+            raise OperatorAssertionError("v2 assertion required")
+        if len(parts) != 7:
+            raise OperatorAssertionError("assertion header must be v1 with exact 7 colon-separated segments")
+        _, kid, ts_str, nonce, tid, oid, sig_hex = parts
+    elif version == "v2":
+        if len(parts) != 8:
+            raise OperatorAssertionError("assertion header must be v2 with exact 8 colon-separated segments")
+        _, kid, ts_str, nonce, tid, oid, caller_class, sig_hex = parts
+        if caller_class not in CALLER_CLASSES:
+            raise OperatorAssertionError(f"caller_class must be one of {sorted(CALLER_CLASSES)}")
+    else:
+        raise OperatorAssertionError("assertion header must start with v1 or v2")
 
     if not _KID_RE.fullmatch(kid):
         raise OperatorAssertionError("invalid kid format")
@@ -221,6 +286,11 @@ def verify_assertion(
         raise OperatorAssertionError("unknown assertion signing key id")
     key_bytes = _validate_key(key_ring[kid], label=f"key_ring[{kid!r}]")
 
+    if version == "v2" and allowed_caller_classes is not None:
+        permitted = allowed_caller_classes.get(kid)
+        if not permitted or caller_class not in permitted:
+            raise OperatorAssertionError("caller_class forbidden for kid")
+
     if isinstance(max_skew_s, bool) or not isinstance(max_skew_s, int) or max_skew_s < 0:
         raise OperatorAssertionError("max_skew_s must be a non-negative integer")
     if now_ts is None:
@@ -231,6 +301,7 @@ def verify_assertion(
         now = now_ts
 
     payload = _canonical_payload(
+        version=version,
         kid=kid,
         ts=ts,
         nonce=nonce,
@@ -240,6 +311,8 @@ def verify_assertion(
         path=path,
         idempotency_key=idempotency_key,
         body=body,
+        caller_class=caller_class,
+        query=query,
     )
     expected_digest = hmac.new(key_bytes, payload, hashlib.sha256).digest()
     supplied_digest = bytes.fromhex(sig_hex)
@@ -254,4 +327,7 @@ def verify_assertion(
         if not accepted:
             raise OperatorAssertionError("assertion nonce replayed or nonce store full")
 
-    return {"kid": kid, "tid": tid, "oid": oid, "nonce": nonce, "ts": str(ts)}
+    result = {"version": version, "kid": kid, "tid": tid, "oid": oid, "nonce": nonce, "ts": str(ts)}
+    if version == "v2" and caller_class is not None:
+        result["caller_class"] = caller_class
+    return result

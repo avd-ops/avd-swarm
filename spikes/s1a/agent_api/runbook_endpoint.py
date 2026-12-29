@@ -64,21 +64,36 @@ def allowed_started_by(claims: dict, operator_oid: str, callers: dict[str, set[s
     return set()
 
 
-def allowed_buddy_caller(claims: dict, operator_oid: str, buddy_caller_oid: str = "") -> bool:
-    """Whether a verified token may call /ask, /ask/{id} and /stop: either the operator directly
-    (with Mcp.Tools.ReadWrite scope) or avd-buddy's Container App managed identity over internal ingress
-    (spec section 9a, decision 0010, red team V1-16)."""
+def caller_service_for_claims(
+    claims: dict,
+    operator_oid: str,
+    buddy_caller_oid: str = "",
+    mcp_caller_oid: str = "",
+) -> str:
+    """Returns 'operator', 'buddy', 'mcp', or '' for verified Entra JWT claims."""
     oid = str(claims.get("oid", "")).strip()
     if not oid:
-        return False
+        return ""
     if oid == operator_oid and "Mcp.Tools.ReadWrite" in str(claims.get("scp", "")).split():
-        return True
-    if buddy_caller_oid and oid == buddy_caller_oid.strip():
-        idtyp = str(claims.get("idtyp", "")).strip()
-        scp = str(claims.get("scp", "")).strip()
-        if idtyp == "app" or not scp:
-            return True
-    return False
+        return "operator"
+    idtyp = str(claims.get("idtyp", "")).strip()
+    scp = str(claims.get("scp", "")).strip()
+    if buddy_caller_oid and oid == buddy_caller_oid.strip() and (idtyp == "app" or not scp):
+        return "buddy"
+    if mcp_caller_oid and oid == mcp_caller_oid.strip() and (idtyp == "app" or not scp):
+        return "mcp"
+    return ""
+
+
+def allowed_buddy_caller(
+    claims: dict,
+    operator_oid: str,
+    buddy_caller_oid: str = "",
+    mcp_caller_oid: str = "",
+) -> bool:
+    """Whether a verified token may call internal endpoints: operator (delegated ReadWrite),
+    avd-buddy's managed identity, or (when mcp_caller_oid is supplied) ca-avdswarm-mcp's managed identity."""
+    return bool(caller_service_for_claims(claims, operator_oid, buddy_caller_oid, mcp_caller_oid))
 
 
 CLOUD_ENDPOINTS: dict[str, dict[str, str]] = {

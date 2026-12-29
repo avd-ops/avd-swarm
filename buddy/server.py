@@ -480,15 +480,8 @@ class BuddyState:
         tid = str(principal.get("tid") or "").strip()
         oid = str(principal.get("oid") or "").strip()
         if _UUID_CANONICAL_RE.match(tid) and _UUID_CANONICAL_RE.match(oid):
-            key = (
-                self.internal_signing_key
-                if (
-                    self.internal_signing_key
-                    and len(self.internal_signing_key.encode("utf-8")) >= operator_assertion.MIN_KEY_BYTES
-                )
-                else None
-            )
-            return operator_assertion.derive_operator_hash(tid, oid, signing_key=key)
+            # Standardized unkeyed SHA-256 across buddy, agent_api, and mission_store.
+            return operator_assertion.derive_operator_hash(tid, oid)
         fallback = f"{tid}:{oid}" if tid else (oid or principal.get("name") or "operator")
         return transcript_store._derive_local_operator_hash(fallback)
 
@@ -844,7 +837,21 @@ class BuddyState:
                 return ""
         return ""
 
-    def _agent_api_request(
+    def _validate_if_none_match(self, raw_value: str) -> str:
+        cleaned = (raw_value or "").strip()
+        if not cleaned or len(cleaned) > 128 or "\r" in cleaned or "\n" in cleaned or "\x00" in cleaned:
+            return ""
+        return cleaned
+
+    def _validate_agent_api_url(self, base_url: str) -> bool:
+        parsed = urllib.parse.urlsplit(base_url)
+        if parsed.scheme == "https" and bool(parsed.hostname):
+            return True
+        if parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost", "::1"):
+            return self.runtime_tier != "hosted"
+        return False
+
+    def _agent_api_raw_request(
         self,
         path: str,
         *,
@@ -853,11 +860,21 @@ class BuddyState:
         operator_claim: dict[str, str] | None = None,
         idempotency_key: str = "",
         timeout: float = 5.0,
-    ) -> tuple[int, dict[str, Any]]:
+        extra_headers: dict[str, str] | None = None,
+    ) -> tuple[int, bytes, dict[str, str]]:
         if self.agent_api_url and not self.sim_mode and not self._signing_key_ready():
-            return 503, {"error": "internal-signing-key-missing"}
+            return 503, json.dumps({"error": "internal-signing-key-missing"}).encode("utf-8"), {}
+        if self.agent_api_url and not self.sim_mode and not self._validate_agent_api_url(self.agent_api_url):
+            return 503, json.dumps({"error": "invalid-agent-api-url"}).encode("utf-8"), {}
+        parsed_req = urllib.parse.urlsplit(path)
+        req_path = parsed_req.path or "/"
+        req_query = parsed_req.query or ""
         url = f"{self.agent_api_url}{path}"
         headers = {"Accept": "application/json"}
+        if extra_headers:
+            for hk, hv in extra_headers.items():
+                if hv and "\r" not in hk and "\n" not in hk and "\r" not in hv and "\n" not in hv:
+                    headers[hk] = hv
         token = self._get_agent_token()
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -875,7 +892,7 @@ class BuddyState:
             oid = str((operator_claim or {}).get("oid") or "").strip()
             if not (_UUID_CANONICAL_RE.match(tid) and _UUID_CANONICAL_RE.match(oid)):
                 if self.require_easy_auth or self.runtime_tier == "hosted":
-                    return 401, {"error": "invalid-operator-identity"}
+                    return 401, json.dumps({"error": "invalid-operator-identity"}).encode("utf-8"), {}
                 tid = str(uuid.uuid5(uuid.NAMESPACE_OID, f"avd-local-tid:{tid or 'default'}"))
                 oid = str(uuid.uuid5(uuid.NAMESPACE_OID, f"avd-local-oid:{oid or 'sim-operator'}"))
             assertion = operator_assertion.sign_assertion(
@@ -884,9 +901,11 @@ class BuddyState:
                 tid=tid,
                 oid=oid,
                 method=method,
-                path=path,
+                path=req_path,
+                query=req_query,
                 idempotency_key=idempotency_key,
                 body=data,
+                caller_class="person",
             )
             headers[operator_assertion.ASSERTION_HEADER] = assertion
         req = urllib.request.Request(
@@ -895,22 +914,64 @@ class BuddyState:
             headers=headers,
             method=method,
         )
+
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
         parsed = urllib.parse.urlsplit(url)
         if parsed.hostname in ("127.0.0.1", "localhost", "::1"):
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         else:
-            opener = urllib.request.build_opener()
+            opener = urllib.request.build_opener(_NoRedirect())
         try:
             with opener.open(req, timeout=timeout) as resp:
-                raw = resp.read().decode("utf-8")
-                return resp.status, json.loads(raw) if raw else {}
+                raw_bytes = resp.read()
+                resp_headers = {str(k).lower(): str(v) for k, v in resp.headers.items()}
+                return resp.status, raw_bytes, resp_headers
         except urllib.error.HTTPError as err:
-            raw = err.read().decode("utf-8", errors="replace")
-            try:
-                payload = json.loads(raw) if raw else {}
-            except json.JSONDecodeError:
-                payload = {"error": raw}
-            return err.code, payload
+            raw_bytes = err.read()
+            resp_headers = {str(k).lower(): str(v) for k, v in (err.headers.items() if err.headers else [])}
+            return err.code, raw_bytes, resp_headers
+
+    def _agent_api_request(
+        self,
+        path: str,
+        *,
+        method: str = "GET",
+        body: dict[str, Any] | None = None,
+        operator_claim: dict[str, str] | None = None,
+        idempotency_key: str = "",
+        timeout: float = 5.0,
+    ) -> tuple[int, dict[str, Any]]:
+        status, raw_bytes, _headers = self._agent_api_raw_request(
+            path,
+            method=method,
+            body=body,
+            operator_claim=operator_claim,
+            idempotency_key=idempotency_key,
+            timeout=timeout,
+        )
+        raw = raw_bytes.decode("utf-8", errors="replace")
+        try:
+            return status, json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            return status, {"error": raw}
+
+    def _should_fanout(self, question: str, compute_tier: str) -> bool:
+        if os.environ.get("AVD_WORKBENCH_FANOUT", "0").strip() != "1":
+            return False
+        if compute_tier == "deep":
+            return True
+        low = (question or "").lower()
+        domains = 0
+        if any(tok in low for tok in ("host", "pool", "session", "cloud pc", "wvd", "drain")):
+            domains += 1
+        if any(tok in low for tok in ("cost", "spend", "budget", "license", "sku", "idle", "savings")):
+            domains += 1
+        if any(tok in low for tok in ("intune", "policy", "filter", "compliance", "drift")):
+            domains += 1
+        return domains >= 2
 
     def sync_status_from_agent_api(
         self,
@@ -1413,25 +1474,40 @@ class BuddyState:
         # Local in-memory shadow daily cap is disabled when AGENT_API_URL is configured;
         # agent_api's live Ledger and GET /cost are authoritative.
 
+        use_fanout = self._should_fanout(question, compute_tier)
         try:
             window = assistant_router.build_stage3_window(window_tail)
             synth_idem_key = str(uuid.uuid4())
-            req_body: dict[str, Any] = {
-                "question": question,
-                "stance": stance,
-                "mode": effective_legacy_mode,
-                "window": window,
-            }
-            if context.strip():
-                req_body["context"] = context.strip()[:6144]
-            status, payload = self._agent_api_request(
-                "/synthesize",
-                method="POST",
-                body=req_body,
-                operator_claim=operator_claim,
-                idempotency_key=synth_idem_key,
-                timeout=5.0,
-            )
+            if use_fanout:
+                req_body = {
+                    "question": question,
+                    "stance": stance,
+                }
+                status, payload = self._agent_api_request(
+                    "/fanout",
+                    method="POST",
+                    body=req_body,
+                    operator_claim=operator_claim,
+                    idempotency_key=synth_idem_key,
+                    timeout=10.0,
+                )
+            else:
+                req_body = {
+                    "question": question,
+                    "tier": compute_tier,
+                    "stance": stance,
+                    "window": window,
+                }
+                if context.strip():
+                    req_body["context"] = context.strip()[:6144]
+                status, payload = self._agent_api_request(
+                    "/synthesize",
+                    method="POST",
+                    body=req_body,
+                    operator_claim=operator_claim,
+                    idempotency_key=synth_idem_key,
+                    timeout=35.0,
+                )
         except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError):
             status, payload = 502, {"error": "agent-api-unreachable"}
 
@@ -1444,6 +1520,62 @@ class BuddyState:
                 "error": "internal-signing-key-missing",
                 "answer": "Internal signing key is missing or too short; Stage 3 synthesis is disabled.",
             }
+
+        # Sync POST /synthesize returns 200 with direct answer (no async job id to poll).
+        if not use_fanout and status == 200 and isinstance(payload.get("answer"), str):
+            events: set[str] = set()
+            if self.switch_position != "run":
+                events.add("kill-switch")
+            mode, _, clean_answer, _ = self._apply_voice_check(
+                question=question,
+                humor=humor,
+                events=events,
+                server_events=server_events,
+                assistant_mode=effective_legacy_mode,
+                stance=stance,
+                answer=payload["answer"],
+                raw_aside=None,
+            )
+            turn_obj = {
+                "id": turn_id,
+                "missionId": mission_id,
+                "operatorHash": op_hash,
+                "operatorText": question,
+                "humor": humor,
+                "requestedBy": op_display,
+                "stance": stance,
+                "stanceSource": stance_source,
+                "assistantMode": effective_legacy_mode,
+                "computeTier": compute_tier,
+                "stage": 3,
+                "tokenCost": float(payload.get("costUsd") or 0.0),
+                "mode": mode,
+                "events": sorted(events | server_events),
+                "answer": clean_answer,
+                "citations": [],
+                "learnLinks": [],
+                "aside": None,
+                "plan": None,
+                "trace": [],
+                "attention": [],
+                "droppedCount": 0,
+                "startedAtMonotonic": now_mono,
+                "lastProgressMonotonic": now_mono,
+                "pollRetryCount": 0,
+                "status": "completed",
+                "closeoutStatus": "completed",
+            }
+            self._append_trace_event(
+                turn_obj,
+                actor="coordinator",
+                kind="closeout",
+                summary="Completed synchronous Stage 3 synthesis.",
+            )
+            self._store_turn(turn_id, turn_obj)
+            self._store_idempotency(op_hash, idempotency_key, turn_id)
+            self.transcript_store.append_turn(turn_obj, operator_hash=op_hash)
+            self._save_mission_for_turn(turn_obj, operator_claim)
+            return turn_obj
 
         if status not in (200, 202) or not payload.get("id"):
             events = {"run-failed"}
@@ -2348,6 +2480,40 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 principal = self._require_principal()
                 if principal is None:
                     return
+                if state.agent_api_url and not state.sim_mode:
+                    inm = state._validate_if_none_match(self.headers.get("If-None-Match", ""))
+                    st, raw_b, rh = state._agent_api_raw_request(
+                        "/missions/latest",
+                        method="GET",
+                        operator_claim=principal,
+                        extra_headers=({"If-None-Match": inm} if inm else None),
+                        timeout=10.0,
+                    )
+                    if st == 304:
+                        self.send_response(304)
+                        self._send_security_headers()
+                        self.send_header("Cache-Control", "no-store")
+                        if rh.get("etag"):
+                            self.send_header("ETag", rh["etag"])
+                        self.end_headers()
+                        return
+                    if st == 200:
+                        data = json.loads(raw_b.decode("utf-8")) if raw_b else {}
+                        env = data.get("envelope", data) if isinstance(data, dict) else {}
+                        self._send_json(200, env, no_store=True)
+                        return
+                    if st in (403, 429, 503):
+                        err_body = json.loads(raw_b.decode("utf-8", errors="replace")) if raw_b else {"error": f"status-{st}"}
+                        self._send_json(st, err_body, no_store=True)
+                        return
+                    if st == 404:
+                        err_body = json.loads(raw_b.decode("utf-8", errors="replace")) if raw_b else {"error": "mission-not-found"}
+                        local_env = state.transcript_store.get_latest_mission(operator_hash=state.operator_hash_for(principal))
+                        if local_env is not None:
+                            self._send_json(200, local_env, no_store=True)
+                            return
+                        self._send_json(404, err_body, no_store=True)
+                        return
                 artifact = state.build_artifact("mission", operator_claim=principal)
                 self._send_json(200, artifact, no_store=True)
                 return
@@ -2362,12 +2528,46 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 principal = self._require_principal()
                 if principal is None:
                     return
-                raw_mid = path.split("/api/missions/", 1)[1]
+                raw_mid = urllib.parse.unquote(path.split("/api/missions/", 1)[1])
                 try:
                     valid_mid = mission_overview.validate_mission_id(raw_mid)
                 except ValueError:
                     self._send_json(400, {"error": "invalid-mission-id"}, no_store=True)
                     return
+                if state.agent_api_url and not state.sim_mode:
+                    inm = state._validate_if_none_match(self.headers.get("If-None-Match", ""))
+                    st, raw_b, rh = state._agent_api_raw_request(
+                        f"/missions/{valid_mid}",
+                        method="GET",
+                        operator_claim=principal,
+                        extra_headers=({"If-None-Match": inm} if inm else None),
+                        timeout=10.0,
+                    )
+                    if st == 304:
+                        self.send_response(304)
+                        self._send_security_headers()
+                        self.send_header("Cache-Control", "no-store")
+                        if rh.get("etag"):
+                            self.send_header("ETag", rh["etag"])
+                        self.end_headers()
+                        return
+                    if st == 200:
+                        data = json.loads(raw_b.decode("utf-8")) if raw_b else {}
+                        env = data.get("envelope", data) if isinstance(data, dict) else {}
+                        self._send_json(200, env, no_store=True)
+                        return
+                    if st in (400, 403, 429, 503):
+                        err_body = json.loads(raw_b.decode("utf-8", errors="replace")) if raw_b else {"error": f"status-{st}"}
+                        self._send_json(st, err_body, no_store=True)
+                        return
+                    if st == 404:
+                        err_body = json.loads(raw_b.decode("utf-8", errors="replace")) if raw_b else {"error": "mission-not-found"}
+                        local_env = state.transcript_store.get_mission(valid_mid, operator_hash=state.operator_hash_for(principal))
+                        if local_env is not None:
+                            self._send_json(200, local_env, no_store=True)
+                            return
+                        self._send_json(404, err_body, no_store=True)
+                        return
                 op_hash = state.operator_hash_for(principal)
                 mission_env = state.transcript_store.get_mission(valid_mid, operator_hash=op_hash)
                 if mission_env is None and state.sim_mode and valid_mid == "msn-demo000000000000000000000001":
@@ -2398,6 +2598,28 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 if art_kind not in ("posture", "plan", "evidence", "deploy", "benchmark", "mission"):
                     self._send_json(404, {"error": "artifact-not-found"})
                     return
+                if art_kind == "mission" and state.agent_api_url and not state.sim_mode:
+                    inm = state._validate_if_none_match(self.headers.get("If-None-Match", ""))
+                    st, raw_b, rh = state._agent_api_raw_request(
+                        "/missions/latest",
+                        method="GET",
+                        operator_claim=principal,
+                        extra_headers=({"If-None-Match": inm} if inm else None),
+                        timeout=10.0,
+                    )
+                    if st == 304:
+                        self.send_response(304)
+                        self._send_security_headers()
+                        self.send_header("Cache-Control", "no-store")
+                        if rh.get("etag"):
+                            self.send_header("ETag", rh["etag"])
+                        self.end_headers()
+                        return
+                    if st == 200:
+                        data = json.loads(raw_b.decode("utf-8")) if raw_b else {}
+                        env = data.get("envelope", data) if isinstance(data, dict) else {}
+                        self._send_json(200, env, no_store=True)
+                        return
                 try:
                     artifact = state.build_artifact(art_kind, operator_claim=principal)
                 except Tier2PostureUnavailableError as exc:
@@ -2426,6 +2648,28 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 principal = self._require_principal()
                 if principal is None:
                     return
+                if state.agent_api_url and not state.sim_mode:
+                    st, raw_b, _rh = state._agent_api_raw_request(
+                        "/missions/export",
+                        method="GET",
+                        operator_claim=principal,
+                        timeout=15.0,
+                    )
+                    if st == 200:
+                        self._send_json(
+                            200,
+                            {
+                                "tenantOnly": True,
+                                "retentionDays": transcript_store.RETENTION_DAYS,
+                                "jsonl": raw_b.decode("utf-8", errors="replace"),
+                            },
+                            no_store=True,
+                        )
+                        return
+                    if st in (403, 429, 503):
+                        err_body = json.loads(raw_b.decode("utf-8", errors="replace")) if raw_b else {"error": f"status-{st}"}
+                        self._send_json(st, err_body, no_store=True)
+                        return
                 op_hash = state.operator_hash_for(principal)
                 self._send_json(
                     200,
@@ -2434,6 +2678,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                         "retentionDays": transcript_store.RETENTION_DAYS,
                         "jsonl": state.transcript_store.export_jsonl(operator_hash=op_hash, require_owner=True),
                     },
+                    no_store=True,
                 )
                 return
 
@@ -2444,12 +2689,17 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 principal = self._require_principal()
                 if principal is None:
                     return
-                turn_id = path.split("/api/turns/", 1)[1].strip("/")
+                raw_turn_id = urllib.parse.unquote(path.split("/api/turns/", 1)[1].strip("/"))
+                if not re.fullmatch(r"[A-Za-z0-9_-]{4,128}", raw_turn_id) or ".." in raw_turn_id:
+                    self._send_json(400, {"error": "invalid-turn-id"}, no_store=True)
+                    return
+                turn_id = raw_turn_id
                 qs = urllib.parse.parse_qs(parsed.query)
-                try:
-                    after = int((qs.get("after") or ["0"])[0])
-                except ValueError:
-                    after = 0
+                after_raw = (qs.get("after") or ["0"])[0].strip()
+                if not after_raw.isdigit():
+                    self._send_json(400, {"error": "invalid-after-cursor"}, no_store=True)
+                    return
+                after = int(after_raw)
                 turn_obj = state.poll_turn(turn_id, principal)
                 if not turn_obj:
                     self._send_json(404, {"error": "turn-not-found"})
@@ -2716,6 +2966,36 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 if not turn_id or rating not in ("up", "down"):
                     self._send_json(400, {"error": "invalid-feedback"})
                     return
+                if state.agent_api_url and not state.sim_mode:
+                    # Decode-before-validate mission/turn id before upstream URL construction & signing.
+                    decoded_id = urllib.parse.unquote(turn_id)
+                    if not re.fullmatch(r"[A-Za-z0-9_-]{4,128}", decoded_id) or ".." in decoded_id:
+                        self._send_json(400, {"error": "invalid-feedback-id"}, no_store=True)
+                        return
+                    mission_id_target = decoded_id
+                    with state._lock:
+                        t_obj = state.turns.get(decoded_id)
+                        if isinstance(t_obj, dict) and t_obj.get("missionId"):
+                            mission_id_target = str(t_obj["missionId"])
+                    try:
+                        valid_mid = mission_overview.validate_mission_id(mission_id_target)
+                    except ValueError:
+                        self._send_json(400, {"error": "invalid-mission-id"}, no_store=True)
+                        return
+                    st, raw_b, _rh = state._agent_api_raw_request(
+                        f"/missions/{valid_mid}/feedback",
+                        method="POST",
+                        body={"rating": rating, "reason": reason},
+                        operator_claim=principal,
+                        timeout=10.0,
+                    )
+                    if st == 200:
+                        self._send_json(200, {"recorded": True, "tenantOnly": True, "turnId": turn_id}, no_store=True)
+                        return
+                    if st in (400, 403, 404, 429, 503, 507):
+                        err_body = json.loads(raw_b.decode("utf-8", errors="replace")) if raw_b else {"error": f"status-{st}"}
+                        self._send_json(st, err_body, no_store=True)
+                        return
                 updated = state.transcript_store.record_feedback(
                     turn_id,
                     rating,
@@ -2725,7 +3005,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 if not updated:
                     self._send_json(404, {"error": "turn-not-found"})
                     return
-                self._send_json(200, {"recorded": True, "tenantOnly": True, "turnId": turn_id})
+                self._send_json(200, {"recorded": True, "tenantOnly": True, "turnId": turn_id}, no_store=True)
                 return
 
             if path == "/api/switch/trip":
