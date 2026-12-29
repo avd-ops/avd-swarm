@@ -901,6 +901,270 @@ class TestEndToEndRouteIntegrations(unittest.TestCase):
             srv_ok.shutdown()
             srv_ok.server_close()
 
+    def test_fanout_mcp_prewarm_progress_max_tokens_and_error_summary(self) -> None:
+        import asyncio
+        import importlib
+        import os
+        import types
+        from unittest import mock
+
+        sys.path.insert(0, str(ROOT / "scripts" / "tests"))
+        import test_agent_api_startup as startup_helpers
+
+        base_env = {
+            "AZURE_TENANT_ID": TID,
+            "BLUEPRINT_APP_ID": "bp-test",
+            "UAMI_CLIENT_ID": "uami-test",
+            "MCP_APP_ID": "mcp-test",
+            "MCP_URL": "https://mcp.example.invalid",
+            "OPERATOR_OID": OID,
+            "BUDDY_CALLER_OID": "buddy-oid",
+            "MCP_CALLER_OID": "mcp-oid",
+            "MODEL_PRICES_FILE": str(ROOT / "governance" / "model-prices.yml"),
+            "GATEWAY_CONFIG_FILE": str(ROOT / "governance" / "gateway.yml"),
+            "AVD_INTERNAL_SIGNING_KEY": BUDDY_KEY,
+            "CONTENT_SAFETY_ENDPOINT": "https://cs.example.invalid",
+            "PROMPT_SHIELDS_MODE": "enforce",
+            "AVD_HOSTED": "0",
+            "MODEL_PROVIDER": "azure-openai",
+        }
+
+        def _fake_jwt(aud: str) -> str:
+            hdr = base64.urlsafe_b64encode(b'{"alg":"none"}').rstrip(b"=").decode("ascii")
+            pay = base64.urlsafe_b64encode(json.dumps({"aud": aud, "idtyp": "app"}).encode("utf-8")).rstrip(b"=").decode("ascii")
+            return f"{hdr}.{pay}.sig"
+
+        saved = startup_helpers._install_stubs()
+        saved_main = sys.modules.pop("main", None)
+        try:
+            with mock.patch.dict(os.environ, base_env, clear=False):
+                main_mod = importlib.import_module("main")
+
+                async def _fake_get_token(scope: str):
+                    return types.SimpleNamespace(token=_fake_jwt(scope))
+
+                # 1. _warm_mcp_server retries transient TimeoutError and returns True on recovery, False on exhaustion.
+                init_calls = {"n": 0}
+                sleeps: list[float] = []
+
+                class _WarmHttpClient:
+                    def __init__(self, **_kwargs):
+                        pass
+
+                    async def __aenter__(self):
+                        return self
+
+                    async def __aexit__(self, *args):
+                        return False
+
+                class _WarmStreamCtx:
+                    async def __aenter__(self):
+                        return (object(), object())
+
+                    async def __aexit__(self, *args):
+                        return False
+
+                class _WarmSession:
+                    def __init__(self, _read, _write):
+                        pass
+
+                    async def __aenter__(self):
+                        return self
+
+                    async def __aexit__(self, *args):
+                        return False
+
+                    async def initialize(self):
+                        init_calls["n"] += 1
+                        if init_calls["n"] == 1:
+                            raise TimeoutError("cold start")
+
+                async def _fake_sleep(secs: float):
+                    sleeps.append(secs)
+
+                fake_mi = types.SimpleNamespace(get_token=_fake_get_token)
+                with (
+                    mock.patch.object(main_mod, "managed_identity", fake_mi),
+                    mock.patch.object(main_mod.httpx, "AsyncClient", _WarmHttpClient),
+                    mock.patch.object(main_mod, "streamable_http_client", lambda *_a, **_kw: _WarmStreamCtx()),
+                    mock.patch.object(main_mod, "ClientSession", _WarmSession),
+                ):
+                    warmed = asyncio.run(main_mod._warm_mcp_server("", max_attempts=2, retry_delay=1.5, sleep=_fake_sleep))
+                self.assertTrue(warmed)
+                self.assertEqual(init_calls["n"], 2)
+                self.assertEqual(sleeps, [1.5])
+
+                class _AlwaysTimeoutSession(_WarmSession):
+                    async def initialize(self):
+                        raise TimeoutError("still cold")
+
+                with (
+                    mock.patch.object(main_mod, "managed_identity", fake_mi),
+                    mock.patch.object(main_mod.httpx, "AsyncClient", _WarmHttpClient),
+                    mock.patch.object(main_mod, "streamable_http_client", lambda *_a, **_kw: _WarmStreamCtx()),
+                    mock.patch.object(main_mod, "ClientSession", _AlwaysTimeoutSession),
+                ):
+                    exhausted = asyncio.run(main_mod._warm_mcp_server("", max_attempts=2, retry_delay=0.1, sleep=_fake_sleep))
+                self.assertFalse(exhausted)
+
+                # 2. run_specialist forwards max_tokens/timeout to ask_claude and emits progress ticks.
+                captured_ask: dict[str, object] = {}
+                progress_events: list[tuple[str, str]] = []
+
+                async def _fake_ask_claude(model, effort, system, tools, messages, totals, **kwargs):
+                    captured_ask["model"] = model
+                    captured_ask["max_tokens"] = kwargs.get("max_tokens")
+                    captured_ask["timeout"] = kwargs.get("timeout")
+                    return "ok"
+
+                class _OkSession(_WarmSession):
+                    async def initialize(self):
+                        return None
+
+                    async def list_tools(self, cursor=None):
+                        return types.SimpleNamespace(tools=[object()], next_cursor=None)
+
+                async def _fake_loop(**kwargs):
+                    return await kwargs["ask_fn"]("sys", [], [{"role": "user", "content": "hi"}])
+
+                with (
+                    mock.patch.object(main_mod, "managed_identity", fake_mi),
+                    mock.patch.object(main_mod.httpx, "AsyncClient", _WarmHttpClient),
+                    mock.patch.object(main_mod, "streamable_http_client", lambda *_a, **_kw: _WarmStreamCtx()),
+                    mock.patch.object(main_mod, "ClientSession", _OkSession),
+                    mock.patch.object(main_mod, "ask_claude", _fake_ask_claude),
+                    mock.patch.object(main_mod.specialists, "run_specialist_loop", _fake_loop),
+                ):
+                    out = asyncio.run(
+                        main_mod.run_specialist(
+                            "hosts",
+                            "check pool",
+                            "gpt-4.1-mini",
+                            "",
+                            {},
+                            {},
+                            main_mod.new_shield(),
+                            max_tokens=1000,
+                            on_progress=lambda kind, summary: progress_events.append((kind, summary)),
+                        )
+                    )
+                self.assertEqual(out, "ok")
+                self.assertEqual(captured_ask["max_tokens"], 1000)
+                self.assertEqual(captured_ask["timeout"], main_mod.specialists.STEP_TIMEOUT_S)
+                self.assertEqual([k for k, _ in progress_events], ["tool_result", "tool_call"])
+
+                # 3. _run_fanout_job pre-warms MCP before run_fanout_round and persists redacted error.message on failure.
+                order: list[str] = []
+                stored_jobs: dict[str, dict[str, object]] = {}
+
+                class _FakeJobStore:
+                    def put_job(self, job_id, payload):
+                        stored_jobs[job_id] = payload
+
+                class _FakeMissionStore:
+                    async def save_mission(self, **_kwargs):
+                        return None
+
+                async def _fake_warm(_identity):
+                    order.append("warm")
+                    return True
+
+                async def _fake_fanout(**_kwargs):
+                    order.append("fanout")
+                    return {
+                        "status": "failed",
+                        "answer": "",
+                        "traceEvents": [],
+                        "missionOverview": {
+                            "attention": [
+                                {"summary": f"hosts timed out for {TID}"},
+                                {"summary": f"hosts timed out for {TID}"},
+                            ]
+                        },
+                        "hadAmbiguousFailure": False,
+                        "actualCostUsd": 0.0,
+                        "callsUsed": 1,
+                        "costStatus": "settled",
+                    }
+
+                fake_ledger = types.SimpleNamespace(
+                    hold_reservation=lambda _r: None,
+                    settle_reservation=lambda _r, _c: None,
+                )
+                with (
+                    mock.patch.object(main_mod, "_warm_mcp_server", _fake_warm),
+                    mock.patch.object(main_mod.specialists, "run_fanout_round", _fake_fanout),
+                    mock.patch.object(main_mod, "get_job_store", lambda: _FakeJobStore()),
+                    mock.patch.object(main_mod, "get_mission_store", lambda: _FakeMissionStore()),
+                    mock.patch.object(main_mod, "get_ledger", lambda: fake_ledger),
+                    mock.patch.object(main_mod, "get_mission_schemas", lambda: None),
+                    mock.patch.object(main_mod, "get_f0_budget", lambda: None),
+                ):
+                    asyncio.run(
+                        main_mod._run_fanout_job(
+                            job_id="job-1",
+                            mission_id="mis-1",
+                            question="check health",
+                            selected_specialists=["hosts"],
+                            provider="azure-openai",
+                            model_id="gpt-4.1-mini",
+                            max_tokens=1000,
+                            verified={"operatorHash": "op-hash", "tid": TID, "oid": OID},
+                            reservation_id="res-1",
+                            binding_remaining_usd=1.0,
+                        )
+                    )
+                self.assertEqual(order, ["warm", "fanout"])
+                saved_job = stored_jobs["job-1"]
+                self.assertEqual(saved_job["status"], "failed")
+                err = saved_job["error"]
+                self.assertEqual(err["step"], "fanout")
+                self.assertEqual(err["type"], "SpecialistsFailed")
+                self.assertIn("hosts timed out", err["message"])
+                self.assertNotIn(TID, err["message"])
+        finally:
+            sys.modules.pop("main", None)
+            if saved_main is not None:
+                sys.modules["main"] = saved_main
+            startup_helpers._restore_stubs(saved)
+
+    def test_buddy_fanout_timeout_and_poll_timeout(self) -> None:
+        from unittest import mock
+
+        import server as buddy_server
+
+        self.assertEqual(buddy_server.FANOUT_TIMEOUT_S, 180.0)
+        captured: dict[str, object] = {}
+
+        state = buddy_server.BuddyState(
+            sim_mode=False,
+            switch_position="run",
+            agent_api_url="https://agents.internal",
+            internal_signing_key=BUDDY_KEY,
+        )
+        op_claim = {"tid": TID, "oid": OID}
+        op_hash = state.operator_hash_for(op_claim)
+        state.turns["t-1"] = {
+            "id": "t-1",
+            "status": "running",
+            "jobId": "job-1",
+            "operatorHash": op_hash,
+            "operatorText": "check host pools and cost",
+            "trace": [],
+        }
+
+        def _fake_req(path, method="GET", operator_claim=None, timeout=None, **_kwargs):
+            captured["path"] = path
+            captured["method"] = method
+            captured["timeout"] = timeout
+            return 200, {"status": "running", "traceEvents": []}
+
+        with mock.patch.object(state, "_agent_api_request", side_effect=_fake_req):
+            state.poll_turn("t-1", op_claim)
+        self.assertEqual(captured["path"], "/ask/job-1")
+        self.assertEqual(captured["method"], "GET")
+        self.assertEqual(captured["timeout"], 10.0)
+
 
 if __name__ == "__main__":
     unittest.main()

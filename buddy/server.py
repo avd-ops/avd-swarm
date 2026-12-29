@@ -144,7 +144,7 @@ MAX_CONCURRENT_REQUESTS = 64
 STATUS_CACHE_TTL_S = 30.0
 MAX_POLL_RETRIES = 3
 STEP_TIMEOUT_S = 30.0
-FANOUT_TIMEOUT_S = 90.0
+FANOUT_TIMEOUT_S = 180.0
 STALL_THRESHOLD_S = 25.0
 _DIGITS_RE = re.compile(r"\A\d+\Z")
 _UUID_CANONICAL_RE = re.compile(
@@ -1967,7 +1967,7 @@ class BuddyState:
                 f"/ask/{urllib.parse.quote(job_id, safe='')}",
                 method="GET",
                 operator_claim=operator_claim,
-                timeout=min(4.0, STEP_TIMEOUT_S),
+                timeout=min(10.0, STEP_TIMEOUT_S),
             )
             if status != 200:
                 poll_failed = True

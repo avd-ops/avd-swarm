@@ -38,6 +38,7 @@ import sys
 import time
 import urllib.parse
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -1038,8 +1039,68 @@ async def concierge_facts_call(ids: list[str]) -> dict:
     return await asyncio.to_thread(svc.facts, ids, snapshot=snap)
 
 
+def _is_transient_mcp_error(exc: BaseException) -> bool:
+    if isinstance(exc, BaseExceptionGroup):
+        return bool(exc.exceptions) and all(_is_transient_mcp_error(sub) for sub in exc.exceptions)
+    transient_types = tuple(
+        cls for cls in (
+            TimeoutError,
+            getattr(httpx, "TimeoutException", None),
+            getattr(httpx, "ConnectError", None),
+            getattr(httpx, "RemoteProtocolError", None),
+        )
+        if isinstance(cls, type)
+    )
+    if transient_types and isinstance(exc, transient_types):
+        return True
+    response = getattr(exc, "response", None)
+    status_code = getattr(response, "status_code", None)
+    return isinstance(status_code, int) and status_code in (429, 502, 503, 504)
+
+
+async def _warm_mcp_server(
+    identity_app_id: str,
+    *,
+    max_attempts: int = 3,
+    attempt_timeout: float = 45.0,
+    retry_delay: float = 5.0,
+    sleep: Callable[[float], Any] = asyncio.sleep,
+) -> bool:
+    """Pre-warms the internal scale-to-zero MCP Container App before specialist fan-out."""
+    if not MCP_URL or not (identity_app_id or (MODEL_PROVIDER == "azure-openai" and MCP_APP_ID)):
+        return False
+    if identity_app_id:
+        token = await agent_identity_token(identity_app_id, f"api://{MCP_APP_ID}/.default")
+    else:
+        token = (await managed_identity.get_token(f"api://{MCP_APP_ID}/.default")).token
+    for attempt in range(1, max_attempts + 1):
+        try:
+            async with (
+                httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=attempt_timeout) as http_client,
+                streamable_http_client(MCP_URL, http_client=http_client) as (read, write),
+                ClientSession(read, write) as session,
+            ):
+                await session.initialize()
+            return True
+        except Exception as exc:
+            if attempt < max_attempts and _is_transient_mcp_error(exc):
+                log.warning(
+                    "MCP pre-warm transient error (attempt %d/%d): %s; retrying in %.1fs",
+                    attempt,
+                    max_attempts,
+                    type(exc).__name__,
+                    retry_delay,
+                )
+                await sleep(retry_delay)
+                continue
+            log.warning("MCP pre-warm failed (attempt %d/%d): %s", attempt, max_attempts, type(exc).__name__)
+            return False
+    return False
+
+
 async def run_specialist(agent: str, question: str, model: str, identity_app_id: str, totals: dict,
-                         evidence: dict, guard: Shield) -> str:
+                         evidence: dict, guard: Shield, *, max_tokens: int = MAX_TOKENS,
+                         on_progress: Callable[[str, str], None] | None = None) -> str:
     allowed_tools = SPECIALIST_ALLOWED_TOOLS[agent]
     if identity_app_id:
         token = await agent_identity_token(identity_app_id, f"api://{MCP_APP_ID}/.default")
@@ -1069,6 +1130,8 @@ async def run_specialist(agent: str, question: str, model: str, identity_app_id:
                     cursor = getattr(page, "next_cursor", None)
                     if not cursor or not page.tools:
                         break
+                if on_progress is not None:
+                    on_progress("tool_result", f"listed {len(offered)} MCP tools")
 
                 async def call_mcp_tool(name: str, input_args: dict) -> tuple[str, bool]:
                     if name in win365_graph.WIN365_READ_TOOLS:
@@ -1093,6 +1156,21 @@ async def run_specialist(agent: str, question: str, model: str, identity_app_id:
                     is_error = bool(getattr(result, "is_error", False))
                     return content, is_error
 
+                async def _ask_specialist(system, tools, messages):
+                    if on_progress is not None:
+                        on_progress("tool_call", f"calling {model} for {agent}")
+                    return await ask_claude(
+                        model,
+                        HOSTS_EFFORT,
+                        system,
+                        tools,
+                        messages,
+                        totals,
+                        max_tokens=max_tokens,
+                        prompt_caching=False,
+                        timeout=specialists.STEP_TIMEOUT_S,
+                    )
+
                 return await specialists.run_specialist_loop(
                     agent=agent,
                     question=question,
@@ -1100,9 +1178,7 @@ async def run_specialist(agent: str, question: str, model: str, identity_app_id:
                     offered_mcp_tools=offered,
                     rag=rag,
                     guard=guard,
-                    ask_fn=lambda system, tools, messages: ask_claude(
-                        model, HOSTS_EFFORT, system, tools, messages, totals, prompt_caching=False
-                    ),
+                    ask_fn=_ask_specialist,
                     call_mcp_tool=call_mcp_tool,
                     evidence=evidence,
                     default_scope=SCOPE,
@@ -1503,6 +1579,25 @@ def _resolve_fanout_model() -> tuple[str, str, int]:
     return MODEL_PROVIDER, model_id, max_tokens
 
 
+def _summarize_fanout_failure(outcome: dict[str, Any], egress: EgressChokepoint) -> str:
+    """Builds a bounded, redacted summary of specialist failures for Buddy closeout messages."""
+    attention = (outcome.get("missionOverview") or {}).get("attention") or []
+    parts: list[str] = []
+    seen: set[str] = set()
+    for item in attention:
+        if not isinstance(item, dict):
+            continue
+        raw = str(item.get("summary") or "").strip()
+        if not raw:
+            continue
+        clean = egress.scrub_string(raw) or raw
+        if clean not in seen:
+            seen.add(clean)
+            parts.append(clean)
+    summary = "; ".join(parts) if parts else "All specialists failed during fan-out."
+    return summary[:240]
+
+
 async def _run_fanout_job(
     *,
     job_id: str,
@@ -1541,8 +1636,18 @@ async def _run_fanout_job(
         steps_used += 1
         try:
             answer_text = await asyncio.wait_for(
-                run_specialist(agent, q, model_id, AGENT_IDENTITY_APP_ID, totals, evidence, guard),
-                timeout=specialists.STEP_TIMEOUT_S,
+                run_specialist(
+                    agent,
+                    q,
+                    model_id,
+                    AGENT_IDENTITY_APP_ID,
+                    totals,
+                    evidence,
+                    guard,
+                    max_tokens=max_tokens,
+                    on_progress=emit,
+                ),
+                timeout=specialists.FANOUT_TIMEOUT_S,
             )
         except Exception as exc:
             definitive = openai_compat.is_definitive_refusal(exc)
@@ -1598,6 +1703,7 @@ async def _run_fanout_job(
         )
 
     try:
+        await _warm_mcp_server(AGENT_IDENTITY_APP_ID)
         outcome = await specialists.run_fanout_round(
             mission_id=mission_id,
             question=q_safe if (q_safe := egress.scrub_string(question)) else question,
@@ -1634,29 +1740,33 @@ async def _run_fanout_job(
             log.warning("failed to persist mission %s: %s", mission_id, save_err)
             blob_path = ""
 
-        jstore.put_job(
-            job_id,
-            {
-                "status": "done" if outcome["status"] in ("completed", "partial") else "failed",
+        job_payload: dict[str, Any] = {
+            "status": "done" if outcome["status"] in ("completed", "partial") else "failed",
+            "missionId": mission_id,
+            "operatorHash": verified["operatorHash"],
+            "tenantId": verified["tid"],
+            "operatorOid": verified["oid"],
+            "idempotencyKey": reservation_id,
+            "reservationId": reservation_id,
+            "blobPath": blob_path,
+            "traceEvents": outcome["traceEvents"],
+            "missionOverview": outcome["missionOverview"],
+            "result": {
+                "answer": outcome["answer"],
+                "status": outcome["status"],
+                "costStatus": outcome["costStatus"],
+                "actualCostUsd": outcome["actualCostUsd"],
+                "callsUsed": outcome["callsUsed"],
                 "missionId": mission_id,
-                "operatorHash": verified["operatorHash"],
-                "tenantId": verified["tid"],
-                "operatorOid": verified["oid"],
-                "idempotencyKey": reservation_id,
-                "reservationId": reservation_id,
-                "blobPath": blob_path,
-                "traceEvents": outcome["traceEvents"],
-                "missionOverview": outcome["missionOverview"],
-                "result": {
-                    "answer": outcome["answer"],
-                    "status": outcome["status"],
-                    "costStatus": outcome["costStatus"],
-                    "actualCostUsd": outcome["actualCostUsd"],
-                    "callsUsed": outcome["callsUsed"],
-                    "missionId": mission_id,
-                },
             },
-        )
+        }
+        if outcome["status"] not in ("completed", "partial"):
+            job_payload["error"] = {
+                "step": "fanout",
+                "type": "SpecialistsFailed",
+                "message": _summarize_fanout_failure(outcome, egress),
+            }
+        jstore.put_job(job_id, job_payload)
     except Exception as exc:
         _handle_reservation_failure(reservation_id, exc)
         log.exception("fanout job %s failed", job_id)
