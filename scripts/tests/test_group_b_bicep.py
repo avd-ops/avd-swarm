@@ -79,13 +79,24 @@ class GroupBBicepHardeningTests(unittest.TestCase):
             "param enableKqlLogs bool = false",
             "resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = if (enableKqlLogs)",
             "resource hostPoolLogs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (enableKqlLogs)",
-            "destination: enableKqlLogs ? 'log-analytics' : 'none'",
-            "logAnalyticsConfiguration: enableKqlLogs ? {",
+            "appLogsConfiguration: enableKqlLogs ? {",
+            "destination: 'log-analytics'",
+            "logAnalyticsConfiguration: {",
             "external: mcpExternalIngress",
             "external: false",
             "allowInsecure: false",
         ):
             self.assertIn(expected, self.s1a)
+
+        mcp_env_block = _extract_block(
+            self.s1a,
+            "resource mcpEnvironment 'Microsoft.App/managedEnvironments@2024-03-01'",
+        )
+        mcp_env_code = "\n".join(
+            line for line in mcp_env_block.splitlines() if not line.lstrip().startswith("//")
+        )
+        self.assertNotIn("'none'", mcp_env_code)
+        self.assertIn("} : null", mcp_env_code)
 
     def test_s1a_digest_pinned_image_and_signing_key(self) -> None:
         self.assertRegex(

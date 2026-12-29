@@ -139,8 +139,8 @@ resource buddyApp 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'AGENT_MODEL', value: agentModel }
             { name: 'TOKEN_SPEND_CAP_USD', value: tokenSpendCapUsd }
             // F8: Application Insights disabled; APPINSIGHTS_DISABLED='true' alone does not stop ACA
-            // platform Log Analytics billing unless the Consumption managed environment sets
-            // appLogsConfiguration.destination == 'none' (--logs-destination none).
+            // platform Log Analytics billing unless the Consumption managed environment omits
+            // appLogsConfiguration (null in Bicep; --logs-destination none in Azure CLI).
             { name: 'APPINSIGHTS_DISABLED', value: 'true' }
           ], wireSigningKey ? [
             { name: 'AVD_INTERNAL_SIGNING_KEY', secretRef: 'internal-signing-key' }

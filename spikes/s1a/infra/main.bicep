@@ -165,13 +165,15 @@ resource mcpEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' = {
     vnetConfiguration: {
       infrastructureSubnetId: vnet.properties.subnets[0].id
     }
-    appLogsConfiguration: {
-      destination: enableKqlLogs ? 'log-analytics' : 'none'
-      logAnalyticsConfiguration: enableKqlLogs ? {
+    // Omit appLogsConfiguration (null) when enableKqlLogs is false: Microsoft.App/managedEnvironments@2024-03-01
+    // rejects destination: 'none' at ARM preflight (use null in Bicep; --logs-destination none in Azure CLI).
+    appLogsConfiguration: enableKqlLogs ? {
+      destination: 'log-analytics'
+      logAnalyticsConfiguration: {
         customerId: logs!.properties.customerId
         sharedKey: logs!.listKeys().primarySharedKey
-      } : null
-    }
+      }
+    } : null
   }
 }
 

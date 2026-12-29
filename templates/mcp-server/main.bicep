@@ -141,8 +141,8 @@ resource mcpApp 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'SWARM_MCP_ALLOWED_ORIGINS', value: allowedOrigins }
             { name: 'KILL_SWITCH_POSITION', value: switchPosition }
             // Application Insights disabled; APPINSIGHTS_DISABLED='true' alone does not stop ACA
-            // platform Log Analytics billing unless the Consumption managed environment sets
-            // appLogsConfiguration.destination == 'none' (--logs-destination none).
+            // platform Log Analytics billing unless the Consumption managed environment omits
+            // appLogsConfiguration (null in Bicep; --logs-destination none in Azure CLI).
             { name: 'APPINSIGHTS_DISABLED', value: 'true' }
           ], wireAgentApi ? [
             { name: 'AVD_HOSTED', value: '1' }
