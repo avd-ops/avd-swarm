@@ -1106,6 +1106,141 @@ class Mcp2026HardeningTests(unittest.TestCase):
             azure_readonly.fetch_azure_retail_price(f"Standard_D{i}_v5", "eastus2", opener=fake_price_opener)
         self.assertLessEqual(len(azure_readonly._PRICE_CACHE), 256)
 
+    def test_learn_prompt_2026_headers_kill_switch_scopes_and_rate_limits(self) -> None:
+        # prompts/list returns 9 prompts while frozen allowlist stays 12 tools
+        st_list, _, raw_list = self._conn_req(
+            "POST",
+            "/mcp",
+            body={"jsonrpc": "2.0", "id": 1, "method": "prompts/list"},
+            headers={"Authorization": "Bearer tok-harness-read", "MCP-Protocol-Version": "2026-07-28"},
+        )
+        self.assertEqual(st_list, 200)
+        prompts_out = json.loads(raw_list.decode("utf-8"))["result"]["prompts"]
+        self.assertEqual(len(prompts_out), 9)
+        self.assertIn("learn", {p["name"] for p in prompts_out})
+
+        # 2026-07-28 Mcp-Method + Mcp-Name (=?base64?bGVhcm4=?=) + cache headers on learn
+        self.assertEqual(_b64_mcp_name("learn"), "=?base64?bGVhcm4=?=")
+        st_ok, _, raw_ok = self._conn_req(
+            "POST",
+            "/mcp",
+            body={
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "prompts/get",
+                "params": {
+                    "name": "learn",
+                    "arguments": {"lane": "swarm", "source_kind": "operator-correction", "target_id": "case-01"},
+                },
+            },
+            headers={
+                "Authorization": "Bearer tok-harness-read",
+                "MCP-Protocol-Version": "2026-07-28",
+                "Mcp-Method": "prompts/get",
+                "Mcp-Name": "=?base64?bGVhcm4=?=",
+            },
+        )
+        self.assertEqual(st_ok, 200)
+        learn_res = json.loads(raw_ok.decode("utf-8"))["result"]
+        self.assertEqual(learn_res["resultType"], "complete")
+        self.assertEqual(learn_res["cacheScope"], "private")
+        self.assertEqual(learn_res["ttlMs"], 0)
+        self.assertIn("<untrusted_avd_data nonce=", learn_res["messages"][0]["content"]["text"])
+
+        # Negative target_id (dot / Windows reserved) -> 400 -32602
+        for bad_target in ("bad.dot", "NUL", "-dash"):
+            st_bad, _, raw_bad = self._conn_req(
+                "POST",
+                "/mcp",
+                body={
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "prompts/get",
+                    "params": {
+                        "name": "learn",
+                        "arguments": {"lane": "swarm", "source_kind": "lab-finding", "target_id": bad_target},
+                    },
+                },
+                headers={"Authorization": "Bearer tok-harness-read", "MCP-Protocol-Version": "2026-07-28"},
+            )
+            self.assertEqual(st_bad, 400, bad_target)
+            self.assertEqual(json.loads(raw_bad.decode("utf-8"))["error"]["code"], -32602)
+
+        # Harness.Propose without Harness.Read -> 403 insufficient-scope on learn
+        st_sc, hdrs_sc, _ = self._conn_req(
+            "POST",
+            "/mcp",
+            body={
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "prompts/get",
+                "params": {"name": "learn", "arguments": {"lane": "evidence", "source_kind": "benchmark-run"}},
+            },
+            headers={"Authorization": "Bearer tok-harness-propose", "MCP-Protocol-Version": "2026-07-28"},
+        )
+        self.assertEqual(st_sc, 403)
+        self.assertIn('error="insufficient_scope"', hdrs_sc.get("www-authenticate", ""))
+
+        # Kill-switch matrix on prompts/get learn: halt-actions allowed, halt-agents 403 (harness), halt-all 503
+        self.cfg.switch_position = "halt-actions"
+        st_ha, _, _ = self._conn_req(
+            "POST",
+            "/mcp",
+            body={
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "prompts/get",
+                "params": {"name": "learn", "arguments": {"lane": "swarm", "source_kind": "triage-incident"}},
+            },
+            headers={"Authorization": "Bearer tok-harness-read", "MCP-Protocol-Version": "2026-07-28"},
+        )
+        self.assertEqual(st_ha, 200)
+
+        self.cfg.switch_position = "halt-agents"
+        st_hg, _, _ = self._conn_req(
+            "POST",
+            "/mcp",
+            body={
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "prompts/get",
+                "params": {"name": "learn", "arguments": {"lane": "swarm", "source_kind": "triage-incident"}},
+            },
+            headers={"Authorization": "Bearer tok-harness-read", "MCP-Protocol-Version": "2026-07-28"},
+        )
+        self.assertEqual(st_hg, 403)
+        self.assertEqual(self.state.rejections.entries[-1]["tool"], "prompt:learn")
+
+        self.cfg.switch_position = "halt-all"
+        st_hall, _, _ = self._conn_req(
+            "POST",
+            "/mcp",
+            body={
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "prompts/get",
+                "params": {"name": "learn", "arguments": {"lane": "swarm", "source_kind": "triage-incident"}},
+            },
+            headers={"Authorization": "Bearer tok-human-rw", "MCP-Protocol-Version": "2026-07-28"},
+        )
+        self.assertEqual(st_hall, 503)
+        self.assertEqual(self.state.rejections.entries[-1]["tool"], "prompt:learn")
+
+        # Mode B per-(oid, prompt:learn) and per-oid rate limits
+        self.cfg.switch_position = "run"
+        self.cfg.pre_auth_rpm = 500
+        self.cfg.post_auth_tool_rpm = 2
+        self.cfg.post_auth_oid_rpm = 5
+        self.assertTrue(self.state.check_post_auth_rate_limit("oid-prompt-rl", "prompt:learn"))
+        self.assertTrue(self.state.check_post_auth_rate_limit("oid-prompt-rl", "prompt:learn"))
+        self.assertFalse(self.state.check_post_auth_rate_limit("oid-prompt-rl", "prompt:learn"))
+        # Different prompt key under same oid still allowed until oid_rpm (5)
+        self.assertTrue(self.state.check_post_auth_rate_limit("oid-prompt-rl", "prompt:assess"))
+        # Unknown prompts collapse to prompt:__unknown__
+        self.assertTrue(self.state.check_post_auth_rate_limit("oid-prompt-rl", "prompt:nonexistent1"))
+        self.assertTrue(self.state.check_post_auth_rate_limit("oid-prompt-rl", "prompt:nonexistent2"))
+        self.assertFalse(self.state.check_post_auth_rate_limit("oid-prompt-rl", "prompt:nonexistent3"))
+
 
 if __name__ == "__main__":
     unittest.main()
