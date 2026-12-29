@@ -267,12 +267,14 @@
           "gpuVramGiB": 0,
           "gridIncludedMaxUsers": 0,
           "ahbHourly": {
-            "status": "unavailable",
-            "reason": "not-pinned-in-offline-seed"
+            "value": 0.233,
+            "billingUnit": "perHour",
+            "priceSemantics": "hourly"
           },
           "windowsPaygHourly": {
-            "status": "unavailable",
-            "reason": "not-pinned-in-offline-seed"
+            "value": 0.417,
+            "billingUnit": "perHour",
+            "priceSemantics": "hourly"
           },
           "sp1yHourly": {
             "status": "unavailable",
@@ -307,8 +309,9 @@
             "priceSemantics": "hourly"
           },
           "windowsPaygHourly": {
-            "status": "unavailable",
-            "reason": "not-pinned-in-offline-seed"
+            "value": 0.834,
+            "billingUnit": "perHour",
+            "priceSemantics": "hourly"
           },
           "sp1yHourly": {
             "status": "unavailable",
@@ -688,9 +691,9 @@
           },
           "minGiB": 32,
           "freeIopsBase": 3000,
-          "freeIopsPerGiB": 1,
+          "freeIopsPerGiB": 0,
           "freeThroughputBaseMibps": 100,
-          "freeThroughputPerGiBMibps": 0.04,
+          "freeThroughputPerGiBMibps": 0,
           "metadataIopsCeiling": 35000,
           "dataIopsCeiling": 102400,
           "metadataIopsUncachedCeiling": 12000
@@ -710,9 +713,9 @@
           },
           "minGiB": 32,
           "freeIopsBase": 3000,
-          "freeIopsPerGiB": 1,
+          "freeIopsPerGiB": 0,
           "freeThroughputBaseMibps": 100,
-          "freeThroughputPerGiBMibps": 0.04,
+          "freeThroughputPerGiBMibps": 0,
           "metadataIopsCeiling": 35000,
           "dataIopsCeiling": 102400,
           "metadataIopsUncachedCeiling": 12000
@@ -734,10 +737,10 @@
             "priceSemantics": "hourly"
           },
           "minGiB": 32,
-          "freeIopsBase": 500,
-          "freeIopsPerGiB": 0.2,
-          "freeThroughputBaseMibps": 60,
-          "freeThroughputPerGiBMibps": 0.02,
+          "freeIopsBase": 0,
+          "freeIopsPerGiB": 0,
+          "freeThroughputBaseMibps": 0,
+          "freeThroughputPerGiBMibps": 0,
           "iopsCeiling": 50000,
           "throughputCeilingMiBps": 5120,
           "metadataIopsCeiling": 12000
@@ -756,10 +759,10 @@
             "reason": "not-pinned-in-offline-seed"
           },
           "minGiB": 32,
-          "freeIopsBase": 500,
-          "freeIopsPerGiB": 0.2,
-          "freeThroughputBaseMibps": 60,
-          "freeThroughputPerGiBMibps": 0.02,
+          "freeIopsBase": 0,
+          "freeIopsPerGiB": 0,
+          "freeThroughputBaseMibps": 0,
+          "freeThroughputPerGiBMibps": 0,
           "iopsCeiling": 50000,
           "throughputCeilingMiBps": 5120,
           "metadataIopsCeiling": 12000
@@ -1733,9 +1736,9 @@
           },
           "minGiB": 32,
           "freeIopsBase": 3000,
-          "freeIopsPerGiB": 1,
+          "freeIopsPerGiB": 0,
           "freeThroughputBaseMibps": 100,
-          "freeThroughputPerGiBMibps": 0.04,
+          "freeThroughputPerGiBMibps": 0,
           "metadataIopsCeiling": 35000,
           "dataIopsCeiling": 102400,
           "metadataIopsUncachedCeiling": 12000
@@ -1755,9 +1758,9 @@
           },
           "minGiB": 32,
           "freeIopsBase": 3000,
-          "freeIopsPerGiB": 1,
+          "freeIopsPerGiB": 0,
           "freeThroughputBaseMibps": 100,
-          "freeThroughputPerGiBMibps": 0.04,
+          "freeThroughputPerGiBMibps": 0,
           "metadataIopsCeiling": 35000,
           "dataIopsCeiling": 102400,
           "metadataIopsUncachedCeiling": 12000
@@ -1776,10 +1779,10 @@
             "reason": "not-pinned-in-offline-seed"
           },
           "minGiB": 32,
-          "freeIopsBase": 500,
-          "freeIopsPerGiB": 0.2,
-          "freeThroughputBaseMibps": 60,
-          "freeThroughputPerGiBMibps": 0.02,
+          "freeIopsBase": 0,
+          "freeIopsPerGiB": 0,
+          "freeThroughputBaseMibps": 0,
+          "freeThroughputPerGiBMibps": 0,
           "iopsCeiling": 50000,
           "throughputCeilingMiBps": 5120,
           "metadataIopsCeiling": 12000
@@ -1798,10 +1801,10 @@
             "reason": "not-pinned-in-offline-seed"
           },
           "minGiB": 32,
-          "freeIopsBase": 500,
-          "freeIopsPerGiB": 0.2,
-          "freeThroughputBaseMibps": 60,
-          "freeThroughputPerGiBMibps": 0.02,
+          "freeIopsBase": 0,
+          "freeIopsPerGiB": 0,
+          "freeThroughputBaseMibps": 0,
+          "freeThroughputPerGiBMibps": 0,
           "iopsCeiling": 50000,
           "throughputCeilingMiBps": 5120,
           "metadataIopsCeiling": 12000
@@ -2750,9 +2753,9 @@
           },
           "minGiB": 32,
           "freeIopsBase": 3000,
-          "freeIopsPerGiB": 1,
+          "freeIopsPerGiB": 0,
           "freeThroughputBaseMibps": 100,
-          "freeThroughputPerGiBMibps": 0.04,
+          "freeThroughputPerGiBMibps": 0,
           "metadataIopsCeiling": 35000,
           "dataIopsCeiling": 102400,
           "metadataIopsUncachedCeiling": 12000
@@ -2772,9 +2775,9 @@
           },
           "minGiB": 32,
           "freeIopsBase": 3000,
-          "freeIopsPerGiB": 1,
+          "freeIopsPerGiB": 0,
           "freeThroughputBaseMibps": 100,
-          "freeThroughputPerGiBMibps": 0.04,
+          "freeThroughputPerGiBMibps": 0,
           "metadataIopsCeiling": 35000,
           "dataIopsCeiling": 102400,
           "metadataIopsUncachedCeiling": 12000
@@ -2793,10 +2796,10 @@
             "reason": "not-pinned-in-offline-seed"
           },
           "minGiB": 32,
-          "freeIopsBase": 500,
-          "freeIopsPerGiB": 0.2,
-          "freeThroughputBaseMibps": 60,
-          "freeThroughputPerGiBMibps": 0.02,
+          "freeIopsBase": 0,
+          "freeIopsPerGiB": 0,
+          "freeThroughputBaseMibps": 0,
+          "freeThroughputPerGiBMibps": 0,
           "iopsCeiling": 50000,
           "throughputCeilingMiBps": 5120,
           "metadataIopsCeiling": 12000
@@ -2815,10 +2818,10 @@
             "reason": "not-pinned-in-offline-seed"
           },
           "minGiB": 32,
-          "freeIopsBase": 500,
-          "freeIopsPerGiB": 0.2,
-          "freeThroughputBaseMibps": 60,
-          "freeThroughputPerGiBMibps": 0.02,
+          "freeIopsBase": 0,
+          "freeIopsPerGiB": 0,
+          "freeThroughputBaseMibps": 0,
+          "freeThroughputPerGiBMibps": 0,
           "iopsCeiling": 50000,
           "throughputCeilingMiBps": 5120,
           "metadataIopsCeiling": 12000
@@ -4053,9 +4056,9 @@
           },
           "minGiB": 32,
           "freeIopsBase": 3000,
-          "freeIopsPerGiB": 1,
+          "freeIopsPerGiB": 0,
           "freeThroughputBaseMibps": 100,
-          "freeThroughputPerGiBMibps": 0.04,
+          "freeThroughputPerGiBMibps": 0,
           "metadataIopsCeiling": 35000,
           "dataIopsCeiling": 102400,
           "metadataIopsUncachedCeiling": 12000
@@ -4075,9 +4078,9 @@
           },
           "minGiB": 32,
           "freeIopsBase": 3000,
-          "freeIopsPerGiB": 1,
+          "freeIopsPerGiB": 0,
           "freeThroughputBaseMibps": 100,
-          "freeThroughputPerGiBMibps": 0.04,
+          "freeThroughputPerGiBMibps": 0,
           "metadataIopsCeiling": 35000,
           "dataIopsCeiling": 102400,
           "metadataIopsUncachedCeiling": 12000
@@ -4096,10 +4099,10 @@
             "reason": "not-pinned-in-offline-seed"
           },
           "minGiB": 32,
-          "freeIopsBase": 500,
-          "freeIopsPerGiB": 0.2,
-          "freeThroughputBaseMibps": 60,
-          "freeThroughputPerGiBMibps": 0.02,
+          "freeIopsBase": 0,
+          "freeIopsPerGiB": 0,
+          "freeThroughputBaseMibps": 0,
+          "freeThroughputPerGiBMibps": 0,
           "iopsCeiling": 50000,
           "throughputCeilingMiBps": 5120,
           "metadataIopsCeiling": 12000
@@ -4118,10 +4121,10 @@
             "reason": "not-pinned-in-offline-seed"
           },
           "minGiB": 32,
-          "freeIopsBase": 500,
-          "freeIopsPerGiB": 0.2,
-          "freeThroughputBaseMibps": 60,
-          "freeThroughputPerGiBMibps": 0.02,
+          "freeIopsBase": 0,
+          "freeIopsPerGiB": 0,
+          "freeThroughputBaseMibps": 0,
+          "freeThroughputPerGiBMibps": 0,
           "iopsCeiling": 50000,
           "throughputCeilingMiBps": 5120,
           "metadataIopsCeiling": 12000
@@ -4954,9 +4957,9 @@
           },
           "minGiB": 32,
           "freeIopsBase": 3000,
-          "freeIopsPerGiB": 1,
+          "freeIopsPerGiB": 0,
           "freeThroughputBaseMibps": 100,
-          "freeThroughputPerGiBMibps": 0.04,
+          "freeThroughputPerGiBMibps": 0,
           "metadataIopsCeiling": 35000,
           "dataIopsCeiling": 102400,
           "metadataIopsUncachedCeiling": 12000
@@ -4976,9 +4979,9 @@
           },
           "minGiB": 32,
           "freeIopsBase": 3000,
-          "freeIopsPerGiB": 1,
+          "freeIopsPerGiB": 0,
           "freeThroughputBaseMibps": 100,
-          "freeThroughputPerGiBMibps": 0.04,
+          "freeThroughputPerGiBMibps": 0,
           "metadataIopsCeiling": 35000,
           "dataIopsCeiling": 102400,
           "metadataIopsUncachedCeiling": 12000
@@ -4997,10 +5000,10 @@
             "reason": "not-pinned-in-offline-seed"
           },
           "minGiB": 32,
-          "freeIopsBase": 500,
-          "freeIopsPerGiB": 0.2,
-          "freeThroughputBaseMibps": 60,
-          "freeThroughputPerGiBMibps": 0.02,
+          "freeIopsBase": 0,
+          "freeIopsPerGiB": 0,
+          "freeThroughputBaseMibps": 0,
+          "freeThroughputPerGiBMibps": 0,
           "iopsCeiling": 50000,
           "throughputCeilingMiBps": 5120,
           "metadataIopsCeiling": 12000
@@ -5019,10 +5022,10 @@
             "reason": "not-pinned-in-offline-seed"
           },
           "minGiB": 32,
-          "freeIopsBase": 500,
-          "freeIopsPerGiB": 0.2,
-          "freeThroughputBaseMibps": 60,
-          "freeThroughputPerGiBMibps": 0.02,
+          "freeIopsBase": 0,
+          "freeIopsPerGiB": 0,
+          "freeThroughputBaseMibps": 0,
+          "freeThroughputPerGiBMibps": 0,
           "iopsCeiling": 50000,
           "throughputCeilingMiBps": 5120,
           "metadataIopsCeiling": 12000
@@ -5849,9 +5852,9 @@
           },
           "minGiB": 32,
           "freeIopsBase": 3000,
-          "freeIopsPerGiB": 1,
+          "freeIopsPerGiB": 0,
           "freeThroughputBaseMibps": 100,
-          "freeThroughputPerGiBMibps": 0.04,
+          "freeThroughputPerGiBMibps": 0,
           "metadataIopsCeiling": 35000,
           "dataIopsCeiling": 102400,
           "metadataIopsUncachedCeiling": 12000
@@ -5871,9 +5874,9 @@
           },
           "minGiB": 32,
           "freeIopsBase": 3000,
-          "freeIopsPerGiB": 1,
+          "freeIopsPerGiB": 0,
           "freeThroughputBaseMibps": 100,
-          "freeThroughputPerGiBMibps": 0.04,
+          "freeThroughputPerGiBMibps": 0,
           "metadataIopsCeiling": 35000,
           "dataIopsCeiling": 102400,
           "metadataIopsUncachedCeiling": 12000
@@ -5892,10 +5895,10 @@
             "reason": "not-pinned-in-offline-seed"
           },
           "minGiB": 32,
-          "freeIopsBase": 500,
-          "freeIopsPerGiB": 0.2,
-          "freeThroughputBaseMibps": 60,
-          "freeThroughputPerGiBMibps": 0.02,
+          "freeIopsBase": 0,
+          "freeIopsPerGiB": 0,
+          "freeThroughputBaseMibps": 0,
+          "freeThroughputPerGiBMibps": 0,
           "iopsCeiling": 50000,
           "throughputCeilingMiBps": 5120,
           "metadataIopsCeiling": 12000
@@ -5914,10 +5917,10 @@
             "reason": "not-pinned-in-offline-seed"
           },
           "minGiB": 32,
-          "freeIopsBase": 500,
-          "freeIopsPerGiB": 0.2,
-          "freeThroughputBaseMibps": 60,
-          "freeThroughputPerGiBMibps": 0.02,
+          "freeIopsBase": 0,
+          "freeIopsPerGiB": 0,
+          "freeThroughputBaseMibps": 0,
+          "freeThroughputPerGiBMibps": 0,
           "iopsCeiling": 50000,
           "throughputCeilingMiBps": 5120,
           "metadataIopsCeiling": 12000

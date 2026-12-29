@@ -1,14 +1,14 @@
 {
   "schemaVersion": "sizing-engine-vendor-manifest/v1",
   "upstreamRepo": "avd-ops/avd-ops",
-  "upstreamCommit": "3ba05f3714f30a98e65a76b53f870c47e29638c0",
-  "sourceCommit": "3ba05f3714f30a98e65a76b53f870c47e29638c0",
+  "upstreamCommit": "be7e2d6c9536cc41a6ee3130c98cc49a0ee5eb70",
+  "sourceCommit": "be7e2d6c9536cc41a6ee3130c98cc49a0ee5eb70",
   "files": {
     "__init__.py": {
       "upstreamPath": "scripts/sizing_cost_engine/__init__.py",
-      "upstreamSha256": "257a3343c93d522e2617be03c1259ce53d55e866fa58b32d91903dd7b3516077",
-      "vendoredSha256": "257a3343c93d522e2617be03c1259ce53d55e866fa58b32d91903dd7b3516077",
-      "bytes": 3762
+      "upstreamSha256": "72210d299f6e835fbd9a4999727780a57149ccc767fc3cd1ac0574e516eca69d",
+      "vendoredSha256": "72210d299f6e835fbd9a4999727780a57149ccc767fc3cd1ac0574e516eca69d",
+      "bytes": 4100
     },
     "__main__.py": {
       "upstreamPath": "scripts/sizing_cost_engine/__main__.py",
@@ -48,21 +48,21 @@
     },
     "retail-catalog.lock.json": {
       "upstreamPath": "data/pricing/retail-catalog.lock.json",
-      "upstreamSha256": "b80e28b939e0a51591862a414cb99568870f163bc8e3213d4a901a0f91f8bd95",
-      "vendoredSha256": "b80e28b939e0a51591862a414cb99568870f163bc8e3213d4a901a0f91f8bd95",
+      "upstreamSha256": "1928edb8f525e7a51ddb606b6ade8b83893856d13c529117b698d60e566f8ac2",
+      "vendoredSha256": "1928edb8f525e7a51ddb606b6ade8b83893856d13c529117b698d60e566f8ac2",
       "bytes": 289
     },
     "retail-catalog.snapshot.json": {
       "upstreamPath": "data/pricing/retail-catalog.snapshot.json",
-      "upstreamSha256": "a0c034046bb8570f878639c8d93eb043e697d969786e0e6104743c10040ceb7c",
-      "vendoredSha256": "a0c034046bb8570f878639c8d93eb043e697d969786e0e6104743c10040ceb7c",
-      "bytes": 211842
+      "upstreamSha256": "de0b315f71cc8f07a250cec6534339ec63eaa51d3442852ad09b7509e478bfb1",
+      "vendoredSha256": "de0b315f71cc8f07a250cec6534339ec63eaa51d3442852ad09b7509e478bfb1",
+      "bytes": 211761
     },
     "sizing.py": {
       "upstreamPath": "scripts/sizing_cost_engine/sizing.py",
-      "upstreamSha256": "426eec488865fa1fb01e4fbd4c55253fbc83c9fafca83b6a413e7fc587a7dc12",
-      "vendoredSha256": "426eec488865fa1fb01e4fbd4c55253fbc83c9fafca83b6a413e7fc587a7dc12",
-      "bytes": 24684
+      "upstreamSha256": "c1592182a2f2591dfc2db5a56c368c749a6018013db12468f9d3fad03c46a989",
+      "vendoredSha256": "c1592182a2f2591dfc2db5a56c368c749a6018013db12468f9d3fad03c46a989",
+      "bytes": 27087
     },
     "tco.py": {
       "upstreamPath": "scripts/sizing_cost_engine/tco.py",
