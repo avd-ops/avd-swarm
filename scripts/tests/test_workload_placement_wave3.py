@@ -48,7 +48,7 @@ from avd_swarm_mcp import (
     tools,
     workload_placement,
 )
-from avd_swarm_mcp.vendor.sizing_engine import canonical, placement, pricing
+from avd_swarm_mcp.vendor.sizing_engine import canonical, placement, pricing, sizing
 
 
 def _syn_uuid(label: str) -> str:
@@ -209,7 +209,35 @@ class G2EngineVendorAndCatalogIntegrityTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         report = json.loads(proc.stdout)
         self.assertEqual(report["schemaVersion"], "sizing-engine-vendor-manifest/v1")
-        self.assertEqual(report["upstreamCommit"], "3ba05f3714f30a98e65a76b53f870c47e29638c0")
+        self.assertEqual(report["upstreamCommit"], "be7e2d6c9536cc41a6ee3130c98cc49a0ee5eb70")
+
+    def test_files_v2_guardrail_and_centralus_rates_v2(self) -> None:
+        self.assertEqual(sizing.files_v2_guardrail_min_gib("ssd", 15160, 100), 32)
+        self.assertEqual(sizing.files_v2_guardrail_min_gib("ssd", 15161, 100), 33)
+        self.assertEqual(sizing.files_v2_guardrail_min_gib("hdd", 12288, 60), 7286)
+
+        engine_dir = ROOT / "mcp_server/avd_swarm_mcp/vendor/sizing_engine"
+        catalog = pricing.verify_and_load_catalog(
+            engine_dir / "retail-catalog.snapshot.json",
+            engine_dir / "retail-catalog.lock.json",
+            now_utc=_PRICED_AT_DT,
+        )
+        central = catalog["regions"]["commercial:centralus"]
+        d4 = central["vms"]["Standard_D4ads_v5"]
+        d8 = central["vms"]["Standard_D8ads_v5"]
+        self.assertEqual(d4["ahbHourly"]["value"], 0.233)
+        self.assertEqual(d4["windowsPaygHourly"]["value"], 0.417)
+        self.assertEqual(d8["ahbHourly"]["value"], 0.466)
+        self.assertEqual(d8["windowsPaygHourly"]["value"], 0.834)
+
+        ssd = central["profileStorage"]["filesProvisionedV2SsdLrs"]
+        hdd = central["profileStorage"]["filesProvisionedV2HddLrs"]
+        self.assertEqual(ssd["freeIopsBase"], 3000)
+        self.assertEqual(ssd["freeIopsPerGiB"], 0)
+        self.assertEqual(ssd["freeThroughputBaseMibps"], 100)
+        self.assertEqual(ssd["freeThroughputPerGiBMibps"], 0)
+        self.assertEqual(hdd["freeIopsBase"], 0)
+        self.assertEqual(hdd["freeThroughputBaseMibps"], 0)
 
     def test_mutated_catalog_fails_pre_parse_before_json_loads(self) -> None:
         engine_dir = ROOT / "mcp_server/avd_swarm_mcp/vendor/sizing_engine"

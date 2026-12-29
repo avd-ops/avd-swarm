@@ -3,6 +3,6 @@
   "catalogPath": "data/pricing/retail-catalog.snapshot.json",
   "catalogVersion": "1.0.0",
   "pricedAtUtc": "2026-12-28T00:00:00Z",
-  "rawLfSha256": "sha256:a0c034046bb8570f878639c8d93eb043e697d969786e0e6104743c10040ceb7c",
-  "bytes": 211842
+  "rawLfSha256": "sha256:de0b315f71cc8f07a250cec6534339ec63eaa51d3442852ad09b7509e478bfb1",
+  "bytes": 211761
 }

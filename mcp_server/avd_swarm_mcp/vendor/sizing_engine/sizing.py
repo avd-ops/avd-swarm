@@ -29,11 +29,52 @@ FILES_V1_MAX_SHARE_IOPS = 100000
 FILES_V1_PACK_IOPS = 80000
 
 FILES_V2_MIN_GIB = 32
+FILES_V2_MAX_SHARE_GIB = 262144  # 256 TiB max provisioned v2 share capacity
+FILES_V2_GUARDRAIL_MULTIPLIER = 5  # Microsoft Learn 5x recommended-value guardrail
+FILES_V2_SSD_MIN_IOPS = 3000
+FILES_V2_SSD_MIN_THROUGHPUT_MIBPS = 100
+FILES_V2_SSD_MAX_THROUGHPUT_MIBPS = 10340
 FILES_V2_SSD_MAX_DATA_IOPS = 102400  # Microsoft Learn PremiumV2_* data IOPS ceiling
 FILES_V2_SSD_UNCACHED_META_IOPS = 12000  # Metadata IOPS ceiling without SMB metadata caching
 FILES_V2_SSD_MAX_IOPS = 35000  # Metadata IOPS ceiling (SMB w/ metadata caching or NFS)
+FILES_V2_HDD_MIN_IOPS = 500
+FILES_V2_HDD_MIN_THROUGHPUT_MIBPS = 60
 FILES_V2_HDD_MAX_IOPS = 50000  # Microsoft Learn StandardV2_* data IOPS ceiling (12,000 metadata; 20,000 is legacy PAYG)
 FILES_V2_HDD_MAX_THROUGHPUT_MIBPS = 5120  # Microsoft Learn StandardV2_* max throughput MiB/s
+
+
+def files_v2_guardrail_min_gib(
+    tier_kind: str,
+    iops_per_share: int,
+    throughput_per_share_mibps: float,
+    *,
+    min_gib: int = FILES_V2_MIN_GIB,
+) -> int:
+    """Return minimum provisioned GiB per share satisfying Learn's 5x recommendation guardrail.
+
+    Evaluates IOPS and throughput independently using exact integer math against
+    Microsoft Learn Provisioned v2 recommendation formulas.
+    """
+    kind = tier_kind.lower()
+    if kind not in ("ssd", "hdd"):
+        raise ValueError(f"Unsupported Provisioned v2 tier_kind: {tier_kind!r}")
+
+    iops_int = max(0, int(iops_per_share))
+    tp_int = max(0, math.ceil(throughput_per_share_mibps))
+    need_rec_iops = (iops_int + FILES_V2_GUARDRAIL_MULTIPLIER - 1) // FILES_V2_GUARDRAIL_MULTIPLIER if iops_int > 0 else 0
+    need_rec_tp = (tp_int + FILES_V2_GUARDRAIL_MULTIPLIER - 1) // FILES_V2_GUARDRAIL_MULTIPLIER if tp_int > 0 else 0
+
+    if kind == "ssd":
+        g_iops = max(0, need_rec_iops - 3000)
+        k_tp = max(0, need_rec_tp - 100)
+        g_tp = (k_tp - 1) * 10 + 1 if k_tp >= 1 else 0
+    else:
+        k_iops = max(0, need_rec_iops - 1000)
+        g_iops = (k_iops - 1) * 5 + 1 if k_iops >= 1 else 0
+        k_tp = max(0, need_rec_tp - 60)
+        g_tp = (k_tp - 1) * 50 + 1 if k_tp >= 1 else 0
+
+    return max(min_gib, g_iops, g_tp)
 
 ANF_LEARN_MIN_POOL_TIB = 1
 ANF_FEDERAL_AVD_TEMPLATE_FLOOR_TIB = 4
@@ -316,7 +357,10 @@ def _eval_files_v2(
         }
 
     min_gib = int(tier_data.get("minGiB", FILES_V2_MIN_GIB))
-    max_pool_gib = int(tier_data.get("maxPoolGiB", FILES_V1_MAX_POOL_GIB))
+    max_pool_gib = int(tier_data.get("maxPoolGiB", FILES_V2_MAX_SHARE_GIB))
+    tier_kind = "hdd" if "hdd" in tier_name.lower() else "ssd"
+    min_iops = FILES_V2_HDD_MIN_IOPS if tier_kind == "hdd" else FILES_V2_SSD_MIN_IOPS
+    min_tp = FILES_V2_HDD_MIN_THROUGHPUT_MIBPS if tier_kind == "hdd" else FILES_V2_SSD_MIN_THROUGHPUT_MIBPS
 
     # Derive conservative throughput prior (16 KiB avg IO, 60 MiB/s floor) when omitted.
     throughput_prior_applied = throughput_mibps is None
@@ -356,22 +400,30 @@ def _eval_files_v2(
         )
         shares_required = max(1, shares_by_cap, shares_by_iops, shares_by_tp)
 
-    billable_gib = max(required_gib, shares_required * min_gib)
+    iops_per_share = max(min_iops, math.ceil(peak_storm_iops / shares_required))
+    tp_per_share = max(min_tp, math.ceil(req_tp / shares_required))
+    guardrail_gib_per_share = files_v2_guardrail_min_gib(
+        tier_kind, iops_per_share, tp_per_share, min_gib=min_gib
+    )
+    billable_gib = max(required_gib, shares_required * guardrail_gib_per_share)
     floor_gib = max(0, billable_gib - required_gib)
     hrs = Decimal(hours_per_month)  # Strictly 730 for annualized TCO, never 744.
 
     # Provisioned v2 bills provisioned IOPS and throughput hourly, not consumed averages.
+    provisioned_iops = max(float(shares_required * min_iops), float(peak_storm_iops))
+    provisioned_tp = max(float(shares_required * min_tp), float(req_tp))
+
     free_iops = (
         shares_required * float(tier_data.get("freeIopsBase", 0))
         + float(tier_data.get("freeIopsPerGiB", 0)) * billable_gib
     )
-    billable_iops = max(0.0, float(peak_storm_iops) - free_iops)
+    billable_iops = max(0.0, provisioned_iops - free_iops)
 
     free_tp = (
         shares_required * float(tier_data.get("freeThroughputBaseMibps", 0))
         + float(tier_data.get("freeThroughputPerGiBMibps", 0)) * billable_gib
     )
-    billable_tp = max(0.0, req_tp - free_tp)
+    billable_tp = max(0.0, provisioned_tp - free_tp)
 
     cap_usd = Decimal(billable_gib) * Decimal(str(gib_hr)) * hrs
     iops_usd = Decimal(str(billable_iops)) * Decimal(str(iops_hr)) * hrs
@@ -476,7 +528,7 @@ def select_storage_tier(
             monthly_avg_iops,
             region_profile_storage.get(f"filesProvisionedV2Ssd{suffix}"),
             max_share_iops=ssd_iops_ceiling,
-            max_throughput_mibps=None,
+            max_throughput_mibps=FILES_V2_SSD_MAX_THROUGHPUT_MIBPS,
             throughput_mibps=throughput_mibps,
             hours_per_month=hours_per_month,
             allow_sharding=allow_sharding,
