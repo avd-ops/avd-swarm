@@ -79,20 +79,29 @@ def runbook_is_protected(path: str, root: Path | None) -> bool:
     return trigger.get("runMode") == "propose" or "proposes" in meta
 
 
+def _longest_match_len(path: str, patterns: list[str]) -> int:
+    return max((len(p) for p in patterns if matches(path, p)), default=-1)
+
+
 def check(policy: dict, pr: dict, changes: list[tuple[str, str]], root: Path | None = None) -> list[str]:
     agents = set(policy.get("agents") or [])
     found = authors(pr) & agents
     if not found:
         return []
     who = ", ".join(sorted(found))
+    protected_patterns = list(policy.get("protected") or [])
+    append_only_patterns = list(policy.get("append_only") or [])
     findings = []
     for status, path in changes:
-        if any(matches(path, p) for p in policy.get("protected") or []):
+        prot_len = _longest_match_len(path, protected_patterns)
+        app_len = _longest_match_len(path, append_only_patterns)
+        if app_len > prot_len:
+            if status != "A":
+                findings.append(f"{path}: append-only path changed or deleted by {who} (status {status})")
+        elif prot_len >= 0:
             findings.append(f"{path}: protected path changed by {who}")
         elif runbook_is_protected(path, root):
             findings.append(f"{path}: propose-mode runbook changed by {who} (P-1)")
-        elif status != "A" and any(matches(path, p) for p in policy.get("append_only") or []):
-            findings.append(f"{path}: append-only path changed or deleted by {who} (status {status})")
     return findings
 
 
