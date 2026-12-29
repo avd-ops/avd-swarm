@@ -424,9 +424,11 @@ class TestEndToEndRouteIntegrations(unittest.TestCase):
             pay = base64.urlsafe_b64encode(json.dumps({"aud": aud, "idtyp": "app"}).encode("utf-8")).rstrip(b"=").decode("ascii")
             return f"{hdr}.{pay}.sig"
 
+        httpx_timeouts: list[object] = []
+
         class _FakeHttpClient:
-            def __init__(self, **_kwargs):
-                pass
+            def __init__(self, **kwargs):
+                httpx_timeouts.append(kwargs.get("timeout"))
 
             async def __aenter__(self):
                 return self
@@ -498,6 +500,7 @@ class TestEndToEndRouteIntegrations(unittest.TestCase):
                         main_mod.run_specialist("hosts", "check pool", "gpt-4.1-mini", "", {}, evidence, main_mod.new_shield())
                     )
                 self.assertEqual(out, "ok")
+                self.assertEqual(httpx_timeouts, [main_mod.specialists.STEP_TIMEOUT_S])
                 self.assertEqual(mi_scopes, ["api://mcp-test/.default"])
                 self.assertEqual(evidence["mcpTokenClaims"]["aud"], "api://mcp-test/.default")
                 self.assertIsNone(captured["query_logs"])
@@ -643,6 +646,147 @@ class TestEndToEndRouteIntegrations(unittest.TestCase):
                     self.assertEqual(err.headers.get("ETag"), '"sha256:abc"')
                     self.assertEqual(err.headers.get("Cache-Control"), "no-store")
                     err.close()
+        finally:
+            buddy_srv.shutdown()
+            buddy_srv.server_close()
+            agent_srv.shutdown()
+            agent_srv.server_close()
+
+    def test_buddy_fanout_adopts_agent_api_mission_id(self) -> None:
+        import os
+        import threading
+        import urllib.request
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from unittest import mock
+
+        import server as buddy_server
+        from avd_swarm_mcp.mission_overview import (
+            generate_mission_id,
+            validate_mission_id,
+        )
+
+        remote_mid = generate_mission_id()
+        fanout_resp_holder: dict[str, dict[str, str]] = {
+            "fanout": {"id": "job-fan-1", "missionId": remote_mid, "status": "running"}
+        }
+        seen_paths: list[str] = []
+
+        class _MockAgent(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args) -> None:
+                return
+
+            def do_GET(self) -> None:
+                seen_paths.append(self.path)
+                if self.path.startswith("/ask/job-fan-1"):
+                    body = json.dumps(
+                        {
+                            "status": "done",
+                            "missionId": remote_mid,
+                            "result": {"answer": "fanout ok", "evidence": {}},
+                        }
+                    ).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if self.path == f"/missions/{remote_mid}":
+                    body = json.dumps({"envelope": {"missionId": remote_mid}}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("ETag", '"sha256:fanout"')
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                body = json.dumps({"ok": True, "meter": {"spentUsd": 0.0, "capUsd": 5.0}}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                _ = self.rfile.read(length)
+                seen_paths.append(self.path)
+                resp = json.dumps(fanout_resp_holder["fanout"]).encode("utf-8")
+                self.send_response(202)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+        agent_srv = ThreadingHTTPServer(("127.0.0.1", 0), _MockAgent)
+        threading.Thread(target=agent_srv.serve_forever, daemon=True).start()
+        agent_url = f"http://127.0.0.1:{agent_srv.server_address[1]}"
+        state = buddy_server.BuddyState(
+            require_easy_auth=False,
+            sim_mode=False,
+            agent_api_url=agent_url,
+            internal_signing_key=BUDDY_KEY,
+            internal_signing_kid="buddy-k1",
+        )
+        buddy_srv = ThreadingHTTPServer(("127.0.0.1", 0), buddy_server.make_handler(state))
+        threading.Thread(target=buddy_srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{buddy_srv.server_address[1]}"
+        try:
+            with mock.patch.dict(os.environ, {"AVD_WORKBENCH_FANOUT": "1"}, clear=False):
+                req = urllib.request.Request(
+                    f"{base}/api/turns",
+                    data=json.dumps(
+                        {
+                            "question": "Check AVD host pool sessions and monthly cost budget.",
+                            "idempotencyKey": "fanout-mid-1",
+                            "synthesize": True,
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 202)
+                    started = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(started["missionId"], remote_mid)
+                self.assertEqual(started["turn"]["missionId"], remote_mid)
+                self.assertEqual(started["missionOverview"]["payload"]["missionId"], remote_mid)
+
+                with urllib.request.urlopen(f"{base}/api/turns/{started['turnId']}?after=0", timeout=5) as p_resp:
+                    self.assertEqual(p_resp.status, 200)
+                    polled = json.loads(p_resp.read().decode("utf-8"))
+                self.assertTrue(polled["done"])
+                self.assertEqual(polled["missionId"], remote_mid)
+                self.assertEqual(polled["missionOverview"]["payload"]["missionId"], remote_mid)
+
+                with urllib.request.urlopen(f"{base}/api/missions/{remote_mid}", timeout=5) as m_resp:
+                    self.assertEqual(m_resp.status, 200)
+                    self.assertEqual(m_resp.headers.get("ETag"), '"sha256:fanout"')
+                    self.assertEqual(m_resp.headers.get("Cache-Control"), "no-store")
+                    self.assertEqual(json.loads(m_resp.read().decode("utf-8"))["missionId"], remote_mid)
+
+                # Negative guard: invalid/traversal missionId from upstream is ignored.
+                fanout_resp_holder["fanout"] = {"id": "job-fan-bad", "missionId": "../bad", "status": "running"}
+                bad_req = urllib.request.Request(
+                    f"{base}/api/turns",
+                    data=json.dumps(
+                        {
+                            "question": "Check AVD host pool sessions and monthly cost budget.",
+                            "idempotencyKey": "fanout-mid-bad",
+                            "synthesize": True,
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(bad_req, timeout=5) as bad_resp:
+                    self.assertEqual(bad_resp.status, 202)
+                    bad_started = json.loads(bad_resp.read().decode("utf-8"))
+                self.assertNotEqual(bad_started["turn"]["missionId"], "../bad")
+                self.assertEqual(
+                    validate_mission_id(bad_started["turn"]["missionId"]), bad_started["turn"]["missionId"]
+                )
         finally:
             buddy_srv.shutdown()
             buddy_srv.server_close()

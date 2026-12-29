@@ -1825,6 +1825,13 @@ class BuddyState:
             self._save_mission_for_turn(turn_obj, operator_claim)
             return turn_obj
 
+        raw_remote_mid = payload.get("missionId")
+        if isinstance(raw_remote_mid, str) and raw_remote_mid.strip():
+            try:
+                mission_id = mission_overview.validate_mission_id(raw_remote_mid.strip())
+            except ValueError:
+                pass
+
         turn_obj = {
             "id": turn_id,
             "missionId": mission_id,
@@ -1987,6 +1994,17 @@ class BuddyState:
             ):
                 self._save_mission_for_turn(turn_obj, operator_claim)
             return turn_obj
+
+        raw_remote_mid = payload.get("missionId")
+        if isinstance(raw_remote_mid, str) and raw_remote_mid.strip():
+            try:
+                remote_mid = mission_overview.validate_mission_id(raw_remote_mid.strip())
+            except ValueError:
+                remote_mid = ""
+            if remote_mid:
+                with self._lock:
+                    if turn_obj.get("missionId") != remote_mid:
+                        turn_obj["missionId"] = remote_mid
 
         job_status = payload.get("status")
         if job_status == "running":
