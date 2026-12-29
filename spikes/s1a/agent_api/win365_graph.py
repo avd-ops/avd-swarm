@@ -37,7 +37,9 @@ CLOUD_GRAPH_ENDPOINTS: dict[str, str] = {
 }
 
 TOOL_PATHS: dict[str, str] = {
-    "cloudpc_list": "/v1.0/deviceManagement/virtualEndpoint/cloudPCs",
+    # Graph /v1.0 omits status and statusDetails on cloudPC objects; /beta is required
+    # for provisioningStatuses (provisioned, inGracePeriod, failed).
+    "cloudpc_list": "/beta/deviceManagement/virtualEndpoint/cloudPCs",
     "cloudpc_provisioning_policy_list": "/v1.0/deviceManagement/virtualEndpoint/provisioningPolicies",
     "cloudpc_user_settings_list": "/v1.0/deviceManagement/virtualEndpoint/userSettings",
     "cloudpc_anc_list": "/v1.0/deviceManagement/virtualEndpoint/onPremisesConnections",
