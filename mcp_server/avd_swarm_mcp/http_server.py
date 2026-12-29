@@ -50,7 +50,12 @@ from .server import (
     SUPPORTED_PROTOCOLS,
     negotiate_legacy_protocol,
 )
-from .tools import FROZEN_TOOL_ALLOWLIST, AvdSwarmMcpCore, ToolExecutionError
+from .tools import (
+    FROZEN_TOOL_ALLOWLIST,
+    PROMPT_SPECS,
+    AvdSwarmMcpCore,
+    ToolExecutionError,
+)
 from .workload_placement import CatalogIntegrityError, workload_placement_enabled
 
 MAX_SESSION_TTL_S = 3600.0
@@ -257,6 +262,28 @@ def enforce_mission_resource_scope(
             403,
             "insufficient-scope",
             f"Resource {uri!r} requires delegated scope {required}.",
+            www_authenticate=f'Bearer error="insufficient_scope", scope="{qualified}"',
+        )
+
+
+def enforce_prompt_scope(
+    principal: dict[str, Any],
+    prompt_name: str,
+    *,
+    expected_aud: str,
+) -> None:
+    """Enforce OAuth scope matrix on read-only prompts (`learn` requires Harness.Read or ReadWrite)."""
+    if prompt_name != "learn":
+        return
+    scopes = principal.get("delegatedScopes") or principal.get("scopes") or frozenset()
+    allowed_scopes = {HARNESS_READ_SCOPE, HUMAN_RW_SCOPE}
+    if not (scopes & allowed_scopes):
+        required = HARNESS_READ_SCOPE if principal.get("isHarness") else HUMAN_RW_SCOPE
+        qualified = _qualify_scope(expected_aud, required)
+        raise AuthError(
+            403,
+            "insufficient-scope",
+            f"Prompt {prompt_name!r} requires scope {HARNESS_READ_SCOPE} or {HUMAN_RW_SCOPE}.",
             www_authenticate=f'Bearer error="insufficient_scope", scope="{qualified}"',
         )
 
@@ -549,6 +576,10 @@ class FixedRejectionLogger:
         val = str(tool or "unknown").strip()
         if val in FROZEN_TOOL_ALLOWLIST or val in _FIXED_LOG_CATEGORIES:
             return val
+        if val == "prompt:__unknown__" or (
+            val.startswith("prompt:") and val[len("prompt:") :] in PROMPT_SPECS
+        ):
+            return val
         return "__unknown__"
 
     def record(
@@ -701,7 +732,13 @@ class HttpMcpState:
             return True
 
     def check_post_auth_rate_limit(self, oid: str, tool_name: str) -> bool:
-        tool_key = tool_name if tool_name in FROZEN_TOOL_ALLOWLIST else "__unknown__"
+        if tool_name in FROZEN_TOOL_ALLOWLIST:
+            tool_key = tool_name
+        elif tool_name.startswith("prompt:"):
+            prompt_name = tool_name[len("prompt:") :]
+            tool_key = tool_name if prompt_name in PROMPT_SPECS else "prompt:__unknown__"
+        else:
+            tool_key = "__unknown__"
         with self._lock:
             now = self.clock()
             if not self._post_auth_oid_limiter.can_allow(oid, limit=self.config.post_auth_oid_rpm, now=now):
@@ -1265,7 +1302,13 @@ def make_http_handler(state: HttpMcpState):
                     return (400 if is_2026 else 200), None, {"code": -32602, "message": "Prompt arguments must be an object."}
                 try:
                     res = state.core.get_prompt(p_name, p_args if isinstance(p_args, dict) else None)
-                    return 200, (_attach_2026_envelope_fields(method, res) if is_2026 else res), None
+                    if is_2026:
+                        out = _attach_2026_envelope_fields(method, res)
+                        if p_name == "learn":
+                            out["cacheScope"] = "private"
+                            out["ttlMs"] = 0
+                        return 200, out, None
+                    return 200, res, None
                 except ToolExecutionError as exc:
                     return (400 if is_2026 else 200), None, {"code": exc.code, "message": str(exc)}
                 except (InputValidationError, ValueError, KeyError) as exc:
@@ -1611,8 +1654,14 @@ def make_http_handler(state: HttpMcpState):
                     )
                     return
 
-            # 9. Post-auth rate limit (method & tool name already parsed/validated)
-            rate_tool = str(params.get("name") or "") if method == "tools/call" else method
+            # 9. Post-auth rate limit (method, tool name, and prompt name already parsed/validated)
+            if method == "tools/call":
+                rate_tool = str(params.get("name") or "")
+            elif method == "prompts/get":
+                raw_pname = str(params.get("name") or "")
+                rate_tool = f"prompt:{raw_pname}" if raw_pname in PROMPT_SPECS else "prompt:__unknown__"
+            else:
+                rate_tool = method
             if not state.check_post_auth_rate_limit(principal["oid"], rate_tool):
                 state.rejections.record(
                     tool=rate_tool, status=429, reason_code="post-auth-rate-limit", oid=principal["oid"]
@@ -1738,9 +1787,34 @@ def make_http_handler(state: HttpMcpState):
                     )
                     return
 
+            elif method == "prompts/get":
+                try:
+                    enforce_prompt_scope(
+                        principal, str(params.get("name") or ""), expected_aud=state.config.expected_aud
+                    )
+                except AuthError as err:
+                    raw_pname = str(params.get("name") or "")
+                    state.rejections.record(
+                        tool=f"prompt:{raw_pname}" if raw_pname in PROMPT_SPECS else "prompt:__unknown__",
+                        status=err.status,
+                        reason_code=err.reason_code,
+                        oid=principal["oid"],
+                    )
+                    err_hdrs = dict(extra)
+                    if err.www_authenticate:
+                        err_hdrs["WWW-Authenticate"] = err.www_authenticate
+                    self._send_json(
+                        err.status,
+                        {"error": err.reason_code, "message": err.detail},
+                        extra_headers=err_hdrs,
+                        include_cors=True,
+                    )
+                    return
+
             # 12. Kill-switch check
+            switch_target = rate_tool if method == "prompts/get" else target_name
             allowed, preview_only = self._enforce_switch_for_caller(
-                principal, method, target_name, extra_headers=extra
+                principal, method, switch_target, extra_headers=extra
             )
             if not allowed:
                 return

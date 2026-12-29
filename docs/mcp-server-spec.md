@@ -43,7 +43,7 @@
                                           ▼
          +------------------------------------------------------------------+
          | Shared Python Core (avd-swarm): zero Azure writes, zero L1       |
-         | • 12 frozen-allowlist tools  • 7 Resources  • 8 Prompts          |
+         | • 12 frozen-allowlist tools  • 7 Resources  • 9 Prompts          |
          | • gate/ (check_plan)  • spend_guard.py  • catalog/ (KQL/F1)      |
          | • Egress chokepoint: allowlist, HMAC, canary strip, nonce frame  |
          | • Optional ui:// MCP Apps views (zero-JS static Artifact UI)   |
@@ -112,9 +112,14 @@ Replaces the suffix-only `FORBIDDEN_WRITE_VERBS` check (`mcp_tool_server.py:30,1
 All resource IDs strictly validated (`planId` = `^[0-9a-f]{64}$`; `id` = `^[A-Za-z0-9-]{1,64}$`):
 `avd://estate/posture`, `avd://plans/{planId}`, `avd://brain/decisions/{id}`, `avd://benchmarks/latest`, `avd://status/summary`.
 
-### 8 MCP Prompts (Kill-Switch Enforced; `/halt` Intentionally Excluded)
+### 9 MCP Prompts (Kill-Switch Enforced; `/halt` Intentionally Excluded)
 
-`assess`, `deploy`, `triage`, `benchmark`, `optimize`, `redteam`, `cost`, `why`. Arguments restricted to **enum or validated ID types** (never unframed free text). `/halt` is intentionally excluded from MCP Prompts (emergency halt remains person-initiated via CLI or Workbench UI).
+`assess`, `deploy`, `triage`, `benchmark`, `optimize`, `redteam`, `cost`, `why`, `learn`. Arguments restricted to **enum or validated ID types** (never unframed free text). `/halt` is intentionally excluded from MCP Prompts (emergency halt remains person-initiated via CLI or Workbench UI).
+
+- **`learn` prompt contract (ADR 0079, read-only static checklist):**
+  - Arguments (`additionalProperties: false` / strict key check): `lane` (required enum `["evidence", "swarm", "both"]`), `source_kind` (required enum `["benchmark-run", "triage-incident", "operator-correction", "lab-finding"]`), and `target_id` (optional dot-free string `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z`, rejecting Windows reserved names `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`).
+  - Returns a bounded (`<= 16384` UTF-8 bytes) static, manual-operator-only capture checklist (`isPerson: false`, zero repo/vault/transcript reads, zero writes), wrapped in `<untrusted_avd_data nonce="...">` with NFKC/smuggling normalization.
+  - Enforces the `avd-swarm-mcp` caller/OAuth matrix (`Mcp.Tools.Harness.Read` or `Mcp.Tools.ReadWrite`), Mode B per-`oid` and per-`(oid, prompt:learn)` rate limits, kill-switch refusal (`403` at `halt-agents` for harness callers, `503` at `halt-all`/unreadable), and MCP `2026-07-28` (`Mcp-Method: prompts/get`, `Mcp-Name: =?base64?bGVhcm4=?=`, `resultType: "complete"`, `cacheScope: "private"`, `ttlMs: 0`) alongside legacy `2025-11-25`/`2025-06-18`.
 
 ---
 
@@ -236,7 +241,7 @@ uv tool install ./avd_swarm_mcp-0.3.0-py3-none-any.whl
 
 | Phase | Aligns With | Delivers | Exit Gate & Rollback |
 | :--- | :--- | :--- | :--- |
-| **MCP Phase A — Local `stdio` (`$0` Azure hosting)** | Workbench Phase 1 | `avd-swarm-mcp` (`stdio`), 12 frozen-allowlist tools + 7 Resources + 8 `ui://` Apps + 8 Prompts, `stdio` kill switch (`isPerson: false`), `--egress-mode redacted` default + external-env `raw-local`, Reader-only `AZURE_CONFIG_DIR`, cross-OS handle confinement. | **Prereq:** amend `spec.md` §3/SQ5/§9a, `core-and-adapters.md` WP4, and `CLAUDE.md:10` / `spec.md` §6d (or redacted-export-only input). All `M-A` cases in §10 pass; smoke assertions pass in all supported `stdio` harnesses (incl. GitHub Copilot CLI/VS Code). *Rollback:* remove harness config & clean local bundles. |
+| **MCP Phase A — Local `stdio` (`$0` Azure hosting)** | Workbench Phase 1 | `avd-swarm-mcp` (`stdio`), 12 frozen-allowlist tools + 7 Resources + 8 `ui://` Apps + 9 Prompts, `stdio` kill switch (`isPerson: false`), `--egress-mode redacted` default + external-env `raw-local`, Reader-only `AZURE_CONFIG_DIR`, cross-OS handle confinement. | **Prereq:** amend `spec.md` §3/SQ5/§9a, `core-and-adapters.md` WP4, and `CLAUDE.md:10` / `spec.md` §6d (or redacted-export-only input). All `M-A` cases in §10 pass; smoke assertions pass in all supported `stdio` harnesses (incl. GitHub Copilot CLI/VS Code). *Rollback:* remove harness config & clean local bundles. |
 | **MCP Phase B — Hosted `Streamable HTTP` + MCP Apps + M365 Copilot Phase A1** | Workbench Phase 4 | Digest-pinned GHCR ACA (`0.5/1Gi`, `maxReplicas: 1`, no VNet/NAT), `interactive-harness` (`azp`-mapped, `isPerson: false`), distinct RFC 8707 Entra App (DCR off, no passthrough), `ui://` sandboxed MCP Apps, and `adapters/m365-copilot/` pro-code manifests (12 pinned tools, zero tenant knowledge sources, `wiqd agent validate --mode source`). *(Optional Phase A2 Microsoft 365 Agents SDK Custom Engine Agent adapter ships separately, off by default; low-code Copilot Studio generative orchestration and Foundry-portal publishing are excluded per Decision 0057.)* | **Prereqs:** `spec.md` §9a Steps 1–3; `spikes/s1a/infra/main.bicep` `--logs-destination none`; `templates/kill-switch/main.bicep` `mcpContainerAppName` + `stop`; `governance/watchdog.yml` `interactive-harness`; `canonical_plan_hash()` cost/TTL/requestedBy extension; `ledger.py`/`gateway.yml` caps; paired `avd-second-brain` PR + **72h solo-mode time-lock**; `C26`/`usgov` parity check; **`writtenCostEstimate` + `go batch` + `spend_guard.py open`/`close`**; refreshed **`standing-cost-ledger.json` (`<= $1.00/mo` idle)**. All `M-B` cases pass + live kill-switch drill. *Rollback:* manifest teardown (ACA, Entra app, UAMI/RBAC, revert `mcp-callers.yml`, cancel pending drafts, account for JWT `exp`). |
 
 ---

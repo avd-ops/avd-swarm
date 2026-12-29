@@ -1,5 +1,5 @@
 # Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
-"""Frozen 12-tool allowlist, 7 Resources, 8 MCP App UI Resources, and 8 Prompts for `avd-swarm-mcp` (mcp-server-spec.md section 4).
+"""Frozen 12-tool allowlist, 7 Resources, 8 MCP App UI Resources, and 9 Prompts for `avd-swarm-mcp` (mcp-server-spec.md section 4).
 
 Invariants:
 - Positive frozen allowlist of EXACTLY 12 approved tools enforced at startup AND at `tools/call` dispatch.
@@ -585,7 +585,19 @@ _MISSION_RESOURCE_URIS: frozenset[str] = frozenset(
 )
 _PLACEMENT_RESOURCE_URIS: frozenset[str] = frozenset({"ui://avd-workbench/placement"})
 
-# Exact 8 Prompts (/halt intentionally excluded from MCP Prompts).
+# Exact 9 Prompts (/halt intentionally excluded from MCP Prompts).
+_WINDOWS_RESERVED_PROMPT_IDS: frozenset[str] = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
+LEARN_PROMPT_MAX_BYTES = 16384
+
 PROMPT_SPECS: dict[str, dict[str, Any]] = {
     "assess": {
         "description": "Run a read-only estate posture assessment.",
@@ -635,7 +647,59 @@ PROMPT_SPECS: dict[str, dict[str, Any]] = {
             {"name": "decisionId", "pattern": r"^[A-Za-z0-9-]{1,64}$", "required": False},
         ],
     },
+    "learn": {
+        "description": "Emit a static, manual-operator capture checklist for evidence-learn or swarm-learn (read-only; zero writes).",
+        "maxBytes": LEARN_PROMPT_MAX_BYTES,
+        "arguments": [
+            {"name": "lane", "enum": ["evidence", "swarm", "both"], "required": True},
+            {
+                "name": "source_kind",
+                "enum": ["benchmark-run", "triage-incident", "operator-correction", "lab-finding"],
+                "required": True,
+            },
+            {
+                "name": "target_id",
+                "pattern": r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z",
+                "rejectWindowsReserved": True,
+                "required": False,
+            },
+        ],
+    },
 }
+
+
+def _build_learn_checklist(lane: str, source_kind: str, target_id: str | None) -> str:
+    """Build a static, bounded manual-operator capture checklist (zero repo/vault reads)."""
+    target_arg = f" --target-id {target_id}" if target_id else ""
+    lines = [
+        f"AVD Workbench prompt /learn (lane={lane}, source_kind={source_kind}"
+        + (f", target_id={target_id}" if target_id else "")
+        + ").",
+        "Manual-operator-only guidance (isPerson: false; zero repo/git/Azure writes performed by MCP).",
+        "",
+        "Static Capture Checklist:",
+        "1. Do not paste secrets, tenant/subscription/object IDs, hostnames, IPs, or emails into public PRs.",
+        "2. Confirm scope: public operational KB lessons target avd-ops/docs/knowledge/ via local handoff/ stubs only (never avd-second-brain or avd-ops/brain/knowledge/).",
+        "3. Estate-specific notes route only to pinned $AVD_PRIVATE_REPO after private visibility and remote origin checks.",
+    ]
+    if lane in ("evidence", "both"):
+        lines.extend(
+            [
+                f"4. Evidence lane (avd-assess): run `python3 scripts/preflight_evidence_learn.py --input-kind {source_kind}{target_arg}` in preview mode.",
+                "   - Block source: estate/fixture, platform != avd, and Windows 365 ExternalAttach across all targets.",
+                "   - Inspect previewSha256 and confirm interactively in a TTY with --confirm-sha256 <nonce> --apply.",
+            ]
+        )
+    if lane in ("swarm", "both"):
+        lines.extend(
+            [
+                f"5. Swarm lane (avd-swarm): run `python3 scripts/preflight_swarm_learn.py --stage <paths...>{target_arg}` in preview mode.",
+                "   - Keep evals/ strictly append-only vs merge-base (excluding evals/baselines/** and evals/voice/stance_cases.yml).",
+                "   - New runbooks must be manual + read-only under runbooks/<known-agent>/<single-segment>.md (existing runbooks frozen; protected paths escalate to local proposal artifacts).",
+                "   - Inspect previewSha256 and confirm interactively in a TTY with --confirm-sha256 <nonce> --apply.",
+            ]
+        )
+    return "\n".join(lines)
 
 
 class ToolExecutionError(RuntimeError):
@@ -987,26 +1051,46 @@ class AvdSwarmMcpCore:
         self._check_switch(kind="prompt", name=name)
         if name not in PROMPT_SPECS:
             raise ToolExecutionError(f"Unknown or excluded prompt {name!r} (/halt is excluded from MCP Prompts).", code=-32602)
-        args = arguments or {}
+        args = {} if arguments is None else arguments
         if not isinstance(args, dict):
             raise InputValidationError("Prompt arguments must be an object.")
         reject_forbidden_input_keys(args)
 
-        allowed_defs = {a["name"]: a for a in PROMPT_SPECS[name]["arguments"]}
+        spec = PROMPT_SPECS[name]
+        allowed_defs = {a["name"]: a for a in spec["arguments"]}
+        for a_name, adef in allowed_defs.items():
+            if adef.get("required") and a_name not in args:
+                raise InputValidationError(f"Prompt {name!r}: missing required argument {a_name!r}")
+
         for k, v in args.items():
             if k not in allowed_defs:
                 raise InputValidationError(f"Prompt {name!r}: unexpected argument {k!r}")
+            if not isinstance(v, str):
+                raise InputValidationError(f"Prompt {name!r}: argument {k!r} must be a string")
+            if "\n" in v or "\r" in v or "\x00" in v:
+                raise InputValidationError(f"Prompt {name!r}: argument {k!r} contains forbidden control character")
             adef = allowed_defs[k]
-            sval = str(v)
-            if "enum" in adef and sval not in adef["enum"]:
+            if "enum" in adef and v not in adef["enum"]:
                 raise InputValidationError(f"Prompt {name!r}: argument {k!r} must be one of {adef['enum']!r}")
-            if "pattern" in adef and ("\n" in sval or "\r" in sval or not re.match(adef["pattern"], sval)):
-                raise InputValidationError(f"Prompt {name!r}: argument {k!r} failed ID validation pattern")
+            if "pattern" in adef and not re.fullmatch(adef["pattern"], v):
+                raise InputValidationError(f"Prompt {name!r}: argument {k!r} failed validation pattern")
+            if adef.get("rejectWindowsReserved"):
+                stem = v.strip().upper().split(".", 1)[0]
+                if v.strip().upper() in _WINDOWS_RESERVED_PROMPT_IDS or stem in _WINDOWS_RESERVED_PROMPT_IDS:
+                    raise InputValidationError(f"Prompt {name!r}: argument {k!r} uses a reserved Windows name")
 
-        arg_summary = ", ".join(f"{k}={args[k]}" for k in sorted(args)) or "default"
-        text = self.egress.frame_summary(f"AVD Workbench prompt /{name} ({arg_summary}). Zero writes; use approved tools.")
+        if name == "learn":
+            body = _build_learn_checklist(args["lane"], args["source_kind"], args.get("target_id"))
+        else:
+            arg_summary = ", ".join(f"{k}={args[k]}" for k in sorted(args)) or "default"
+            body = f"AVD Workbench prompt /{name} ({arg_summary}). Zero writes; use approved tools."
+
+        max_bytes = int(spec.get("maxBytes", LEARN_PROMPT_MAX_BYTES))
+        text = self.egress.frame_summary(body)
+        if len(text.encode("utf-8")) > max_bytes:
+            raise ToolExecutionError(f"Prompt {name!r} output exceeded {max_bytes} byte cap.", code=-32000)
         return {
-            "description": PROMPT_SPECS[name]["description"],
+            "description": spec["description"],
             "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
         }
 

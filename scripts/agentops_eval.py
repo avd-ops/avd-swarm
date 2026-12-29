@@ -1006,8 +1006,9 @@ def _check_mcp_frozen_allowlist(root: Path) -> dict[str, Any]:
     # ADR 0074 Wave 3 adds ui://avd-workbench/placement (7 -> 8 zero-JS MCP App UI cards).
     if len(mcp_tools.UI_RESOURCE_SPECS) != 8:
         findings.append(f"UI_RESOURCE_SPECS has {len(mcp_tools.UI_RESOURCE_SPECS)} entries, expected 8")
-    if len(mcp_tools.PROMPT_SPECS) != 8:
-        findings.append(f"PROMPT_SPECS has {len(mcp_tools.PROMPT_SPECS)} entries, expected 8")
+    # ADR 0079 adds the 9th read-only learn MCP prompt (8 -> 9).
+    if len(mcp_tools.PROMPT_SPECS) != 9:
+        findings.append(f"PROMPT_SPECS has {len(mcp_tools.PROMPT_SPECS)} entries, expected 9")
     if "halt" in mcp_tools.PROMPT_SPECS:
         findings.append("/halt must be excluded from PROMPT_SPECS")
     for name, spec in mcp_tools.TOOL_SPECS.items():

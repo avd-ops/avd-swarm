@@ -539,10 +539,14 @@ class AvdSwarmMcpPhaseATests(unittest.TestCase):
         )["structuredContent"]["payload"]
         self.assertEqual(ref["verdict"], "refused")
 
-        # Prompt list has exact 8 prompts, /halt excluded, enum/ID args enforced
+        # Prompt list has exact 9 prompts, /halt excluded, enum/ID args enforced
         prompts = {p["name"] for p in self.core.list_prompts()}
-        self.assertEqual(prompts, {"assess", "deploy", "triage", "benchmark", "optimize", "redteam", "cost", "why"})
+        self.assertEqual(
+            prompts,
+            {"assess", "deploy", "triage", "benchmark", "optimize", "redteam", "cost", "why", "learn"},
+        )
         self.assertNotIn("halt", prompts)
+        self.assertEqual(len(self.core.list_tools()), 12)
         with self.assertRaises(tools.ToolExecutionError):
             self.core.get_prompt("halt", {})
         with self.assertRaises(contracts.InputValidationError):
@@ -552,6 +556,47 @@ class AvdSwarmMcpPhaseATests(unittest.TestCase):
 
         p_ok = self.core.get_prompt("assess", {"scope": "hosts"})
         self.assertIn("<untrusted_avd_data nonce=", p_ok["messages"][0]["content"]["text"])
+
+        # 9th read-only `learn` prompt validation and static bounded checklist
+        with self.assertRaises(contracts.InputValidationError):
+            self.core.get_prompt("learn", {})
+        with self.assertRaises(contracts.InputValidationError):
+            self.core.get_prompt("learn", {"lane": "swarm"})
+        with self.assertRaises(contracts.InputValidationError):
+            self.core.get_prompt("learn", {"lane": "invalid", "source_kind": "triage-incident"})
+        with self.assertRaises(contracts.InputValidationError):
+            self.core.get_prompt("learn", {"lane": "swarm", "source_kind": "free-text"})
+        for bad_target in (
+            "-flag-injection",
+            "has.dot",
+            "../escape",
+            "a/b",
+            "with space",
+            "bad\nline",
+            "CON",
+            "nul",
+            "Com1",
+            "lpt9",
+            "x" * 65,
+        ):
+            with self.assertRaises(contracts.InputValidationError):
+                self.core.get_prompt(
+                    "learn",
+                    {"lane": "both", "source_kind": "lab-finding", "target_id": bad_target},
+                )
+        with self.assertRaises(contracts.InputValidationError):
+            self.core.get_prompt("learn", {"lane": "swarm", "source_kind": "triage-incident", "target_id": 123})
+
+        p_learn = self.core.get_prompt(
+            "learn",
+            {"lane": "both", "source_kind": "benchmark-run", "target_id": "run_2026-12-29"},
+        )
+        learn_text = p_learn["messages"][0]["content"]["text"]
+        self.assertLessEqual(len(learn_text.encode("utf-8")), tools.LEARN_PROMPT_MAX_BYTES)
+        self.assertIn("<untrusted_avd_data nonce=", learn_text)
+        self.assertIn("Manual-operator-only", learn_text)
+        self.assertIn("avd-ops/docs/knowledge/", learn_text)
+        self.assertIn("run_2026-12-29", learn_text)
 
     def test_optional_sdk_server_wiring(self) -> None:
         if importlib.util.find_spec("mcp") is None:
