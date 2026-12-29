@@ -32,6 +32,8 @@ protected:
   - remediate/**
   - buddy/**
   - scripts/voice_check.py
+  - mcp_server/**
+  - spikes/**
 append_only:
   - evals/**
   - spikes/s1a/evals/**

@@ -48,6 +48,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m pip install --quiet pyyaml==6.0.2
+      - name: Protected paths JSON sidecar matches governance/protected-paths.yml (yaml.safe_load)
+        run: python3 scripts/check_protected_paths.py
       - name: Verify vendored sizing engine and pricing catalog manifest
         run: python3 scripts/sizing_engine_sync.py --verify
       - name: Unit tests (workflow and agent PR checks, gateway, runbooks, adapters)
