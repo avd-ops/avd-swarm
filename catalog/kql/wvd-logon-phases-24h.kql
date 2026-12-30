@@ -1,0 +1,26 @@
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
+// Upstream MIT source: microsoft/Application-Insights-Workbooks@1f382f0a5138ab55be8b7cfb3d81c92ed10959df (Workbooks/Windows Virtual Desktop/)
+// Aggregate WVDCheckpoints logon phases (p50/p95 elapsed ms) over 24 hours (<= 0.5 GB); no user names leave the workspace.
+// Columns: learn.microsoft.com/azure/azure-monitor/reference/tables/wvdcheckpoints
+let started = WVDCheckpoints
+    | where TimeGenerated > ago(24h)
+    | where tostring(column_ifexists("Tags", "")) !contains "avd-security-canary=true"
+    | where tolower(tostring(column_ifexists("_ResourceId", ""))) !contains "canary"
+        and tolower(tostring(column_ifexists("HostPoolName", ""))) !contains "canary"
+    | summarize StartTime = min(TimeGenerated) by CorrelationId;
+WVDCheckpoints
+| where TimeGenerated > ago(24h)
+| where tostring(column_ifexists("Tags", "")) !contains "avd-security-canary=true"
+| where tolower(tostring(column_ifexists("_ResourceId", ""))) !contains "canary"
+    and tolower(tostring(column_ifexists("HostPoolName", ""))) !contains "canary"
+| join kind=inner started on CorrelationId
+| extend ElapsedMs = datetime_diff('millisecond', TimeGenerated, StartTime),
+         HostPool = tostring(split(tolower(tostring(column_ifexists("_ResourceId", ""))), "/hostpools/")[1])
+| extend HostPoolName = iff(isnotempty(HostPool), tostring(split(HostPool, "/")[0]), "unknown")
+| where ElapsedMs >= 0 and HostPoolName !contains "canary"
+| summarize Samples = count(),
+            ElapsedP50Ms = round(percentile(ElapsedMs, 50), 0),
+            ElapsedP95Ms = round(percentile(ElapsedMs, 95), 0)
+    by HostPoolName, PhaseName = Name, Source
+| order by ElapsedP95Ms desc, Samples desc
+| take 200

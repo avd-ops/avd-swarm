@@ -8,6 +8,8 @@ import sys
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "gateway"))
 sys.path.insert(0, str(ROOT / "runner"))
@@ -78,12 +80,32 @@ class SpecialistAllowlistTests(unittest.TestCase):
         cost = specialists.load_allowlist(ROOT, "cost")
         intune = specialists.load_allowlist(ROOT, "intune")
 
+        catalog_raw = yaml.safe_load((ROOT / "catalog" / "kql" / "catalog.yml").read_text(encoding="utf-8"))
+        catalog_by_id = {q["id"]: q for q in catalog_raw.get("queries", [])}
+
         self.assertIn("virtualdesktop_hostpool_list", hosts["tools"])
         self.assertIn("cloudpc_list", hosts["tools"])
         self.assertIn("kql_catalog_run", hosts["tools"])
         self.assertIn("concierge_search", hosts["tools"])
         self.assertIn("concierge_facts", hosts["tools"])
-        self.assertEqual(len(hosts["kql"]), 11)
+        expected_hosts_ported_kql = {
+            "wvd-host-input-delay-24h",
+            "wvd-host-input-delay-per-process-24h",
+            "wvd-host-perf-pressure-24h",
+            "wvd-fslogix-rds-events-24h",
+            "wvd-host-utilization-autoscale-24h",
+            "wvd-ama-heartbeat-coverage-24h",
+            "wvd-la-overquota-24h",
+            "wvd-la-ingestion-audit-7d",
+            "wvd-logon-phases-24h",
+            "wvd-connection-quality-28d",
+            "wvd-canary-ghost-trap-check-24h",
+        }
+        self.assertEqual(len(hosts["kql"]), 22)
+        self.assertTrue(expected_hosts_ported_kql.issubset(set(hosts["kql"])))
+        self.assertNotIn("wvd-session-timeline-24h", hosts["kql"])
+        for qid in hosts["kql"]:
+            self.assertFalse(bool(catalog_by_id[qid].get("singleUser")), qid)
 
         self.assertEqual(
             cost["tools"],
@@ -97,7 +119,20 @@ class SpecialistAllowlistTests(unittest.TestCase):
                 "concierge_facts",
             ],
         )
-        self.assertEqual(cost["kql"], ["wvd-hosts-without-connections-7d"])
+        self.assertEqual(
+            cost["kql"],
+            [
+                "wvd-hosts-without-connections-7d",
+                "wvd-host-utilization-autoscale-24h",
+                "wvd-la-ingestion-audit-7d",
+                "wvd-la-overquota-24h",
+            ],
+        )
+        forbidden_cost_tables = {"Event", "SigninLogs", "SecurityEvent"}
+        for qid in cost["kql"]:
+            entry = catalog_by_id[qid]
+            self.assertFalse(bool(entry.get("singleUser")), qid)
+            self.assertTrue(forbidden_cost_tables.isdisjoint(set(entry.get("tables") or [])), qid)
 
         self.assertEqual(
             intune["tools"],

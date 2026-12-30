@@ -51,6 +51,7 @@ queries:
     maxTimespan: PT24H
     rowCap: 200
     maxScanGb: 0.5
+    optionalAddOn: true
     returns: AVD sign-in counts where Conditional Access was not applied or legacy client auth was used over 24 hours, no user names or IP addresses
   - id: wvd-connection-ip-mismatch-24h
     file: wvd-connection-ip-mismatch-24h.kql
@@ -59,6 +60,7 @@ queries:
     maxTimespan: PT24H
     rowCap: 200
     maxScanGb: 0.5
+    optionalAddOn: true
     returns: connection counts per session host where the client IP did not match an AVD sign-in IP for the same user over 24 hours, no user names or IP addresses
   - id: wvd-transport-summary-by-pool-24h
     file: wvd-transport-summary-by-pool-24h.kql
@@ -99,6 +101,7 @@ queries:
     maxTimespan: PT24H
     rowCap: 200
     maxScanGb: 0.5
+    optionalAddOn: true
     returns: Azure Files operation counts by account, authentication type, and caller network class for non-private or key/SAS/failed access over 24 hours, no raw IP addresses
   - id: wvd-cua-cross-lane-signins-24h
     file: wvd-cua-cross-lane-signins-24h.kql
@@ -107,6 +110,7 @@ queries:
     maxTimespan: PT24H
     rowCap: 200
     maxScanGb: 0.5
+    optionalAddOn: true
     returns: connected session and distinct host counts by host pool, client type, and Entra Agent ID signal over 24 hours, no user names or IP addresses
   - id: wvd-session-diagnostics-basic-24h
     file: wvd-session-diagnostics-basic-24h.kql
@@ -116,4 +120,157 @@ queries:
     rowCap: 100
     maxScanGb: 5.0
     returns: metered Basic-plan diagnostic log counts summarized by level over 24 hours (L2 proposal-only, default 0 GB allowance; no user names or IP addresses)
+  - id: wvd-host-input-delay-24h
+    file: wvd-host-input-delay-24h.kql
+    tables: [Perf]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
+    singleUser: false
+    optIn: false
+    upstreamSha: 1f382f0a5138ab55be8b7cfb3d81c92ed10959df
+    allowedParams: {}
+    returns: pre-aggregated 15-minute User Input Delay per Session p95 and max latency per session host over 24 hours, no user names or IP addresses
+  - id: wvd-host-input-delay-per-process-24h
+    file: wvd-host-input-delay-per-process-24h.kql
+    tables: [Perf]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
+    singleUser: false
+    optIn: true
+    upstreamSha: 1f382f0a5138ab55be8b7cfb3d81c92ed10959df
+    allowedParams: {}
+    returns: opt-in pre-aggregated User Input Delay per Process p95 and max latency per session host and stripped process name over 24 hours
+  - id: wvd-host-perf-pressure-24h
+    file: wvd-host-perf-pressure-24h.kql
+    tables: [Perf]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
+    singleUser: false
+    optIn: false
+    upstreamSha: 1f382f0a5138ab55be8b7cfb3d81c92ed10959df
+    allowedParams: {}
+    returns: pre-aggregated 15-minute CPU %, Processor Queue Length, Available MBytes, and disk read/write latency per session host over 24 hours
+  - id: wvd-fslogix-rds-events-24h
+    file: wvd-fslogix-rds-events-24h.kql
+    tables: [Event]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
+    singleUser: false
+    optIn: false
+    upstreamSha: 1f382f0a5138ab55be8b7cfb3d81c92ed10959df
+    allowedParams: {}
+    returns: structured FSLogix and TerminalServices Error/Warning EventID counts per host over 24 hours (RenderedDescription and EventData omitted)
+  - id: wvd-host-utilization-autoscale-24h
+    file: wvd-host-utilization-autoscale-24h.kql
+    tables: [WVDConnections, WVDAgentHealthStatus, AzureActivity]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
+    singleUser: false
+    optIn: false
+    upstreamSha: 1f382f0a5138ab55be8b7cfb3d81c92ed10959df
+    allowedParams: {}
+    returns: hourly host-pool active connection, available/shutdown host, and scaling-plan operation counts over 24 hours, aggregate only
+  - id: wvd-ama-heartbeat-coverage-24h
+    file: wvd-ama-heartbeat-coverage-24h.kql
+    tables: [Heartbeat, WVDAgentHealthStatus]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
+    singleUser: false
+    optIn: false
+    upstreamSha: null
+    allowedParams: {}
+    returns: silent-AMA detection correlating active WVDAgentHealthStatus session hosts against Heartbeat and CheckAMAConfiguration status over 24 hours
+  - id: wvd-la-overquota-24h
+    file: wvd-la-overquota-24h.kql
+    tables: [_LogOperation]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 100
+    maxScanGb: 0.2
+    singleUser: false
+    optIn: false
+    upstreamSha: null
+    allowedParams: {}
+    returns: Log Analytics _LogOperation OverQuota and ingestion-cap saturation counts over 24 hours
+  - id: wvd-la-ingestion-audit-7d
+    file: wvd-la-ingestion-audit-7d.kql
+    tables: [Usage]
+    tablePlan: analytics
+    maxTimespan: P7D
+    rowCap: 200
+    maxScanGb: 0.5
+    singleUser: false
+    optIn: false
+    upstreamSha: cd43026ede6e873754e747b5fead43d7e0370ed6
+    allowedParams: {}
+    returns: billable Log Analytics ingestion audit volume in GB by DataType over 7 days (detector only, not cost control)
+  - id: wvd-logon-phases-24h
+    file: wvd-logon-phases-24h.kql
+    tables: [WVDCheckpoints]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
+    singleUser: false
+    optIn: false
+    upstreamSha: 1f382f0a5138ab55be8b7cfb3d81c92ed10959df
+    allowedParams: {}
+    returns: aggregate WVDCheckpoints logon phase sample counts and p50/p95 elapsed ms by host pool and phase over 24 hours, no user names
+  - id: wvd-session-timeline-24h
+    file: wvd-session-timeline-24h.kql
+    tables: [WVDConnections, WVDCheckpoints, WVDErrors]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 200
+    maxScanGb: 0.5
+    singleUser: true
+    optIn: false
+    upstreamSha: 1f382f0a5138ab55be8b7cfb3d81c92ed10959df
+    allowedParams:
+      UserPrincipalName:
+        type: upn
+        required: false
+      UserAlias:
+        type: alias
+        required: false
+      CorrelationId:
+        type: guid
+        required: false
+    returns: LA-REST-v1-validated single-session and single-user logon waterfall events across WVDConnections, WVDCheckpoints, and WVDErrors over 24 hours
+  - id: wvd-connection-quality-28d
+    file: wvd-connection-quality-28d.kql
+    tables: [WVDConnections, WVDCheckpoints, Perf]
+    tablePlan: analytics
+    maxTimespan: P28D
+    rowCap: 200
+    maxScanGb: 0.5
+    singleUser: false
+    optIn: false
+    upstreamSha: null
+    allowedParams: {}
+    returns: 28-day pre-aggregated daily connection, logon p50/p95, and input delay bins with series_decompose_anomalies baseline comparison
+  - id: wvd-canary-ghost-trap-check-24h
+    file: wvd-canary-ghost-trap-check-24h.kql
+    tables: [WVDAgentHealthStatus, WVDConnections]
+    tablePlan: analytics
+    maxTimespan: PT24H
+    rowCap: 100
+    maxScanGb: 0.2
+    singleUser: false
+    optIn: false
+    upstreamSha: null
+    allowedParams: {}
+    returns: aggregate Ghost Trap canary signal counts and clean baseline counts over 24 hours with all poisoned canary text excluded
 

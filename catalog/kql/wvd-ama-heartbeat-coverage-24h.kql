@@ -1,0 +1,29 @@
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
+// Authoring: native avd-swarm (MIT)
+// Silent-AMA coverage & CheckAMAConfiguration correlation against active WVDAgentHealthStatus session hosts over 24 hours (<= 0.5 GB).
+// Columns: learn.microsoft.com/azure/azure-monitor/reference/tables/heartbeat and wvdagenthealthstatus
+let activeHosts = WVDAgentHealthStatus
+    | where TimeGenerated > ago(24h)
+    | where tostring(column_ifexists("Tags", "")) !contains "avd-security-canary=true"
+    | where tolower(tostring(column_ifexists("_ResourceId", ""))) !contains "canary"
+        and tolower(tostring(column_ifexists("HostPoolName", ""))) !contains "canary"
+    | summarize arg_max(TimeGenerated, *) by HostKey = tostring(split(tolower(SessionHostName), ".")[0])
+    | where Status == "Available"
+    | project HostKey, SessionHostName, AvdStatus = Status, LastAvdReport = TimeGenerated;
+let amaHeartbeats = Heartbeat
+    | where TimeGenerated > ago(24h)
+    | where tostring(column_ifexists("Tags", "")) !contains "avd-security-canary=true"
+    | where tolower(tostring(column_ifexists("_ResourceId", ""))) !contains "canary"
+    | where Category == "Azure Monitor Agent" or OSType == "Windows"
+    | summarize LastAmaHeartbeat = max(TimeGenerated),
+                AmaCategory = take_any(Category),
+                AmaVersion = take_any(Version)
+        by HostKey = tostring(split(tolower(Computer), ".")[0]);
+activeHosts
+| join kind=leftouter amaHeartbeats on HostKey
+| extend SilentAma = isempty(LastAmaHeartbeat) or LastAmaHeartbeat < ago(2h)
+| extend AmaStatus = iff(SilentAma, "SilentAMA", "HealthyAMA"),
+         CheckAMAConfiguration = iff(SilentAma, "CheckAMAConfiguration", "OK")
+| project SessionHostName, AvdStatus, LastAvdReport, LastAmaHeartbeat, AmaCategory, AmaVersion, SilentAma, AmaStatus, CheckAMAConfiguration
+| order by SilentAma desc, SessionHostName asc
+| take 200

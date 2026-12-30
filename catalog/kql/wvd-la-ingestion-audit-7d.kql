@@ -1,0 +1,16 @@
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
+// Upstream MIT source: microsoft/AzureMonitorCommunity@cd43026ede6e873754e747b5fead43d7e0370ed6
+// Log Analytics billable ingestion audit detector by DataType over 7 days (detector only, not cost control; <= 0.5 GB).
+// Columns: learn.microsoft.com/azure/azure-monitor/reference/tables/usage
+Usage
+| where TimeGenerated > ago(7d)
+| where tostring(column_ifexists("Tags", "")) !contains "avd-security-canary=true"
+| where tolower(tostring(column_ifexists("_ResourceId", ""))) !contains "canary"
+    and tolower(tostring(column_ifexists("HostPoolName", ""))) !contains "canary"
+| where IsBillable == true
+| summarize BillableGb = round(sum(Quantity) / 1000.0, 4),
+            DaysObserved = dcount(bin(TimeGenerated, 1d)),
+            LastSeen = max(TimeGenerated)
+    by DataType
+| order by BillableGb desc
+| take 200

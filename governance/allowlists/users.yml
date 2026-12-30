@@ -13,3 +13,7 @@ kql:
   - wvd-signins-without-ca-24h
   - wvd-connection-ip-mismatch-24h
   - wvd-cua-cross-lane-signins-24h
+  # Interactive single-user session timeline only (denied in async/schedule/alert runs)
+  - wvd-session-timeline-24h
+  - wvd-logon-phases-24h
+  - wvd-fslogix-rds-events-24h
