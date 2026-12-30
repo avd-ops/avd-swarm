@@ -1658,15 +1658,18 @@ class BuddyState:
             deep_confirm=deep_confirm,
         )
         with self._lock:
-            window_tail = list(
-                reversed(list(itertools.islice(reversed(self.turns.values()), assistant_router.MAX_WINDOW_TURNS)))
-            )
+            op_turns = [
+                t
+                for t in self.turns.values()
+                if isinstance(t, dict) and t.get("operatorHash") == op_hash
+            ]
+            window_tail = op_turns[-assistant_router.MAX_WINDOW_TURNS :]
         # Local in-memory shadow daily cap is disabled when AGENT_API_URL is configured;
         # agent_api's live Ledger and GET /cost are authoritative.
 
         use_fanout = self._should_fanout(question, compute_tier)
         try:
-            window = assistant_router.build_stage3_window(window_tail)
+            window = assistant_router.serialize_stage3_window(window_tail)
             synth_idem_key = str(uuid.uuid4())
             if use_fanout:
                 req_body = {

@@ -141,6 +141,8 @@ _BRIEF_KW_RE = re.compile(
 MAX_INPUT_CHARS = 1000
 MAX_RETRIEVAL_BYTES = 6144
 MAX_WINDOW_TURNS = 8
+MAX_STAGE3_WINDOW_CHARS = 4000
+MAX_STAGE3_WINDOW_ENTRY_CHARS = 600
 
 OFF_TOPIC_REFERRAL = (
     "I only cover this estate and its knowledge base. "
@@ -790,6 +792,45 @@ def build_stage3_window(
         if ans:
             window.append({"role": "assistant", "stance": stance, "mode": stance, "content": f"[{stance}] {ans}"})
     return window
+
+
+def serialize_stage3_window(
+    turns: list[dict[str, Any]],
+    *,
+    limit: int = MAX_WINDOW_TURNS,
+    max_chars: int = MAX_STAGE3_WINDOW_CHARS,
+    entry_max_chars: int = MAX_STAGE3_WINDOW_ENTRY_CHARS,
+) -> list[str]:
+    """Serialize the Stage 3 sliding window as bounded strings for POST /synthesize.
+
+    Excludes failed turns (so blocked prompts do not poison later turns) and keeps the
+    newest entries within ``max_chars`` in chronological order.
+    """
+    eligible = [
+        t
+        for t in turns
+        if isinstance(t, dict)
+        and t.get("closeoutStatus") != "failed"
+        and "run-failed" not in (t.get("events") or [])
+    ]
+    entries = build_stage3_window(eligible, limit=limit)
+    kept: list[str] = []
+    total_chars = 0
+    for item in reversed(entries):
+        role = str(item.get("role") or "").strip()
+        content = str(item.get("content") or "").strip()
+        if not role or not content:
+            continue
+        formatted = f"{role}: {content[:entry_max_chars]}"
+        if not kept and len(formatted) > max_chars:
+            kept.append(formatted[:max_chars])
+            break
+        if total_chars + len(formatted) > max_chars:
+            break
+        kept.append(formatted)
+        total_chars += len(formatted)
+    kept.reverse()
+    return kept
 
 
 def resolve_mode_model_config(mode: str, prices_cfg: dict[str, Any]) -> dict[str, Any] | None:
