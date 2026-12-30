@@ -1029,13 +1029,48 @@
     }
     root.appendChild(list);
 
-    const mc = global.AvdMonitoringCard;
-    if (mc && p.timelineCard) {
+    if (p.timelineCard) {
       const slot = el("div", "wb-trace-list");
       slot.id = "wb-monitoring-timeline-slot";
-      mc.renderSessionTimelineCard(slot, p.timelineCard);
       root.appendChild(slot);
+      if (global.AvdMonitoringCard) {
+        global.AvdMonitoringCard.renderSessionTimelineCard(slot, p.timelineCard);
+      } else {
+        ensureMonitoringCardLoaded().then((loaded) => {
+          if (loaded && slot.isConnected) {
+            loaded.renderSessionTimelineCard(slot, p.timelineCard);
+          }
+        });
+      }
     }
+  }
+
+  let monitoringCardLoadPromise = null;
+  function ensureMonitoringCardLoaded() {
+    if (global.AvdMonitoringCard) {
+      return Promise.resolve(global.AvdMonitoringCard);
+    }
+    if (monitoringCardLoadPromise) {
+      return monitoringCardLoadPromise;
+    }
+    monitoringCardLoadPromise = new Promise((resolve) => {
+      if (typeof document === "undefined" || !document.head) {
+        resolve(null);
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = "monitoring-card.js?v=1";
+      script.defer = true;
+      script.addEventListener("load", () => {
+        resolve(global.AvdMonitoringCard || null);
+      }, { once: true });
+      script.addEventListener("error", () => {
+        monitoringCardLoadPromise = null;
+        resolve(null);
+      }, { once: true });
+      document.head.appendChild(script);
+    });
+    return monitoringCardLoadPromise;
   }
 
   function renderDeploy(env) {

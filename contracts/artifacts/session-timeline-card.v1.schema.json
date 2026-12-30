@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://assess.avd-ops.dev/schemas/avd-session-timeline-card/v1.json",
+  "$id": "https://avd-ops.dev/schemas/artifacts/session-timeline-card.v1.schema.json",
   "title": "avd-session-timeline-card/v1",
-  "description": "Standalone closed visual artifact schema for deterministic zero-LLM AVD session timeline waterfalls, sparklines, and C25 envelope comparisons (ADR 0082 R5). Validated via avd_swarm_mcp.contracts.validate_contract('session-timeline-card', ...), separate from envelope.v1.schema.json and mission-overview/v1.",
+  "description": "avd-swarm-owned standalone closed visual artifact schema under contracts/artifacts/ (not vendored from avd-assess) for deterministic zero-LLM AVD session timeline waterfalls, sparklines, and C25 envelope comparisons (ADR 0082 R5). Validated via avd_swarm_mcp.contracts.validate_contract('session-timeline-card', ...), separate from envelope.v1.schema.json and mission-overview/v1.",
   "type": "object",
   "additionalProperties": false,
   "required": [

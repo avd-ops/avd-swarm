@@ -541,8 +541,16 @@ def validate_against_schema(
 CONTRACT_SCHEMA_FILES: dict[str, str] = {
     "threat-register": "threat-register.schema.json",
     "threat-triage": "threat-triage.schema.json",
-    "session-timeline-card": "session-timeline-card.schema.json",
+    "session-timeline-card": "session-timeline-card.v1.schema.json",
 }
+
+_CONTRACT_SCHEMA_SUBDIRS: dict[str, str] = {
+    "threat-register": "schemas",
+    "threat-triage": "schemas",
+    "session-timeline-card": "artifacts",
+}
+
+_STANDALONE_ARTIFACT_SCHEMA_FILES = frozenset({"envelope.v1.schema.json", "session-timeline-card.v1.schema.json"})
 
 _CONTRACT_SCHEMA_ALIASES: dict[str, str] = {
     "threat-register": "threat-register",
@@ -561,10 +569,15 @@ def _normalize_contract_name(name: str) -> str:
     return canonical
 
 
+def _contract_schema_path(repo_root: Path, canonical: str) -> Path:
+    subdir = _CONTRACT_SCHEMA_SUBDIRS.get(canonical, "schemas")
+    return repo_root / "contracts" / subdir / CONTRACT_SCHEMA_FILES[canonical]
+
+
 def load_contract_schema(repo_root: Path, name: str) -> dict[str, Any]:
-    """Load a vendored standalone contract schema (e.g. `threat-register`, `threat-triage`) from `contracts/schemas/`."""
+    """Load a standalone contract schema (`threat-register`/`threat-triage` from `contracts/schemas/`, `session-timeline-card` from `contracts/artifacts/`)."""
     canonical = _normalize_contract_name(name)
-    schema_path = repo_root / "contracts" / "schemas" / CONTRACT_SCHEMA_FILES[canonical]
+    schema_path = _contract_schema_path(repo_root, canonical)
     if not schema_path.is_file():
         raise FileNotFoundError(f"Contract schema missing: {schema_path}")
     return json.loads(schema_path.read_text(encoding="utf-8"))
@@ -587,7 +600,7 @@ def validate_threat_triage(document: dict[str, Any], repo_root: Path) -> None:
 
 
 def validate_session_timeline_card(document: dict[str, Any], repo_root: Path) -> None:
-    """Validate an `avd-session-timeline-card/v1` payload against its vendored JSON Schema."""
+    """Validate an `avd-session-timeline-card/v1` payload against its avd-swarm-owned schema under `contracts/artifacts/`."""
     schema = load_contract_schema(repo_root, "session-timeline-card")
     errors = validate_against_schema(document, schema)
     if errors:
@@ -616,7 +629,7 @@ class ArtifactSchemaRegistry:
         self.envelope_schema = json.loads((self.schema_dir / "envelope.v1.schema.json").read_text(encoding="utf-8"))
         self.payload_schemas: dict[str, dict[str, Any]] = {}
         for path in sorted(self.schema_dir.glob("*.v1.schema.json")):
-            if path.name == "envelope.v1.schema.json":
+            if path.name in _STANDALONE_ARTIFACT_SCHEMA_FILES:
                 continue
             data = json.loads(path.read_text(encoding="utf-8"))
             title = str(data.get("title") or "")
@@ -625,14 +638,13 @@ class ArtifactSchemaRegistry:
 
         self.contract_schema_dir = repo_root / "contracts" / "schemas"
         self.contract_schemas: dict[str, dict[str, Any]] = {}
-        if self.contract_schema_dir.is_dir():
-            for name, filename in CONTRACT_SCHEMA_FILES.items():
-                path = self.contract_schema_dir / filename
-                if path.is_file():
-                    self.contract_schemas[name] = json.loads(path.read_text(encoding="utf-8"))
+        for name in CONTRACT_SCHEMA_FILES:
+            path = _contract_schema_path(repo_root, name)
+            if path.is_file():
+                self.contract_schemas[name] = json.loads(path.read_text(encoding="utf-8"))
 
     def get_contract_schema(self, name: str) -> dict[str, Any]:
-        """Return a cached standalone contract schema (`threat-register` or `threat-triage`)."""
+        """Return a cached standalone contract schema (`threat-register`, `threat-triage`, or `session-timeline-card`)."""
         canonical = _normalize_contract_name(name)
         schema = self.contract_schemas.get(canonical)
         if schema is None:

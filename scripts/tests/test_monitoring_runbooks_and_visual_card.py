@@ -1,7 +1,7 @@
 # Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
 """Tests for Milestone 4 (R5): 3-layer monitoring runbooks, >=28d baselines, Type-7 quantiles,
 censoring suppression, BH FDR, C25 matching, 2-tier readiness, sticky provenance, R17 sink safety,
-session-timeline-card.schema.json, SVG/HTML sanitization, and monitoring-card.js DOM/XSS/CSP parity.
+session-timeline-card.v1.schema.json, SVG/HTML sanitization, and monitoring-card.js DOM/XSS/CSP parity.
 """
 
 from __future__ import annotations
@@ -613,9 +613,12 @@ class VisualCardContractAndSecurityTests(unittest.TestCase):
             self.assertNotIn("xlink:href", code_only)
 
         html = (ROOT / "buddy/app/index.html").read_text(encoding="utf-8")
-        self.assertIn("monitoring-card.js", html)
+        self.assertNotIn("monitoring-card.js", html)
         self.assertNotIn("style=", html)
         self.assertNotIn("<style", html.lower())
+        self.assertTrue((ROOT / "buddy/app/monitoring-card.js").is_file())
+        wb_js = (ROOT / "buddy/app/workbench.js").read_text(encoding="utf-8")
+        self.assertIn("monitoring-card.js?v=1", wb_js)
 
         app_js = (ROOT / "buddy/app/app.js").read_text(encoding="utf-8")
         self.assertIn("turnPayload.stickyProvenance = stickyProv", app_js)

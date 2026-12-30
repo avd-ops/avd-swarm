@@ -38,7 +38,6 @@ packages = [
 "contracts/threat-register.json" = "avd_swarm_mcp/_data/contracts/threat-register.json"
 "contracts/schemas/threat-register.schema.json" = "avd_swarm_mcp/_data/contracts/schemas/threat-register.schema.json"
 "contracts/schemas/threat-triage.schema.json" = "avd_swarm_mcp/_data/contracts/schemas/threat-triage.schema.json"
-"contracts/schemas/session-timeline-card.schema.json" = "avd_swarm_mcp/_data/contracts/schemas/session-timeline-card.schema.json"
 "catalog/kql" = "avd_swarm_mcp/_data/catalog/kql"
 "catalog/actions" = "avd_swarm_mcp/_data/catalog/actions"
 "catalog/snippets/allowlist.yml" = "avd_swarm_mcp/_data/catalog/snippets/allowlist.yml"
