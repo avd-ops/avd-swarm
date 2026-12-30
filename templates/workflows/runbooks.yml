@@ -8,8 +8,15 @@
 # and fact values only, never a host, user or resource name (R17).
 #
 # The cron list must hold every runbook's trigger.schedule: scripts/check_runbooks.py fails when one is missing,
-# in this template and in the adopter's copy at .github/workflows/runbooks.yml. Each runbook can take up to five
-# minutes (the agent API's timeout), so keep a cron's runbooks under the job's timeout.
+# in this template and in the adopter's copy at .github/workflows/runbooks.yml. Each job enforces
+# timeout-minutes: 5 and keeps all 4 weekday/weekly cron runs well within the shared 2,000-min/mo GitHub Free
+# quota (~440 min/mo worst case across 22 weekdays).
+#
+# Decision 0032 (non-Actions local / Cloud Shell execution): Adopters on private repos or constrained GitHub
+# Actions quotas can run the exact same read-only runner outside Actions (local pwsh/bash or Azure Cloud Shell):
+#   PYTHONPATH=runner python3 -m avd_runner select --schedule "45 6 * * 1-5"
+#   PYTHONPATH=runner python3 -m avd_runner run --id hosts.connection-quality-baseline --started-by manual --out /tmp/finding.json
+# Set AVD_MONITORING_TRIAGE=0 to skip monitoring runbooks cleanly pre-execution without failing legacy runbooks.
 # Repository variables: AVD_SWARM_RUNNER_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
 # AVD_SWARM_RESOURCE_GROUP, AGENT_API_URL, AGENT_API_RESOURCE (the agent API's app ID URI).
 name: Runbooks
@@ -37,7 +44,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 5
     permissions:
       contents: read
       id-token: write   # the read-only runner identity only; no environment, no write role anywhere

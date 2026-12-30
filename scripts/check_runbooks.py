@@ -21,7 +21,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "runner"))
-from avd_runner.runbook import RunbookError, parse, shape_errors  # noqa: E402
+from avd_runner.runbook import MAX_TIMEOUT_MINUTES, MONITORING_ONLY_KEYS, RunbookError, parse, shape_errors  # noqa: E402
 
 ACTION_CATALOG = "catalog/actions"  # build step 3; until it exists, runMode: propose is refused
 RUNNER_TEMPLATE = "templates/workflows/runbooks.yml"
@@ -108,6 +108,8 @@ def runbook_errors(root: Path, path: Path, ctx: dict) -> list[str]:
             errors.append("runMode: propose waits for the action catalog (build step 3); v1 runbooks are read-only")
         elif m.get("proposes") not in ctx["action_ids"]:
             errors.append(f"proposes {m.get('proposes')} isn't in {ACTION_CATALOG}/")
+    if any(k in m for k in MONITORING_ONLY_KEYS) and m["trigger"]["runMode"] != "read-only":
+        errors.append("monitoring runbooks must enforce runMode: read-only")
     return [f"{rel}: {e}" for e in errors]
 
 
@@ -118,6 +120,21 @@ def template_crons(root: Path, rel: str = RUNNER_TEMPLATE) -> set[str] | None:
     workflow = load_yaml(path)
     on = workflow.get("on", workflow.get(True)) or {}  # PyYAML reads the bare key `on` as True
     return {" ".join(str(c.get("cron", "")).split()) for c in (on.get("schedule") or [])}
+
+
+def template_timeout_errors(root: Path, rel: str = RUNNER_TEMPLATE) -> list[str]:
+    path = root / rel
+    if not path.is_file():
+        return []
+    workflow = load_yaml(path)
+    jobs = workflow.get("jobs") or {}
+    run_job = jobs.get("run") if isinstance(jobs, dict) else None
+    if not isinstance(run_job, dict):
+        return []
+    timeout = run_job.get("timeout-minutes")
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0 or timeout > MAX_TIMEOUT_MINUTES:
+        return [f"{rel}: jobs.run.timeout-minutes must be <= {MAX_TIMEOUT_MINUTES}, got {timeout!r}"]
+    return []
 
 
 def check(root: Path) -> list[str]:
@@ -146,6 +163,7 @@ def check(root: Path) -> list[str]:
             errors.append(f"{rel}: no cron for \"{cron}\", so a runbook with that schedule would never run")
         for cron in sorted(crons - schedules):
             errors.append(f"{rel}: cron \"{cron}\" starts no runbook")
+        errors.extend(template_timeout_errors(root, rel))
     return errors
 
 

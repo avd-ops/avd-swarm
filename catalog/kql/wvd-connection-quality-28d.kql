@@ -1,0 +1,56 @@
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
+// Authoring: native avd-swarm (MIT)
+// 28-day pre-aggregated connection quality & logon duration baseline + series_decompose_anomalies detector (<= 0.5 GB).
+// Columns: learn.microsoft.com/azure/azure-monitor/reference/tables/wvdconnections, wvdcheckpoints, perf
+let connDaily = WVDConnections
+    | where TimeGenerated > ago(28d)
+    | where tostring(column_ifexists("Tags", "")) !contains "avd-security-canary=true"
+    | where tolower(tostring(column_ifexists("_ResourceId", ""))) !contains "canary"
+        and tolower(tostring(column_ifexists("HostPoolName", ""))) !contains "canary"
+    | summarize Connections = dcount(CorrelationId),
+                FailedConnections = dcountif(CorrelationId, State != "Connected")
+        by DayBin = bin(TimeGenerated, 1d);
+let checkpointDaily = WVDCheckpoints
+    | where TimeGenerated > ago(28d)
+    | where tostring(column_ifexists("Tags", "")) !contains "avd-security-canary=true"
+    | where tolower(tostring(column_ifexists("_ResourceId", ""))) !contains "canary"
+    | summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated) by CorrelationId, DayBin = bin(TimeGenerated, 1d)
+    | extend LogonDurationMs = datetime_diff('millisecond', EndTime, StartTime)
+    | where LogonDurationMs >= 0
+    | summarize LogonP50Ms = round(percentile(LogonDurationMs, 50), 0),
+                LogonP95Ms = round(percentile(LogonDurationMs, 95), 0),
+                LogonSamples = count()
+        by DayBin;
+let perfDaily = Perf
+    | where TimeGenerated > ago(28d)
+    | where tostring(column_ifexists("Tags", "")) !contains "avd-security-canary=true"
+    | where tolower(tostring(column_ifexists("_ResourceId", ""))) !contains "canary"
+    | where ObjectName == "User Input Delay per Session" and CounterName == "Max Input Delay"
+    | summarize InputDelayP95Ms = round(percentile(CounterValue, 95), 1)
+        by DayBin = bin(TimeGenerated, 1d);
+let joined = connDaily
+    | join kind=leftouter checkpointDaily on DayBin
+    | join kind=leftouter perfDaily on DayBin
+    | project DayBin,
+              Connections = coalesce(Connections, 0),
+              FailedConnections = coalesce(FailedConnections, 0),
+              LogonP50Ms = coalesce(LogonP50Ms, 0.0),
+              LogonP95Ms = coalesce(LogonP95Ms, 0.0),
+              LogonSamples = coalesce(LogonSamples, 0),
+              InputDelayP95Ms = coalesce(InputDelayP95Ms, 0.0);
+let seriesTbl = joined
+    | make-series LogonP95Series = avg(LogonP95Ms) default = 0 on DayBin from ago(28d) to now() step 1d
+    | extend (Anomalies, AnomalyScore, BaselineTrend) = series_decompose_anomalies(LogonP95Series, 3.0, -1, 'linefit')
+    | mv-expand DayBin to typeof(datetime),
+                LogonP95Series to typeof(double),
+                Anomalies to typeof(long),
+                AnomalyScore to typeof(double),
+                BaselineTrend to typeof(double);
+joined
+| join kind=inner seriesTbl on DayBin
+| project DayBin, Connections, FailedConnections, LogonSamples, LogonP50Ms, LogonP95Ms, InputDelayP95Ms,
+          BaselineTrend = round(BaselineTrend, 1),
+          AnomalyFlag = Anomalies,
+          AnomalyScore = round(AnomalyScore, 3)
+| order by DayBin desc
+| take 200

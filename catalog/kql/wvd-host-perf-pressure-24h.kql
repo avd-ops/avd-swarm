@@ -1,0 +1,28 @@
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
+// Upstream MIT source: microsoft/Application-Insights-Workbooks@1f382f0a5138ab55be8b7cfb3d81c92ed10959df (Workbooks/Windows Virtual Desktop/)
+// Host Perf pressure counters (% Processor Time, Processor Queue Length, Available MBytes, Avg. Disk sec/Read, Avg. Disk sec/Write)
+// over 24 hours via 15-minute pre-aggregated bins (<= 0.5 GB).
+// Columns: learn.microsoft.com/azure/azure-monitor/reference/tables/perf
+Perf
+| where TimeGenerated > ago(24h)
+| where tostring(column_ifexists("Tags", "")) !contains "avd-security-canary=true"
+| where tolower(tostring(column_ifexists("_ResourceId", ""))) !contains "canary"
+    and tolower(tostring(column_ifexists("HostPoolName", ""))) !contains "canary"
+| where (ObjectName == "Processor" and CounterName == "% Processor Time" and InstanceName == "_Total")
+     or (ObjectName == "System" and CounterName == "Processor Queue Length")
+     or (ObjectName == "Memory" and CounterName == "Available MBytes")
+     or (ObjectName in ("LogicalDisk", "PhysicalDisk") and CounterName in ("Avg. Disk sec/Read", "Avg. Disk sec/Write") and InstanceName != "_Total")
+| summarize BinAvg = avg(CounterValue),
+            BinP95 = percentile(CounterValue, 95),
+            BinMin = min(CounterValue),
+            BinMax = max(CounterValue),
+            BinSamples = count()
+    by Computer, ObjectName, CounterName, BinTime = bin(TimeGenerated, 15m)
+| summarize Samples = sum(BinSamples),
+            AvgValue = round(avg(BinAvg), 4),
+            P95Value = round(percentile(BinP95, 95), 4),
+            MinValue = round(min(BinMin), 4),
+            MaxValue = round(max(BinMax), 4)
+    by Computer, ObjectName, CounterName
+| order by Computer asc, ObjectName asc, CounterName asc
+| take 200

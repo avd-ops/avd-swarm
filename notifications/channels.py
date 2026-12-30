@@ -120,6 +120,7 @@ class WebPushChannel:
                 status_code=503,
                 error="avd-buddy-stopped",
             )
+        assert_r17_compliant(notification.to_dict())
         _ = self._secrets.get_secret(self._vapid_ref)
         endpoint_url = self._secrets.get_secret(endpoint_ref)
         payload = {"title": self.FIXED_PAYLOAD, "body": self.FIXED_PAYLOAD}
@@ -141,6 +142,7 @@ class TeamsAdaptiveCardChannel:
         self._chatops_enabled = chatops_enabled
 
     def build_card(self, notification: RedactedNotification) -> dict[str, Any]:
+        assert_r17_compliant(notification.to_dict())
         facts = [
             {"title": "Plan ID", "value": notification.plan_id},
             {"title": "Plan Hash", "value": notification.plan_hash_prefix or "pending"},
@@ -234,6 +236,7 @@ class EmailChannel:
         self._secrets = secrets
 
     def build_payload(self, notification: RedactedNotification) -> dict[str, Any]:
+        assert_r17_compliant(notification.to_dict())
         subject = f"[avd-swarm {notification.urgency.upper()}] {notification.plan_id} ({notification.action})"
         lines = [
             f"Plan ID: {notification.plan_id}",
@@ -281,6 +284,7 @@ class SmsVoiceChannel:
         self._unit_cost = unit_cost_usd
 
     def build_payload(self, notification: RedactedNotification) -> dict[str, Any]:
+        assert_r17_compliant(notification.to_dict())
         msg = (
             f"avd-swarm [{notification.urgency.upper()}]: "
             f"{notification.plan_id} ({notification.action}) awaiting action. "

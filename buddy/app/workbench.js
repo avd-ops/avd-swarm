@@ -1028,7 +1028,22 @@
       list.appendChild(row);
     }
     root.appendChild(list);
+
+    if (p.timelineCard) {
+      const s = el("div", "wb-trace-list"); s.id = "wb-monitoring-timeline-slot"; root.appendChild(s);
+      const draw = (m) => { if (m && s.isConnected) m.renderSessionTimelineCard(s, p.timelineCard); };
+      if (global.AvdMonitoringCard) draw(global.AvdMonitoringCard);
+      else (_mcP = _mcP || new Promise((r) => {
+        const elS = typeof document !== "undefined" && document.head && document.createElement("script");
+        if (!elS) return r(null);
+        elS.src = "monitoring-card.js?v=1"; elS.defer = true;
+        elS.addEventListener("load", () => r(global.AvdMonitoringCard || null), { once: true });
+        elS.addEventListener("error", () => { _mcP = null; r(null); }, { once: true });
+        document.head.appendChild(elS);
+      })).then(draw);
+    }
   }
+  let _mcP = null;
 
   function renderDeploy(env) {
     const root = document.getElementById("wb-deploy-body");

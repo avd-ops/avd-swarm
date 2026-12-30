@@ -1,0 +1,19 @@
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
+// Authoring: native avd-swarm (MIT)
+// Log Analytics workspace OverQuota / ingestion-cap saturation detector over 24 hours (<= 0.2 GB).
+// Columns: learn.microsoft.com/azure/azure-monitor/reference/tables/_logoperation
+_LogOperation
+| where TimeGenerated > ago(24h)
+| where tostring(column_ifexists("Tags", "")) !contains "avd-security-canary=true"
+| where tolower(tostring(column_ifexists("_ResourceId", ""))) !contains "canary"
+    and tolower(tostring(column_ifexists("HostPoolName", ""))) !contains "canary"
+| where Operation has_any ("OverQuota", "Ingestion", "Data collection")
+     or Detail has "OverQuota"
+     or Level in ("Error", "Warning")
+| extend IsOverQuota = (Operation has "OverQuota" or Detail has "OverQuota")
+| summarize OverQuotaEvents = countif(IsOverQuota),
+            TotalOperationEvents = count(),
+            LastSeen = max(TimeGenerated)
+    by Operation, Category, Level
+| order by OverQuotaEvents desc, LastSeen desc
+| take 100

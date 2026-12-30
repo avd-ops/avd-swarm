@@ -38,12 +38,16 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "gateway"))
+for _p in (ROOT / "gateway", ROOT / "mcp_server", ROOT / "scripts"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 from avd_gateway import flag as flags  # noqa: E402
+from avd_swarm_mcp.kql_validator import is_monitoring_triage_enabled  # noqa: E402
 
 from . import foundry_reaper, foundry_watchdog, report  # noqa: E402
 from .api import load_all  # noqa: E402
-from .execute import STARTED_BY  # noqa: E402
+from .execute import STARTED_BY, is_monitoring_runbook  # noqa: E402
+from .readiness import STICKY_PROVENANCE_SOURCES, stamp_sticky_provenance  # noqa: E402
 
 WORKFLOW_STARTED_BY = tuple(s for s in STARTED_BY if s != "alert")  # alert runs come from the alert job only
 
@@ -327,6 +331,34 @@ def main(argv: list[str] | None = None) -> int:
         print(report.issue_title(args.id))
         return 0
     if args.command == "run":
+        runbooks_map = load_all(ROOT)
+        selected_rb = runbooks_map[args.id]
+        if is_monitoring_runbook(selected_rb) and not is_monitoring_triage_enabled():
+            finding = {
+                "runbook": args.id,
+                "version": selected_rb.meta["version"],
+                "outcome": "could-not-run",
+                "triageOutcome": "could-not-run",
+                "status": "monitoring-triage-disabled",
+                "reason": "monitoring-triage-disabled",
+                "readinessTier": "unavailable",
+                "baselineStatus": "not-applicable",
+                "c25Status": "not-applicable",
+                "truncated": False,
+                "fullRcaBlocked": True,
+                "investigateRequested": False,
+                "llmTokensUsed": 0,
+                "facts": [],
+                "failedReads": [],
+                "readErrors": {},
+                "investigation": {"status": "not-needed", "reason": "monitoring-triage-disabled"},
+                "threadStartedBy": args.started_by,
+            }
+            if args.started_by in STICKY_PROVENANCE_SOURCES:
+                finding = stamp_sticky_provenance(finding, args.started_by)
+            Path(args.out).write_text(json.dumps(finding, indent=2), encoding="utf-8")
+            print(f"{finding['runbook']}: {finding['outcome']} (monitoring-triage-disabled)")
+            return 0
         url, resource = os.environ.get("AGENT_API_URL", ""), os.environ.get("AGENT_API_RESOURCE", "")
         try:
             if not url or not resource:
@@ -341,11 +373,14 @@ def main(argv: list[str] | None = None) -> int:
             )
         except Exception as error:
             finding = unreachable(args.id, args.started_by, error)
+        if args.started_by in STICKY_PROVENANCE_SOURCES:
+            finding = stamp_sticky_provenance(finding, args.started_by)
         Path(args.out).write_text(json.dumps(finding, indent=2), encoding="utf-8")
         print(f"{finding['runbook']}: {finding['outcome']}")
         return 0
     finding = json.loads(Path(args.finding).read_text(encoding="utf-8"))
-    Path(args.summary).write_text(report.summary(finding), encoding="utf-8")
+    summary_text = report.summary(finding)
+    Path(args.summary).write_text(summary_text, encoding="utf-8")
     print(report.issue_action(args.open_outcome or None, finding["outcome"]), finding["outcome"])
     return 0
 

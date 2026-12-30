@@ -482,8 +482,10 @@ class ShieldGroupBTests(unittest.TestCase):
             t.join()
         total_ent, _ = ent_store.get("2026-12", "f0-total")
         wb_ent, _ = ent_store.get("2026-12", "f0-workbench")
+        wb_records = int(wb_ent["records"]) if wb_ent is not None else 0
         self.assertLessEqual(int(total_ent["records"]), 100)
-        self.assertLessEqual(int(wb_ent["records"]), 70)
+        self.assertLessEqual(wb_records, 70)
+        self.assertEqual(wb_records, ok_wb * 25)
         self.assertEqual(int(total_ent["records"]), (ok_wb + ok_sec) * 25)
 
     def test_rescan_bills_exact_shield_chunk_count(self) -> None:

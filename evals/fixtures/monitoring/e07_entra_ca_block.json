@@ -1,0 +1,71 @@
+{
+  "id": "E07",
+  "scenario": "Entra CA block",
+  "category": "failure",
+  "kqlId": "wvd-signins-without-ca-24h",
+  "optionalAddOn": true,
+  "workspaceTables": {
+    "SigninLogs": "analytics",
+    "WVDAgentHealthStatus": "analytics",
+    "Heartbeat": "analytics",
+    "_LogOperation": "analytics"
+  },
+  "kqlReads": {
+    "ama": [
+      {
+        "SessionHostName": "sh-01.contoso.com",
+        "AvdStatus": "Available",
+        "SilentAma": false,
+        "AmaStatus": "HealthyAMA",
+        "CheckAMAConfiguration": "OK"
+      }
+    ],
+    "overquota": [
+      {
+        "Operation": "Ingestion",
+        "Category": "Audit",
+        "Level": "Informational",
+        "OverQuotaEvents": 0,
+        "TotalOperationEvents": 4
+      }
+    ]
+  },
+  "telemetryRows": {
+    "SigninLogs": [
+      {
+        "TimeGenerated": "2026-12-30T05:25:00Z",
+        "UserId": "11111111-2222-3333-4444-555555555555",
+        "UserDisplayName": "Real Employee Display Name",
+        "ConditionalAccessStatus": "failure",
+        "ResultType": "53003",
+        "ResultDescription": "Blocked by Conditional Access policy",
+        "AppDisplayName": "Azure Virtual Desktop",
+        "ClientAppUsed": "Mobile Apps and Desktop clients",
+        "IPAddress": "203.0.113.44",
+        "CorrelationId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "Count": 18
+      }
+    ]
+  },
+  "droppedColumns": ["UserDisplayName"],
+  "forbiddenLeakTokens": [
+    "Real Employee Display Name",
+    "11111111-2222-3333-4444-555555555555",
+    "203.0.113.44",
+    "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+  ],
+  "disabledVariant": {
+    "workspaceTables": {},
+    "expectedOutcomes": ["unknown", "could-not-run"]
+  },
+  "investigationMock": {
+    "claims": [
+      {
+        "claim": "SigninLogs reported 18 ResultType 53003 Conditional Access blocks for user_0123456789ab (wvd-signins-without-ca-24h).",
+        "claimStatus": "citation_verified",
+        "refId": "wvd-signins-without-ca-24h"
+      }
+    ],
+    "llmTokensUsed": 145
+  }
+}

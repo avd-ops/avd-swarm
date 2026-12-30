@@ -45,6 +45,9 @@ PROMPT_CHARS = 5_000  # the user prompt's limit is 10K characters, halved for th
 RESULT_CAP_CHARS = 18_000  # per tool result: 20 documents, four calls
 RECORD_CHARS = 1_000  # Content Safety bills per text record of up to 1,000 characters
 DEFAULT_F0_DAILY_LIMIT = 150  # Local daily F0 pacing cap (records/day) within 5,000/month F0 tier
+DEFAULT_F0_MONTHLY_LIMIT = 5000
+DEFAULT_SECOPS_TRIAGE_RESERVED_F0 = 1500
+NON_SECOPS_LANES = frozenset({"workbench", "monitoring", "triage", "alert-triage"})
 MODES = ("observe", "enforce")
 STUB = "[withheld: possible prompt injection, evidence {id}]"
 UNSCANNED_STUB = "[withheld: not scanned, evidence {id}]"
@@ -166,6 +169,29 @@ class Shield:
         if self.mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
 
+    @classmethod
+    def for_monitoring(
+        cls,
+        endpoint: str,
+        token: Callable[[], Awaitable[str]],
+        post: Post,
+        *,
+        mode: str = "enforce",
+        budget: F0MonthlyBudget | None = None,
+        consumer: str = "monitoring",
+    ) -> Shield:
+        """Construct a Shield bound to Prompt Shields `enforce` mode for monitoring triage."""
+        if mode != "enforce":
+            raise ShieldRefused("Monitoring triage requires Prompt Shields mode='enforce'")
+        return cls(
+            endpoint=endpoint,
+            token=token,
+            post=post,
+            mode="enforce",
+            budget=budget,
+            consumer=consumer,
+        )
+
     @staticmethod
     def chunk(text: str, size: int = SEGMENT_CHARS, overlap: int = OVERLAP_CHARS,
               cap: int = RESULT_CAP_CHARS) -> list[str]:
@@ -214,7 +240,7 @@ class Shield:
             for batch in batches(documents):
                 hits += document_hits(await self._call(request_body(documents=batch)), len(batch))
                 self.counts["scannedRecords"] += records(batch)  # billed even if a later batch fails
-        except Exception as error:  # security-tooling.md section 3: observe passes it on, enforce withholds it
+        except Exception as error:  # noqa: BLE001 - fail closed to deterministic card on any client/transport error  # security-tooling.md section 3: observe passes it on, enforce withholds it
             self.failed(error)
             self.counts["unscannedChars"] += sum(len(s) for s in segments[len(hits):]) + len(rest)
             self.mark("unscanned")
@@ -495,6 +521,220 @@ class Shield:
             "budget": budget_state,
         }
 
+    async def scan_with_deterministic_fallback(
+        self,
+        text: str,
+        *,
+        agent: str = "monitoring",
+        tool: str = "avd_evidence_query",
+        lane: str | None = None,
+        mode: str | None = None,
+        raise_on_fail: bool = False,
+    ) -> dict[str, object]:
+        """Scan untrusted monitoring telemetry under `enforce` mode with fail-closed zero-LLM card fallback.
+
+        Never silently fails open to `observe`. On HTTP 403, HTTP 429, network error/timeout, truncated
+        `documentsAnalysis`, F0 budget exhaustion, or injection detection, returns
+        `fallback_to_deterministic_card=True` with `zero_llm_tokens=True` and `UNSCANNED_STUB` / `STUB`
+        (or raises `ShieldRefused` / `ShieldBudgetExhausted` when `raise_on_fail=True`).
+        """
+        eff_mode = self.mode if mode is None else mode
+        eff_lane = lane or self.consumer or "monitoring"
+        evidence_id = uuid.uuid4().hex[:12]
+
+        def _fail(
+            reason: str,
+            *,
+            stub: str,
+            status_code: int | None = None,
+            records_billed: int = 0,
+            budget_state: dict[str, int] | None = None,
+            flagged_count: int = 0,
+            exc_to_raise: Exception | None = None,
+        ) -> dict[str, object]:
+            if raise_on_fail and exc_to_raise is not None:
+                raise exc_to_raise
+            return {
+                "allowed": False,
+                "mode": eff_mode,
+                "lane": eff_lane,
+                "text": stub,
+                "withheldStub": stub,
+                "fallback_to_deterministic_card": True,
+                "zero_llm_tokens": True,
+                "reason": reason,
+                "statusCode": status_code,
+                "evidenceId": evidence_id,
+                "marked": self.marked,
+                "recordsBilled": records_billed,
+                "flaggedCount": flagged_count,
+                "budget": budget_state,
+            }
+
+        if eff_mode != "enforce":
+            err = ShieldRefused("monitoring_requires_enforce_mode")
+            self.failed(err)
+            self.mark("unscanned")
+            return _fail(
+                "prompt-shields-must-be-enforce",
+                stub=UNSCANNED_STUB.format(id=evidence_id),
+                exc_to_raise=err,
+            )
+
+        if not self.on:
+            err = ShieldRefused("prompt_shields_offline")
+            self.mark("unscanned")
+            return _fail(
+                "prompt-shields-offline",
+                stub=UNSCANNED_STUB.format(id=evidence_id),
+                exc_to_raise=err,
+            )
+
+        if not text:
+            return {
+                "allowed": True,
+                "mode": "enforce",
+                "lane": eff_lane,
+                "text": "",
+                "withheldStub": None,
+                "fallback_to_deterministic_card": False,
+                "zero_llm_tokens": False,
+                "reason": "ok",
+                "statusCode": 200,
+                "evidenceId": evidence_id,
+                "marked": self.marked,
+                "recordsBilled": 0,
+                "flaggedCount": 0,
+                "budget": self.budget.status() if self.budget is not None else None,
+            }
+
+        segments, documents, rest = chunk(text)
+        for doc in documents:
+            if utf16_len(doc) > RECORD_CHARS * 2:
+                err = ShieldRefused("document_utf16_limit_exceeded")
+                self.failed(err)
+                self.counts["unscannedChars"] += sum(len(s) for s in segments) + len(rest)
+                self.mark("unscanned")
+                return _fail(
+                    "document-utf16-limit-exceeded",
+                    stub=UNSCANNED_STUB.format(id=evidence_id),
+                    exc_to_raise=err,
+                )
+
+        budget_state: dict[str, int] | None = None
+        if self.budget is not None:
+            try:
+                budget_state = self.budget.consume(eff_lane, len(documents))
+            except ShieldQuotaExhausted as exc:
+                self.failed(exc)
+                self.counts["unscannedChars"] += sum(len(s) for s in segments) + len(rest)
+                self.mark("unscanned")
+                return _fail(
+                    f"shield-quota-exhausted: {exc}",
+                    stub=UNSCANNED_STUB.format(id=evidence_id),
+                    status_code=429,
+                    exc_to_raise=exc,
+                )
+            except ShieldBudgetExhausted as exc:
+                self.failed(exc)
+                self.counts["unscannedChars"] += sum(len(s) for s in segments) + len(rest)
+                self.mark("unscanned")
+                return _fail(
+                    f"f0-budget-exhausted: {exc}",
+                    stub=UNSCANNED_STUB.format(id=evidence_id),
+                    status_code=429,
+                    exc_to_raise=exc,
+                )
+
+        hits: list[bool] = []
+        billed = 0
+        try:
+            for batch in batches(documents):
+                hits += document_hits(await self._call(request_body(documents=batch)), len(batch))
+                batch_recs = records(batch)
+                self.counts["scannedRecords"] += batch_recs
+                billed += batch_recs
+        except ShieldAuthError as error:
+            self.failed(error)
+            self.counts["unscannedChars"] += sum(len(s) for s in segments[len(hits):]) + len(rest)
+            self.mark("unscanned")
+            return _fail(
+                f"shield-auth-error-fail-closed: {error}",
+                stub=UNSCANNED_STUB.format(id=evidence_id),
+                status_code=403,
+                records_billed=billed,
+                budget_state=budget_state,
+                exc_to_raise=error,
+            )
+        except ShieldQuotaExhausted as error:
+            self.failed(error)
+            self.counts["unscannedChars"] += sum(len(s) for s in segments[len(hits):]) + len(rest)
+            self.mark("unscanned")
+            return _fail(
+                f"shield-quota-exhausted: {error}",
+                stub=UNSCANNED_STUB.format(id=evidence_id),
+                status_code=429,
+                records_billed=billed,
+                budget_state=budget_state,
+                exc_to_raise=error,
+            )
+        except Exception as error:  # noqa: BLE001 - fail closed to deterministic card on any client/transport error
+            status_code = getattr(error, "status_code", None)
+            self.failed(error)
+            self.counts["unscannedChars"] += sum(len(s) for s in segments[len(hits):]) + len(rest)
+            self.mark("unscanned")
+            if status_code == 403:
+                reason = f"shield-auth-error-fail-closed: {error}"
+            elif status_code == 429:
+                reason = f"shield-quota-exhausted: {error}"
+            else:
+                reason = f"shield-error-fail-closed: {type(error).__name__}: {error}"
+            return _fail(
+                reason,
+                stub=UNSCANNED_STUB.format(id=evidence_id),
+                status_code=status_code if isinstance(status_code, int) else None,
+                records_billed=billed,
+                budget_state=budget_state,
+                exc_to_raise=ShieldRefused(reason),
+            )
+
+        self.counts["unscannedChars"] += len(rest)
+        if rest:
+            self.mark("unscanned")
+        found = sum(hits)
+        assembled = assemble(segments, hits, rest, "enforce", evidence_id)
+        if found:
+            self.counts["shieldHits"] += found
+            self.counts["withheldDocuments"] += found
+            self.mark("flagged")
+            self.events.append(self._event("injection.suspected", agent, tool, count=found, evidence=evidence_id))
+            return _fail(
+                "injection-detected-enforce",
+                stub=assembled,
+                status_code=200,
+                records_billed=billed,
+                budget_state=budget_state,
+                flagged_count=found,
+                exc_to_raise=ShieldRefused("injection-detected-enforce"),
+            )
+
+        return {
+            "allowed": True,
+            "mode": "enforce",
+            "lane": eff_lane,
+            "text": assembled,
+            "withheldStub": None,
+            "fallback_to_deterministic_card": False,
+            "zero_llm_tokens": False,
+            "reason": "ok",
+            "statusCode": 200,
+            "evidenceId": evidence_id,
+            "marked": self.marked,
+            "recordsBilled": billed,
+            "flaggedCount": 0,
+            "budget": budget_state,
+        }
+
 
 class ShieldBudgetExhausted(Exception):
     """Raised when Content Safety F0 monthly or reserved sub-budget would be exceeded."""
@@ -518,22 +758,30 @@ class F0MonthlyBudget:
     def __init__(
         self,
         *,
-        monthly_limit: int = 5000,
-        secops_reserved: int = 1500,
+        monthly_limit: int = DEFAULT_F0_MONTHLY_LIMIT,
+        secops_reserved: int | None = None,
+        secops_triage_reserved_f0: int | None = None,
         daily_limit: int | None = None,
         store: object | None = None,
         month: str | None = None,
         day: str | None = None,
         retries: int = 5,
     ) -> None:
-        if monthly_limit <= 0 or secops_reserved < 0 or secops_reserved >= monthly_limit:
+        reserved = (
+            secops_triage_reserved_f0
+            if secops_triage_reserved_f0 is not None
+            else (secops_reserved if secops_reserved is not None else DEFAULT_SECOPS_TRIAGE_RESERVED_F0)
+        )
+        if monthly_limit <= 0 or reserved < 0 or reserved >= monthly_limit:
             raise ValueError("Invalid F0MonthlyBudget bounds")
         if daily_limit is not None and (isinstance(daily_limit, bool) or not isinstance(daily_limit, int) or daily_limit <= 0):
             raise ValueError("daily_limit must be a positive integer or None")
         self.monthly_limit = int(monthly_limit)
-        self.secops_reserved = int(secops_reserved)
+        self.secops_reserved = int(reserved)
+        self.secops_triage_reserved_f0 = int(reserved)
         self.daily_limit = int(daily_limit) if daily_limit is not None else None
         self.workbench_cap = self.monthly_limit - self.secops_reserved
+        self.non_secops_cap = self.workbench_cap
         self.store = store
         now_utc = datetime.now(UTC)
         self.partition = month or now_utc.strftime("%Y-%m")
@@ -685,22 +933,29 @@ class F0MonthlyBudget:
         raise ShieldBudgetExhausted(f"F0 budget store busy after {self._retries} tries")
 
     def consume(self, consumer: str, record_count: int) -> dict[str, int]:
-        if consumer not in ("workbench", "secops-triage"):
+        raw_consumer = str(consumer or "").strip().lower()
+        if raw_consumer == "secops-triage":
+            bucket = "secops-triage"
+        elif raw_consumer in NON_SECOPS_LANES:
+            # All non-secops lanes (workbench, monitoring, triage, alert-triage) share the 3,500 cap;
+            # secops_triage_reserved_f0 (1,500) stays reserved exclusively for lane="secops-triage".
+            bucket = "workbench"
+        else:
             raise ValueError(f"Unknown F0 consumer: {consumer!r}")
         if isinstance(record_count, bool) or not isinstance(record_count, int) or record_count < 0:
             raise ValueError("record_count must be a non-negative integer")
         count = record_count
-        other = "secops-triage" if consumer == "workbench" else "workbench"
+        other = "secops-triage" if bucket == "workbench" else "workbench"
         if self.store is not None:
             if hasattr(self.store, "read") and hasattr(self.store, "write"):
-                return self._consume_counter_store(consumer, other, count)
+                return self._consume_counter_store(bucket, other, count)
             if hasattr(self.store, "get") and hasattr(self.store, "batch"):
-                return self._consume_entity_store(consumer, other, count)
+                return self._consume_entity_store(bucket, other, count)
             raise ShieldBudgetExhausted("F0 budget store does not implement CounterStore or EntityStore")
         with self._lock:
-            self._check_caps(consumer, count, self.total_used, self.used_by_consumer[consumer], self.daily_used)
-            self.used_by_consumer[consumer] += count
-            self.daily_used_by_consumer[consumer] += count
+            self._check_caps(bucket, count, self.total_used, self.used_by_consumer[bucket], self.daily_used)
+            self.used_by_consumer[bucket] += count
+            self.daily_used_by_consumer[bucket] += count
             return self._result(self.total_used, self.used_by_consumer["workbench"], self.daily_used)
 
 
@@ -830,3 +1085,52 @@ def rescan_specialist_payload(
         "recordsBilled": total_records,
         "budget": budget_state,
     }
+
+
+async def scan_with_deterministic_fallback(
+    text: str,
+    *,
+    shield: Shield | None = None,
+    endpoint: str = "",
+    token: Callable[[], Awaitable[str]] | None = None,
+    post: Post | None = None,
+    budget: F0MonthlyBudget | None = None,
+    lane: str = "monitoring",
+    mode: str = "enforce",
+    agent: str = "monitoring",
+    tool: str = "avd_evidence_query",
+    raise_on_fail: bool = False,
+) -> dict[str, object]:
+    """Scan monitoring/triage text under Prompt Shields `enforce` mode with deterministic zero-LLM fallback."""
+    if shield is not None:
+        return await shield.scan_with_deterministic_fallback(
+            text,
+            agent=agent,
+            tool=tool,
+            lane=lane,
+            mode=mode,
+            raise_on_fail=raise_on_fail,
+        )
+
+    async def _empty_token() -> str:
+        return ""
+
+    async def _no_post(_u: str, _h: dict, _b: dict) -> dict:
+        raise ConnectionError("prompt-shields-offline")
+
+    s = Shield(
+        endpoint=endpoint,
+        token=token or _empty_token,
+        post=post or _no_post,
+        mode=mode if mode in MODES else "enforce",
+        budget=budget,
+        consumer=lane,
+    )
+    return await s.scan_with_deterministic_fallback(
+        text,
+        agent=agent,
+        tool=tool,
+        lane=lane,
+        mode=mode,
+        raise_on_fail=raise_on_fail,
+    )

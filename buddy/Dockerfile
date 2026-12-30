@@ -29,6 +29,8 @@ COPY gateway/avd_gateway/prices.py /app/gateway/avd_gateway/prices.py
 COPY gateway/avd_gateway/operator_assertion.py /app/gateway/avd_gateway/operator_assertion.py
 COPY scripts/voice_check.py /app/scripts/voice_check.py
 COPY scripts/build_buddy_icons.py /app/scripts/build_buddy_icons.py
+COPY scripts/scan_issue_leaks.py /app/scripts/scan_issue_leaks.py
+COPY scripts/public-ids.txt /app/scripts/public-ids.txt
 COPY buddy/ /app/buddy/
 
 RUN python3 /app/scripts/build_buddy_icons.py && \

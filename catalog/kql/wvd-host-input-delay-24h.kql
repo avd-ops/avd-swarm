@@ -1,0 +1,23 @@
+// Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
+// Upstream MIT source: microsoft/Application-Insights-Workbooks@1f382f0a5138ab55be8b7cfb3d81c92ed10959df (Workbooks/Windows Virtual Desktop/)
+// User Input Delay per Session (default Perf input-delay telemetry) over 24 hours; bounded pre-aggregated bins (<= 0.5 GB).
+// Columns: learn.microsoft.com/azure/azure-monitor/reference/tables/perf
+Perf
+| where TimeGenerated > ago(24h)
+| where tostring(column_ifexists("Tags", "")) !contains "avd-security-canary=true"
+| where tolower(tostring(column_ifexists("_ResourceId", ""))) !contains "canary"
+    and tolower(tostring(column_ifexists("HostPoolName", ""))) !contains "canary"
+| where ObjectName == "User Input Delay per Session"
+    and CounterName in ("Max Input Delay", "Average Input Delay")
+| summarize BinAvgMs = avg(CounterValue),
+            BinP95Ms = percentile(CounterValue, 95),
+            BinMaxMs = max(CounterValue),
+            BinSamples = count()
+    by Computer, CounterName, BinTime = bin(TimeGenerated, 15m)
+| summarize Samples = sum(BinSamples),
+            AvgDelayMs = round(avg(BinAvgMs), 1),
+            P95DelayMs = round(percentile(BinP95Ms, 95), 1),
+            MaxDelayMs = round(max(BinMaxMs), 1)
+    by Computer, CounterName
+| order by P95DelayMs desc, Samples desc
+| take 200

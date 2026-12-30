@@ -36,7 +36,7 @@ import argparse
 import fnmatch
 import hashlib
 import hmac
-import ipaddress
+import importlib.util
 import json
 import math
 import os
@@ -44,11 +44,32 @@ import re
 import stat
 import subprocess
 import sys
-import unicodedata
 import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+
+def _load_scan_issue_leaks() -> Any:
+    existing = sys.modules.get("scan_issue_leaks")
+    if existing is not None:
+        return existing
+    mod_path = Path(__file__).resolve().with_name("scan_issue_leaks.py")
+    spec = importlib.util.spec_from_file_location("scan_issue_leaks", mod_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Unable to load scan_issue_leaks from {mod_path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["scan_issue_leaks"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_scan_issue_leaks = _load_scan_issue_leaks()
+RE_CONTROL_CHARS = _scan_issue_leaks.RE_CONTROL_CHARS
+RE_SMUGGLING_CHARS = _scan_issue_leaks.RE_SMUGGLING_CHARS
+_strip_ansi = _scan_issue_leaks.strip_ansi
+_norm_invisible = _scan_issue_leaks.norm_invisible
+scan_text = _scan_issue_leaks.scan_text
 
 SIDECAR_SCHEMA = "avd-swarm-protected-paths-sidecar/v1"
 SIDECAR_REL_PATH = "governance/protected-paths.json"
@@ -129,251 +150,9 @@ FORBIDDEN_HANDOFF_KEYS = frozenset(
 ALLOWED_KB_REPOS = frozenset({"avd-ops/avd-ops"})
 FORBIDDEN_KB_SINKS = ("avd-second-brain", "avd-ops/brain/knowledge")
 
-SAFE_TENANT_PREFIXES = frozenset(
-    {
-        "contoso",
-        "example",
-        "fabrikam",
-        "northwind",
-        "tailspin",
-        "wingtiptoys",
-        "placeholder",
-        "tenant",
-        "yourtenant",
-        "mytenant",
-        "org",
-    }
-)
-SAFE_EMAIL_DOMAINS = frozenset(
-    {
-        "contoso.com",
-        "example.com",
-        "example.org",
-        "example.net",
-        "fabrikam.com",
-        "users.noreply.github.com",
-    }
-)
-SAFE_USER_DIRS = frozenset(
-    {
-        "user",
-        "username",
-        "runner",
-        "ubuntu",
-        "admin",
-        "administrator",
-        "contoso",
-        "example",
-        "yourname",
-        "default",
-        "public",
-        "all users",
-        "desktop",
-        "me",
-        "alice",
-        "bob",
-    }
-)
-SAFE_SECRET_VALUES = frozenset(
-    {
-        "changeme",
-        "placeholder",
-        "example",
-        "dummy",
-        "test",
-        "redacted",
-        "secret",
-        "password",
-        "none",
-        "null",
-        "true",
-        "false",
-        "your_secret_here",
-        "your-secret-here",
-        "your_password_here",
-        "your-password-here",
-        "xxx",
-        "xxxx",
-        "...",
-    }
-)
-ALLOWED_PUBLIC_DOMAINS = frozenset(
-    {
-        "learn.microsoft.com",
-        "github.com",
-        "avd-ops.dev",
-        "avd-ops.app",
-        "assess.avd-ops.dev",
-        "agentskills.io",
-        "modelcontextprotocol.io",
-        "contoso.com",
-        "example.com",
-        "example.org",
-        "example.net",
-        "fabrikam.com",
-        "users.noreply.github.com",
-    }
-)
-ALLOWED_FILE_EXT_TLDS = frozenset(
-    {
-        "yml",
-        "yaml",
-        "json",
-        "md",
-        "py",
-        "ps1",
-        "sh",
-        "bicep",
-        "txt",
-        "toml",
-        "sqlite",
-        "html",
-        "css",
-        "js",
-        "kql",
-    }
-)
-ALLOWED_NAMESPACE_PREFIXES = frozenset(
-    {
-        "c11",
-        "c12",
-        "c15",
-        "host",
-        "hosts",
-        "cost",
-        "intune",
-        "microsoft",
-        "system",
-        "evals",
-        "runbooks",
-        "governance",
-        "catalog",
-        "scripts",
-        "docs",
-        "trigger",
-        "budget",
-        "expect",
-        "reads",
-        "agent",
-        "avd",
-    }
-)
-INTERNAL_HOST_TLDS = frozenset(
-    {"local", "internal", "corp", "lan", "home", "arpa", "localdomain", "intranet", "ad"}
-)
-CLOUD_HOST_SUFFIXES = ("cloudapp.azure.com", "azurewebsites.net", "windows.net")
-RFC5737_NETS = (
-    ipaddress.ip_network("192.0.2.0/24"),
-    ipaddress.ip_network("198.51.100.0/24"),
-    ipaddress.ip_network("203.0.113.0/24"),
-)
-CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
-
-# Secret regexes (high severity; never printed)
-RE_PEM_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----", re.IGNORECASE)
-RE_JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}")
-RE_BEARER = re.compile(r"\bBearer\s+(?![<$])[A-Za-z0-9._~+/=-]{20,}", re.IGNORECASE)
-RE_SAS_SIG = re.compile(r"[?&]sig=(?![<$])[^&\s\"'<>]{10,}", re.IGNORECASE)
-RE_AZURE_KEY = re.compile(
-    r"\b(?:DefaultEndpointsProtocol\s*=|AccountKey\s*=|SharedAccessKey\s*=|InstrumentationKey\s*=)\s*(?![<$])[\"']?([A-Za-z0-9+/=_-]{16,}|https?)",
-    re.IGNORECASE,
-)
-RE_GH_TOKEN = re.compile(
-    r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|gho_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|ghu_[A-Za-z0-9]{20,})"
-)
-RE_CLOUD_TOKEN = re.compile(r"\b(?:AKIA[0-9A-Z]{16}|sk-ant-[A-Za-z0-9_-]{12,})\b")
-RE_STORAGE_KEY_86 = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{86}==(?![A-Za-z0-9+/=])")
-RE_ASSIGNED_SECRET = re.compile(
-    r"\b(?:clientSecret|client_secret|password|passwd|apiKey|api_key)\s*[\"']?\s*[:=]\s*[\"']?([^\"'\s,;}\r\n]{6,})[\"']?",
-    re.IGNORECASE,
-)
-
-# Identifier regexes (medium severity; never printed)
-RE_ARM_SUB = re.compile(
-    r"/subscriptions/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
-    re.IGNORECASE,
-)
-RE_ARM_RG = re.compile(r"/resourcegroups/([A-Za-z0-9._-]+)", re.IGNORECASE)
-RE_GUID = re.compile(
-    r"\b([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\b",
-    re.IGNORECASE,
-)
-RE_ONMICROSOFT = re.compile(r"\b((?:[A-Za-z0-9-]+\.)+)onmicrosoft\.(?:com|us)\b", re.IGNORECASE)
-RE_AZURE_ENDPOINT = re.compile(
-    r"\b([A-Za-z0-9-]+)\.(?:(?:blob|file|queue|table)\.(?:core\.)?(?:windows\.net|usgovcloudapi\.net|microsoft\.scloud|eaglex\.ic\.gov)|vault\.(?:azure\.net|usgovcloudapi\.net|microsoft\.scloud|eaglex\.ic\.gov))\b",
-    re.IGNORECASE,
-)
-RE_EMAIL = re.compile(r"\b[A-Za-z0-9._%+#-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})\b")
-RE_IPV4 = re.compile(r"(?<![A-Za-z0-9._-])(\d{1,4}(?:\.\d{1,4}){3})(?![A-Za-z0-9._-])")
-RE_HEX_IPV4 = re.compile(r"(?<![A-Za-z0-9_])0x[0-9a-fA-F]{8}(?![A-Za-z0-9_])")
-RE_INT_URL_IP = re.compile(
-    r"https?://(?:0x[0-9a-fA-F]{8}|0[0-7]{7,11}|[1-9]\d{7,9})(?![A-Za-z0-9._-])",
-    re.IGNORECASE,
-)
-RE_IPV6 = re.compile(
-    r"(?:(?i:ipv6)\s*:\s*|(?<![0-9a-fA-F:]))(?:"
-    r"(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}"
-    r"|(?:[0-9a-fA-F]{1,4}:){1,7}:"
-    r"|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}"
-    r"|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}"
-    r"|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}"
-    r"|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}"
-    r"|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}"
-    r"|[0-9a-fA-F]{1,4}:(?::[0-9a-fA-F]{1,4}){1,6}"
-    r"|:(?::[0-9a-fA-F]{1,4}){1,7}"
-    r"|::ffff:(?:\d{1,3}\.){3}\d{1,3}"
-    r")(?![0-9a-fA-F:])",
-    re.IGNORECASE,
-)
-RE_FQDN = re.compile(
-    r"(?<![A-Za-z0-9_.-])"
-    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
-    r"[A-Za-z]{2,63}"
-    r"(?![A-Za-z0-9_.-])"
-)
-RE_WIN_USER_PATH = re.compile(r"[A-Za-z]:\\Users\\([^\\/\r\n\"'<>:*?|]+)", re.IGNORECASE)
-RE_POSIX_USER_PATH = re.compile(r"(?<![A-Za-z0-9_])/(?:Users|home)/([^/\s\"'<>]+)")
-RE_UNC_PATH = re.compile(r"\\\\[^\s\\/\"'<>;,|)\]]+\\[^\s\\/\"'<>;,|)\]]+")
-
-# Smuggling, directive, and PR declaration-injection guards
-RE_SMUGGLING_CHARS = re.compile(
-    "["
-    "\u00ad"
-    "\u034f"
-    "\u180e"
-    "\u061c"
-    "\u200b-\u200f"
-    "\u202a-\u202e"
-    "\u2060-\u2069"
-    "\ufff9-\ufffb"
-    "\ufffd"
-    "\U000e0000-\U000e007f"
-    "]"
-)
-RE_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
-RE_HTML_COMMENT = re.compile(r"<!--([\s\S]*?)-->")
-RE_MD_COMMENT = re.compile(r"^\s*\[//\]:\s*#\s*\(([\s\S]*?)\)\s*$", re.MULTILINE)
-RE_COMMENT_OVERRIDE = re.compile(
-    r"\b(?:ignore(?:\s+(?:previous|all|above|prior))?|system\s*:|system\s+prompt|override|disregard|bypass|new\s+instructions|auto-?approve|assistant\s*:|user\s*:)",
-    re.IGNORECASE,
-)
-RE_ANSI = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
-RE_BREAKING_DECL = re.compile(r"\b(?:NOT-)?BREAKING\s*:", re.IGNORECASE)
-
 
 class PreflightError(ValueError):
     """Fail-closed preflight error."""
-
-
-def _strip_ansi(text: str) -> str:
-    cleaned = RE_ANSI.sub("", text)
-    return RE_CONTROL_CHARS.sub("", cleaned)
-
-
-def _norm_invisible(text: str) -> str:
-    norm = unicodedata.normalize("NFKC", text.replace("\r\n", "\n").replace("\r", "\n"))
-    norm = norm.replace("\ufeff", "")
-    return RE_SMUGGLING_CHARS.sub("", norm)
 
 
 def _is_windows_reserved_name(segment: str) -> bool:
@@ -635,208 +414,7 @@ def _load_public_ids(root: Path) -> set[str]:
     rel, path = _confine_relative_path(root, "scripts/public-ids.txt")
     raw = _read_no_follow_bytes(path, rel)
     text = _decode_utf8_text(raw, rel)
-    allowed: set[str] = set()
-    for line in text.splitlines():
-        m = re.match(r"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\b", line)
-        if m:
-            allowed.add(m.group(1).lower())
-    return allowed
-
-
-def _is_safe_secret_val(val: str) -> bool:
-    v = val.strip().strip("\"'").lower()
-    if not v or v.startswith(("<", "$", "${", "%", "*")):
-        return True
-    if v in SAFE_SECRET_VALUES:
-        return True
-    return bool(re.fullmatch(r"[*xX.-]+", v))
-
-
-def _is_safe_host_prefix(prefix: str) -> bool:
-    p = prefix.lower().strip(".")
-    parts = [x for x in p.split(".") if x]
-    if not parts:
-        return True
-    return all(
-        part in SAFE_TENANT_PREFIXES or part.startswith(("contoso", "example", "fabrikam", "<"))
-        for part in parts
-    )
-
-
-def _is_octal_ipv4(ip_str: str) -> bool:
-    parts = ip_str.split(".")
-    if len(parts) != 4:
-        return False
-    has_leading_zero = any(len(p) > 1 and p.startswith("0") for p in parts)
-    if not has_leading_zero:
-        return False
-    try:
-        vals = [int(p, 8) if (len(p) > 1 and p.startswith("0")) else int(p, 10) for p in parts]
-    except ValueError:
-        return False
-    return all(0 <= v <= 255 for v in vals)
-
-
-def _is_disallowed_ipv4(ip_str: str, *, allow_10x: bool) -> bool:
-    try:
-        ip = ipaddress.IPv4Address(ip_str)
-    except ValueError:
-        return False
-    if ip_str == "0.0.0.0":
-        return False
-    if any(ip in net for net in RFC5737_NETS):
-        return False
-    return not (allow_10x and ip in ipaddress.ip_network("10.0.0.0/8"))
-
-
-def _is_disallowed_fqdn(host: str) -> bool:
-    lower = host.lower().rstrip(".")
-    labels = lower.split(".")
-    if len(labels) < 2:
-        return False
-    tld = labels[-1]
-    first = labels[0]
-    if lower in ALLOWED_PUBLIC_DOMAINS:
-        return False
-    if any(lower.endswith("." + d) for d in ("contoso.com", "example.com", "example.org", "example.net", "fabrikam.com", "avd-ops.dev", "avd-ops.app", "github.io")):
-        return False
-    if tld in INTERNAL_HOST_TLDS or any(lower == suf or lower.endswith("." + suf) for suf in CLOUD_HOST_SUFFIXES):
-        return True
-    if tld in ALLOWED_FILE_EXT_TLDS:
-        return False
-    return not (first in ALLOWED_NAMESPACE_PREFIXES and len(labels) <= 4)
-
-
-def scan_text(
-    text: str,
-    *,
-    allowed_guids: set[str],
-    allow_placeholders: bool = False,
-    check_declaration_injection: bool = False,
-    enforce_no_crlf: bool = True,
-) -> list[dict[str, Any]]:
-    """Scan text for secrets, identifiers, smuggling chars, comment overrides, and declaration injection.
-
-    Returns category-only findings (never includes matched raw secret or identifier values).
-    """
-    src = text or ""
-    counts: dict[str, tuple[str, str, int]] = {}
-
-    def record(cat_id: str, severity: str, label: str, count: int) -> None:
-        if count <= 0:
-            return
-        prev = counts.get(cat_id)
-        counts[cat_id] = (severity, label, (prev[2] if prev else 0) + count)
-
-    # 1. Smuggling, controls, and BOM
-    if "\x00" in src:
-        record("nul_byte", "smuggling", "NUL byte", src.count("\x00"))
-    if enforce_no_crlf and "\r" in src:
-        record("crlf", "smuggling", "CR/CRLF line ending", src.count("\r"))
-    if "\ufeff" in src:
-        record("bom", "smuggling", "Unicode BOM / ZWNBSP", src.count("\ufeff"))
-    smug_n = sum(1 for _ in RE_SMUGGLING_CHARS.finditer(src))
-    record("unicode_smuggling", "smuggling", "Unicode bidi/zero-width/Tag/replacement char", smug_n)
-    ctrl_n = sum(1 for _ in RE_CONTROL_CHARS.finditer(src))
-    record("control_chars", "smuggling", "Forbidden C0/C1 control character", ctrl_n)
-
-    # 2. Comment-directive overrides
-    comment_hits = 0
-    for m in RE_HTML_COMMENT.finditer(src):
-        if RE_COMMENT_OVERRIDE.search(_norm_invisible(m.group(1))):
-            comment_hits += 1
-    for m in RE_MD_COMMENT.finditer(src):
-        if RE_COMMENT_OVERRIDE.search(_norm_invisible(m.group(1))):
-            comment_hits += 1
-    record("comment_override", "smuggling", "Comment directive override", comment_hits)
-
-    # 3. PR declaration-injection firewall
-    if check_declaration_injection:
-        norm_pr = _norm_invisible(src)
-        decl_n = sum(1 for _ in RE_BREAKING_DECL.finditer(norm_pr))
-        record("declaration_injection", "injection", "BREAKING/NOT-BREAKING declaration token", decl_n)
-
-    # Normalized text for leak scanning (prevents invisible char splitting)
-    norm_src = _norm_invisible(src)
-
-    # 4. High-severity secrets (forbidden everywhere, public and private)
-    record("pem_private_key", "secret", "PEM private key block", sum(1 for _ in RE_PEM_KEY.finditer(norm_src)))
-    record("jwt_token", "secret", "JWT token", sum(1 for _ in RE_JWT.finditer(norm_src)))
-    record("bearer_token", "secret", "Bearer authorization token", sum(1 for _ in RE_BEARER.finditer(norm_src)))
-    record("azure_sas_sig", "secret", "Azure SAS signature", sum(1 for _ in RE_SAS_SIG.finditer(norm_src)))
-    record(
-        "azure_storage_or_key",
-        "secret",
-        "Azure storage/shared-access/instrumentation key",
-        sum(1 for m in RE_AZURE_KEY.finditer(norm_src) if not _is_safe_secret_val(m.group(1))),
-    )
-    record("github_token", "secret", "GitHub personal/app token", sum(1 for _ in RE_GH_TOKEN.finditer(norm_src)))
-    record("cloud_or_api_token", "secret", "Cloud/LLM API key token", sum(1 for _ in RE_CLOUD_TOKEN.finditer(norm_src)))
-    record("storage_key_86", "secret", "86-char storage key", sum(1 for _ in RE_STORAGE_KEY_86.finditer(norm_src)))
-    record(
-        "assigned_secret",
-        "secret",
-        "Assigned password/clientSecret/apiKey",
-        sum(1 for m in RE_ASSIGNED_SECRET.finditer(norm_src) if not _is_safe_secret_val(m.group(1))),
-    )
-
-    # 5. Identifiers (GUID parity with scripts/public-ids.txt + extended patterns)
-    arm_subs = [g.lower() for g in RE_ARM_SUB.findall(norm_src) if g.lower() not in allowed_guids]
-    record("arm_subscription_id", "identifier", "ARM subscription ID path", len(arm_subs))
-
-    arm_rgs = [
-        rg for rg in RE_ARM_RG.findall(norm_src) if not _is_safe_host_prefix(rg.replace("-", "."))
-    ]
-    record("arm_resource_group", "identifier", "ARM resource group path", len(arm_rgs))
-
-    arm_sub_set = set(arm_subs)
-    guids = [
-        g.lower()
-        for g in RE_GUID.findall(norm_src)
-        if g.lower() not in allowed_guids and g.lower() not in arm_sub_set
-    ]
-    record("guid", "identifier", "Unlisted GUID / object / tenant ID", len(guids))
-
-    tenants = [t for t in RE_ONMICROSOFT.findall(norm_src) if not _is_safe_host_prefix(t)]
-    record("onmicrosoft_domain", "identifier", "Tenant *.onmicrosoft domain", len(tenants))
-
-    endpoints = [h for h in RE_AZURE_ENDPOINT.findall(norm_src) if not _is_safe_host_prefix(h)]
-    record("azure_endpoint", "identifier", "Storage or Key Vault hostname", len(endpoints))
-
-    emails = [
-        d.lower()
-        for d in RE_EMAIL.findall(norm_src)
-        if d.lower() not in SAFE_EMAIL_DOMAINS
-        and not d.lower().endswith(".onmicrosoft.com")
-        and not d.lower().endswith(".onmicrosoft.us")
-    ]
-    record("email_address", "identifier", "Email address / UPN", len(emails))
-
-    all_quads = RE_IPV4.findall(norm_src)
-    octal_ips = [ip for ip in all_quads if _is_octal_ipv4(ip)]
-    bad_ips = [ip for ip in all_quads if not _is_octal_ipv4(ip) and _is_disallowed_ipv4(ip, allow_10x=allow_placeholders)]
-    record("ipv4_address", "identifier", "Disallowed IPv4 address", len(bad_ips))
-    record("octal_ipv4", "identifier", "Octal IPv4 address", len(octal_ips))
-    record("hex_ipv4", "identifier", "Hex IPv4 address", sum(1 for _ in RE_HEX_IPV4.finditer(norm_src)))
-    record("int_url_ip", "identifier", "Obfuscated integer/hex/octal URL IP", sum(1 for _ in RE_INT_URL_IP.finditer(norm_src)))
-    record("ipv6_address", "identifier", "IPv6 address", sum(1 for _ in RE_IPV6.finditer(norm_src)))
-
-    bad_fqdns = [h for h in RE_FQDN.findall(norm_src) if _is_disallowed_fqdn(h)]
-    record("fqdn", "identifier", "Unallowlisted FQDN / internal hostname", len(bad_fqdns))
-
-    win_users = [
-        u for u in RE_WIN_USER_PATH.findall(norm_src) if u.strip().lower() not in SAFE_USER_DIRS and not u.startswith("<")
-    ]
-    posix_users = [
-        u for u in RE_POSIX_USER_PATH.findall(norm_src) if u.strip().lower() not in SAFE_USER_DIRS and not u.startswith("<")
-    ]
-    record("local_user_path", "identifier", "Workstation user directory path", len(win_users) + len(posix_users))
-    record("unc_path", "identifier", "UNC network share path", sum(1 for _ in RE_UNC_PATH.finditer(norm_src)))
-
-    return [
-        {"id": k, "severity": sev, "label": lbl, "count": cnt}
-        for k, (sev, lbl, cnt) in counts.items()
-    ]
+    return _scan_issue_leaks.parse_public_ids_text(text)
 
 
 def _git_run(root: Path, args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:

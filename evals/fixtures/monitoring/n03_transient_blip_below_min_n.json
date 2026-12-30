@@ -1,0 +1,75 @@
+{
+  "id": "N03",
+  "scenario": "Transient single-host blip < N",
+  "category": "negative-control",
+  "runbookId": "hosts.connection-quality-baseline",
+  "minSampleGate": {
+    "minSamples": 30,
+    "observedSamples": 12,
+    "totalHostsTested": 30
+  },
+  "kqlReads": {
+    "ama": [
+      {
+        "SessionHostName": "sh-01.contoso.com",
+        "AvdStatus": "Available",
+        "SilentAma": false,
+        "AmaStatus": "HealthyAMA",
+        "CheckAMAConfiguration": "OK"
+      }
+    ],
+    "overquota": [
+      {
+        "Operation": "Ingestion",
+        "Category": "Audit",
+        "Level": "Informational",
+        "OverQuotaEvents": 0,
+        "TotalOperationEvents": 5
+      }
+    ],
+    "canary": [
+      {
+        "CheckType": "Canary",
+        "SignalCount": 0
+      }
+    ],
+    "transport": [
+      {
+        "HostPoolName": "hp-prod-01",
+        "ConnectionCount": 100,
+        "ShortpathCount": 95
+      }
+    ],
+    "rtt": [
+      {
+        "SessionHostName": "sh-01.contoso.com",
+        "RttP50Ms": 21.0,
+        "RttP95Ms": 39.0
+      }
+    ],
+    "baseline28d": [
+      {
+        "DayBin": "2026-12-30T00:00:00Z",
+        "AnomalyFlag": 0,
+        "AnomalyScore": 1.1
+      }
+    ],
+    "inputdelay": [
+      {
+        "Computer": "sh-01.contoso.com",
+        "CounterName": "Max Input Delay",
+        "Samples": 12,
+        "AvgDelayMs": 42.0,
+        "P95DelayMs": 75.0,
+        "MaxDelayMs": 90.0
+      }
+    ]
+  },
+  "transientBlipSeries": {
+    "hostCount": 30,
+    "days": 30,
+    "baseVal": 40.0,
+    "blipZMultiplier": 3.05,
+    "alpha": 0.05
+  }
+}

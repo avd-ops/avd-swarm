@@ -12,6 +12,8 @@ Invariants:
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import copy
 import hashlib
 import json
@@ -21,7 +23,7 @@ import sys
 import threading
 import time
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -43,12 +45,29 @@ from .contracts import (
     validate_against_schema,
 )
 from .egress import (
+    TABLE_COLUMN_POLICIES,
     EgressChokepoint,
     exclude_ghost_traps,
+    exclude_ghost_traps_with_count,
+    scrub_operator_args,
     verify_f1_snippet,
     wrap_untrusted_data,
 )
-from .kill_switch import enforce_switch, read_local_switch_position
+from .kill_switch import (
+    ASYNC_RUN_MODES,
+    check_monitoring_triage_gate,
+    enforce_switch,
+    is_monitoring_triage_enabled,
+    read_local_switch_position,
+)
+from .kql_validator import (
+    KqlValidationError,
+    check_table_plan_allowed,
+    enforce_query_caps,
+    render_catalog_kql,
+    validate_kql_params,
+    validate_la_rest_request,
+)
 from .mcp_apps import (
     MCP_APP_MIME_TYPE,
     SAMPLE_APP_SCHEMA_VERSIONS,
@@ -237,6 +256,22 @@ FTS_TIMEOUT_S = 1.5
 APPROVAL_ROUTE_HOST = "github.com"
 APPROVAL_ROUTE_ORG = "avd-ops"
 APPROVAL_ROUTE_REPO = "avd-swarm"
+_ADR0082_MONITORING_QUERY_IDS = frozenset(
+    {
+        "wvd-host-input-delay-24h",
+        "wvd-host-input-delay-per-process-24h",
+        "wvd-host-perf-pressure-24h",
+        "wvd-fslogix-rds-events-24h",
+        "wvd-host-utilization-autoscale-24h",
+        "wvd-ama-heartbeat-coverage-24h",
+        "wvd-la-overquota-24h",
+        "wvd-la-ingestion-audit-7d",
+        "wvd-logon-phases-24h",
+        "wvd-session-timeline-24h",
+        "wvd-connection-quality-28d",
+        "wvd-canary-ghost-trap-check-24h",
+    }
+)
 
 # Exact frozen allowlist from docs/mcp-server-spec.md section 4.
 TOOL_SPECS: dict[str, dict[str, Any]] = {
@@ -394,6 +429,22 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
             "properties": {
                 "queryId": {"type": "string", "minLength": 1, "maxLength": 128},
                 "maxRows": {"type": "integer", "minimum": 1, "maximum": 200},
+                "params": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "UserPrincipalName": {"type": "string", "minLength": 1, "maxLength": 256},
+                        "UserAlias": {"type": "string", "minLength": 1, "maxLength": 64},
+                        "CorrelationId": {"type": "string", "minLength": 1, "maxLength": 64},
+                    },
+                },
+                "timespan": {"type": "string", "pattern": "^P(?:\\d+D|T\\d+H)$"},
+                "workspaces": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 5,
+                    "items": {"type": "string", "minLength": 1, "maxLength": 256},
+                },
                 "snippet": {"type": "string", "maxLength": 1024},
                 "templateSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
             },
@@ -836,8 +887,12 @@ class AvdSwarmMcpCore:
         caller_id: str = "interactive-harness",
         prepaid_basic_aux_gb: float = 0.0,
         price_opener: Callable[..., Any] | None = None,
-        kql_executor: Callable[[str, dict[str, Any]], list[dict[str, Any]]] | None = None,
+        kql_executor: Callable[[str, dict[str, Any]], Any] | None = None,
         workload_clock: Callable[[], datetime] | None = None,
+        shield: Any | None = None,
+        workspace_tables: Mapping[str, Any] | None = None,
+        run_mode: str = "interactive",
+        rehydration_collector: Callable[[str, str, str], None] | None = None,
     ) -> None:
         self.repo_root = repo_root.resolve()
         self.vault_dir = vault_dir.resolve() if vault_dir else None
@@ -849,6 +904,10 @@ class AvdSwarmMcpCore:
         self.price_opener = price_opener
         self.kql_executor = kql_executor
         self.workload_clock = workload_clock
+        self.shield = shield
+        self.workspace_tables = workspace_tables
+        self.run_mode = run_mode
+        self.rehydration_collector = rehydration_collector
         self._proposal_lock = threading.Lock()
 
         self.schemas = ArtifactSchemaRegistry(self.repo_root)
@@ -860,9 +919,10 @@ class AvdSwarmMcpCore:
         if frozenset(TOOL_SPECS.keys()) != FROZEN_TOOL_ALLOWLIST or len(TOOL_SPECS) != 12:
             raise RuntimeError("Startup check failed: tool registry does not match frozen 12-tool allowlist.")
 
-    def _check_switch(self, *, kind: str, name: str) -> tuple[str, bool]:
+    def _check_switch(self, *, kind: str, name: str, is_person: bool | None = None) -> tuple[str, bool]:
         pos = read_local_switch_position(self.switch_file)
-        allowed, preview_only, reason = enforce_switch(pos, kind=kind, name=name, is_person=self.is_person)
+        eff_person = self.is_person if is_person is None else bool(is_person)
+        allowed, preview_only, reason = enforce_switch(pos, kind=kind, name=name, is_person=eff_person)
         if not allowed:
             raise ToolExecutionError(reason, code=-32001)
         return pos, preview_only
@@ -1214,6 +1274,11 @@ class AvdSwarmMcpCore:
         requested_by: str | None = None,
         caller_profile: str | None = None,
         force_preview_only: bool = False,
+        run_mode: str | None = None,
+        is_person: bool | None = None,
+        workspace_tables: Mapping[str, Any] | None = None,
+        rehydration_collector: Callable[[str, str, str], None] | None = None,
+        shield: Any | None = None,
     ) -> dict[str, Any]:
         # 1. Positive frozen allowlist check BEFORE anything else.
         if tool_name not in FROZEN_TOOL_ALLOWLIST:
@@ -1223,8 +1288,8 @@ class AvdSwarmMcpCore:
             )
         if tool_name == "avd_workload_model" and not workload_placement_enabled():
             raise ToolExecutionError("Workload placement is disabled (AVD_WORKLOAD_PLACEMENT=0).", code=-32002)
-        # 2. Kill-switch check (interactive-harness, isPerson: false).
-        position, preview_only = self._check_switch(kind="tool", name=tool_name)
+        # 2. Kill-switch check (interactive-harness defaults to isPerson: false).
+        position, preview_only = self._check_switch(kind="tool", name=tool_name, is_person=is_person)
         eff_preview_only = bool(preview_only or force_preview_only)
         # 3. Argument schema + recursive forbidden-key check.
         args = arguments if arguments is not None else {}
@@ -1238,8 +1303,18 @@ class AvdSwarmMcpCore:
             "avd_plan_inspect": self._tool_plan_inspect,
             "avd_benchmark_compare": self._tool_benchmark_compare,
             "avd_brain_query": self._tool_brain_query,
-            "avd_evidence_query": self._tool_evidence_query,
-            "avd_evidence_query_metered": self._tool_evidence_query_metered,
+            "avd_evidence_query": lambda a: self._tool_evidence_query(
+                a,
+                run_mode=run_mode,
+                is_person=is_person,
+                workspace_tables=workspace_tables,
+                rehydration_collector=rehydration_collector,
+                shield=shield,
+            ),
+            "avd_evidence_query_metered": lambda a: self._tool_evidence_query_metered(
+                a,
+                workspace_tables=workspace_tables,
+            ),
             "avd_propose_change": lambda a: self._tool_propose(
                 a,
                 action_kind="change-proposal",
@@ -1267,6 +1342,41 @@ class AvdSwarmMcpCore:
                     "callerProfile": caller_profile or self.caller_id,
                 }
         return result
+
+    def kql_catalog_run(
+        self,
+        query_id: str,
+        *,
+        params: Mapping[str, Any] | None = None,
+        timespan: str | None = None,
+        workspaces: list[str] | None = None,
+        max_rows: int | None = None,
+        run_mode: str | None = None,
+        is_person: bool | None = None,
+        workspace_tables: Mapping[str, Any] | None = None,
+        rehydration_collector: Callable[[str, str, str], None] | None = None,
+        shield: Any | None = None,
+    ) -> dict[str, Any]:
+        """Internal catalog-only KQL execution path (never exposed as a separate MCP tool)."""
+        self._check_switch(kind="tool", name="avd_evidence_query", is_person=is_person)
+        args: dict[str, Any] = {"queryId": query_id}
+        if params is not None:
+            args["params"] = dict(params)
+        if timespan is not None:
+            args["timespan"] = timespan
+        if workspaces is not None:
+            args["workspaces"] = list(workspaces)
+        if max_rows is not None:
+            args["maxRows"] = max_rows
+        _validate_tool_arguments("avd_evidence_query", args)
+        return self._tool_evidence_query(
+            args,
+            run_mode=run_mode,
+            is_person=is_person,
+            workspace_tables=workspace_tables,
+            rehydration_collector=rehydration_collector,
+            shield=shield,
+        )
 
     def _tool_workload_model(self, args: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -1891,44 +2001,235 @@ class AvdSwarmMcpCore:
             headline=f"Second Brain search: {len(results)} result(s) (pinned @{pinned_sha[:7]}).",
         )
 
-    def _tool_evidence_query(self, args: dict[str, Any]) -> dict[str, Any]:
-        query_id = str(args["queryId"]).strip()
+    @staticmethod
+    def _is_adr0082_monitoring_query(query_id: str, entry: Mapping[str, Any], args: Mapping[str, Any]) -> bool:
+        return (
+            query_id in _ADR0082_MONITORING_QUERY_IDS
+            or "singleUser" in entry
+            or "upstreamSha" in entry
+            or "allowedParams" in entry
+            or "params" in args
+            or "timespan" in args
+            or "workspaces" in args
+        )
+
+    @staticmethod
+    def _run_coro_sync(coro: Any) -> Any:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(coro)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(asyncio.run, coro).result()
+
+    def _apply_telemetry_egress(
+        self,
+        entry: Mapping[str, Any],
+        rows: list[dict[str, Any]],
+        *,
+        rehydration_collector: Callable[[str, str, str], None] | None,
+    ) -> list[dict[str, Any]]:
+        tables = [str(t) for t in (entry.get("tables") or []) if isinstance(t, str)]
+        policy_tables = [t for t in tables if t in TABLE_COLUMN_POLICIES]
+        allow_event_fields = entry.get("allowlistedEventFields") if isinstance(entry.get("allowlistedEventFields"), list) else None
+        if not policy_tables:
+            return [self.egress.filter_and_scrub(r) for r in rows]
+        if len(policy_tables) == 1:
+            return self.egress.filter_and_pseudonymize_rows(
+                policy_tables[0],
+                rows,
+                allowlisted_event_fields=allow_event_fields,
+                rehydration_collector=rehydration_collector,
+            )
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            row_keys = set(row.keys())
+            best_table = max(
+                policy_tables,
+                key=lambda tbl: len(row_keys & set(TABLE_COLUMN_POLICIES[tbl].keys())),
+            )
+            cleaned = self.egress.filter_and_pseudonymize_rows(
+                best_table,
+                [row],
+                allowlisted_event_fields=allow_event_fields,
+                rehydration_collector=rehydration_collector,
+            )
+            out.extend(cleaned)
+        return out
+
+    def _tool_evidence_query(
+        self,
+        args: dict[str, Any],
+        *,
+        run_mode: str | None = None,
+        is_person: bool | None = None,
+        workspace_tables: Mapping[str, Any] | None = None,
+        rehydration_collector: Callable[[str, str, str], None] | None = None,
+        shield: Any | None = None,
+    ) -> dict[str, Any]:
+        raw_params = args.get("params") if isinstance(args.get("params"), dict) else None
+        scrubbed_args = scrub_operator_args(args)
+        query_id = str(scrubbed_args["queryId"]).strip()
         catalog = self._load_kql_catalog()
         entry = catalog.get(query_id)
         if entry is None:
             raise ToolExecutionError(f"KQL queryId {query_id!r} is not in catalog/kql/catalog.yml.", code=-32002)
-        # Fail closed if metadata is missing or tablePlan != analytics.
-        for req_meta in ("tablePlan", "maxTimespan", "rowCap", "maxScanGb"):
+        # Fail closed if metadata is missing.
+        for req_meta in ("file", "tablePlan", "maxTimespan", "rowCap", "maxScanGb"):
             if req_meta not in entry:
                 raise ToolExecutionError(
                     f"KQL queryId {query_id!r} missing required metadata {req_meta!r} (fail closed).",
                     code=-32002,
                 )
-        if str(entry["tablePlan"]).lower() != "analytics":
+
+        is_monitoring = self._is_adr0082_monitoring_query(query_id, entry, scrubbed_args)
+        if is_monitoring and not is_monitoring_triage_enabled():
             raise ToolExecutionError(
-                f"KQL queryId {query_id!r} has tablePlan={entry['tablePlan']!r}; use avd_evidence_query_metered (L2).",
+                "monitoring-triage-disabled: AVD_MONITORING_TRIAGE is disabled.",
                 code=-32002,
             )
 
-        row_cap = min(int(args.get("maxRows", entry["rowCap"])), int(entry["rowCap"]))
-        rows_raw = self.kql_executor(query_id, entry) if self.kql_executor else []
-        rows_clean = [self.egress.filter_and_scrub(r) for r in exclude_ghost_traps(list(rows_raw))]
-        truncated = len(rows_clean) > row_cap
-        rows_final = rows_clean[:row_cap]
+        eff_run_mode = str(run_mode if run_mode is not None else self.run_mode).strip().lower() or "interactive"
+        eff_is_person = self.is_person if is_person is None else bool(is_person)
+        eff_single_user = bool(entry.get("singleUser", False)) or (
+            raw_params is not None and ("UserPrincipalName" in raw_params or "UserAlias" in raw_params)
+        )
+        gate_ok, gate_reason = check_monitoring_triage_gate(
+            switch_file=self.switch_file,
+            env=None if is_monitoring else {},
+            is_person=eff_is_person,
+            allow_read_only_card=(not is_monitoring and eff_is_person),
+            single_user=eff_single_user,
+            run_mode=eff_run_mode,
+        )
+        if not gate_ok:
+            code = -32001 if gate_reason.startswith("kill-switch:") else -32002
+            raise ToolExecutionError(gate_reason, code=code)
+
+        eff_workspace_tables = workspace_tables if workspace_tables is not None else self.workspace_tables
+        plan_allowed, plan_reason = check_table_plan_allowed(
+            entry,
+            workspace_tables=eff_workspace_tables,
+            metered_explicit=False,
+        )
+        if not plan_allowed:
+            raise ToolExecutionError(
+                f"KQL queryId {query_id!r} refused: {plan_reason}",
+                code=-32002,
+            )
+
+        # Validate KQL parameters and LA REST v1 request payload prior to submission.
+        rel_file = str(entry.get("file") or "").strip()
+        kql_path = (self.repo_root / "catalog" / "kql" / rel_file).resolve()
+        if not kql_path.is_file():
+            raise ToolExecutionError(f"Catalog KQL file missing for {query_id!r} (fail closed).", code=-32002)
+        kql_text = kql_path.read_text(encoding="utf-8")
+        try:
+            validated_params = validate_kql_params(raw_params, entry)
+            rendered_kql = render_catalog_kql(entry, kql_text, params=validated_params)
+            la_request = {
+                "query": rendered_kql,
+                "timespan": str(scrubbed_args.get("timespan") or entry["maxTimespan"]),
+                "workspaces": list(scrubbed_args.get("workspaces") or ["default-workspace"]),
+            }
+            validate_la_rest_request(la_request, entry, kql_text=kql_text, params=validated_params)
+        except KqlValidationError as exc:
+            raise InputValidationError(str(exc)) from exc
+
+        row_cap = min(int(scrubbed_args.get("maxRows", entry["rowCap"])), int(entry["rowCap"]))
+        timed_out = False
+        scan_gb: float | None = None
+        rows_raw: list[dict[str, Any]] = []
+        if self.kql_executor is not None:
+            exec_res = self.kql_executor(query_id, entry)
+            if isinstance(exec_res, dict):
+                rows_raw = list(exec_res.get("rows") or [])
+                timed_out = bool(exec_res.get("timedOut", False))
+                raw_scan = exec_res.get("scanGb")
+                scan_gb = float(raw_scan) if isinstance(raw_scan, (int, float)) and not isinstance(raw_scan, bool) else None
+                exec_ws_tables = exec_res.get("workspaceTables")
+                if exec_ws_tables is not None:
+                    ws_ok, ws_reason = check_table_plan_allowed(
+                        entry,
+                        workspace_tables=exec_ws_tables,
+                        metered_explicit=False,
+                    )
+                    if not ws_ok:
+                        raise ToolExecutionError(f"KQL queryId {query_id!r} refused: {ws_reason}", code=-32002)
+            else:
+                rows_raw = list(exec_res or [])
+
+        rows_non_canary, ghost_excluded_count = exclude_ghost_traps_with_count(rows_raw)
+        rows_capped, truncated = enforce_query_caps(
+            rows_non_canary,
+            row_cap=row_cap,
+            timed_out=timed_out,
+            scan_gb=scan_gb,
+            max_scan_gb=float(entry["maxScanGb"]),
+        )
+        # Only interactive authenticated human callers may populate volatile server-memory re-hydration.
+        eff_collector = (
+            (rehydration_collector if rehydration_collector is not None else self.rehydration_collector)
+            if (eff_is_person and eff_run_mode not in ASYNC_RUN_MODES)
+            else None
+        )
+        rows_final = self._apply_telemetry_egress(entry, rows_capped, rehydration_collector=eff_collector)
         cols = sorted({k for r in rows_final if isinstance(r, dict) for k in r})
 
         snippets_out: list[dict[str, Any]] = []
-        if "snippet" in args and "templateSha256" in args:
+        if "snippet" in scrubbed_args and "templateSha256" in scrubbed_args:
             allow_data = self._load_yaml("catalog/snippets/allowlist.yml")
             allow_shas = {str(s.get("sha256", "")).lower() for s in (allow_data.get("snippets") or []) if isinstance(s, dict)}
-            snippets_out.append(verify_f1_snippet(str(args["snippet"]), str(args["templateSha256"]), allow_shas))
+            snippets_out.append(verify_f1_snippet(str(scrubbed_args["snippet"]), str(scrubbed_args["templateSha256"]), allow_shas))
+
+        query_status = "executed" if self.kql_executor else "dry-run"
+        plan_draft: dict[str, Any] | None = None
+        shield_meta: dict[str, Any] | None = None
+        eff_shield = shield if shield is not None else self.shield
+        headline = f"Evidence query {query_id} (analytics): {len(rows_final)} row(s), status={query_status}."
+
+        if eff_shield is not None and hasattr(eff_shield, "scan_with_deterministic_fallback"):
+            serialized_rows = json.dumps(rows_final, sort_keys=True)
+            shield_res = self._run_coro_sync(
+                eff_shield.scan_with_deterministic_fallback(
+                    serialized_rows,
+                    agent="monitoring",
+                    tool="avd_evidence_query",
+                    lane="monitoring",
+                    mode="enforce",
+                )
+            )
+            shield_meta = {
+                "allowed": bool(shield_res.get("allowed")),
+                "mode": "enforce",
+                "fallbackToDeterministicCard": bool(shield_res.get("fallback_to_deterministic_card")),
+                "zeroLlmTokens": bool(shield_res.get("zero_llm_tokens")),
+                "reason": str(shield_res.get("reason") or "ok"),
+                "recordsBilled": int(shield_res.get("recordsBilled") or 0),
+                "ghostTrapExcludedCount": ghost_excluded_count,
+            }
+            if not shield_res.get("allowed"):
+                rows_final = []
+                cols = []
+                query_status = "refused"
+                withheld_stub = str(shield_res.get("withheldStub") or "[withheld: not scanned]")
+                plan_draft = {
+                    "fallbackToDeterministicCard": True,
+                    "zeroLlmTokens": True,
+                    "shieldReason": str(shield_res.get("reason") or "shield-fail-closed"),
+                    "withheldStub": withheld_stub,
+                    "ghostTrapExcludedCount": ghost_excluded_count,
+                }
+                headline = f"Evidence query {query_id}: {withheld_stub} (deterministic fallback, 0 LLM tokens)."
 
         payload = {
             "queries": [
                 {
                     "kqlId": query_id,
                     "tablePlan": "analytics",
-                    "status": "executed" if self.kql_executor else "dry-run",
+                    "status": query_status,
                     "estimatedScanGb": float(entry["maxScanGb"]),
                     "maxTimespan": str(entry["maxTimespan"]),
                     "rowCap": int(entry["rowCap"]),
@@ -1936,37 +2237,60 @@ class AvdSwarmMcpCore:
                     "rows": rows_final,
                     "rowCount": len(rows_final),
                     "truncated": truncated,
-                    "planDraft": None,
+                    "planDraft": plan_draft,
                 }
             ],
             "logAnalyticsCap": {"prepaidBasicAuxGb": self.prepaid_basic_aux_gb, "analyticsDailyQuotaGb": 0.05},
             "probes": [],
             "snippets": snippets_out,
         }
-        return self._wrap_artifact(
+        wrapped = self._wrap_artifact(
             schema_version="evidence-console/v1",
             artifact_id=f"art-kql-{_sha256_prefix(query_id)[:8]}",
             layer=0,
             payload=payload,
             provenance=[{"source": "kql-catalog", "ref": query_id, "sha256Prefix": _sha256_prefix(query_id)}],
-            headline=f"Evidence query {query_id} (analytics): {len(rows_final)} row(s), status={payload['queries'][0]['status']}.",
+            headline=headline,
         )
+        if shield_meta is not None:
+            wrapped.setdefault("_meta", {})["monitoringShield"] = shield_meta
+        return wrapped
 
-    def _tool_evidence_query_metered(self, args: dict[str, Any]) -> dict[str, Any]:
-        query_id = str(args["queryId"]).strip()
+    def _tool_evidence_query_metered(
+        self,
+        args: dict[str, Any],
+        *,
+        workspace_tables: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        scrubbed_args = scrub_operator_args(args)
+        query_id = str(scrubbed_args["queryId"]).strip()
         catalog = self._load_kql_catalog()
         entry = catalog.get(query_id)
         if entry is None:
             raise ToolExecutionError(f"Metered KQL queryId {query_id!r} is not in catalog/kql/catalog.yml.", code=-32002)
+        if self._is_adr0082_monitoring_query(query_id, entry, scrubbed_args) and not is_monitoring_triage_enabled():
+            raise ToolExecutionError(
+                "monitoring-triage-disabled: AVD_MONITORING_TRIAGE is disabled.",
+                code=-32002,
+            )
         plan_type = str(entry.get("tablePlan") or "").lower()
         if plan_type not in ("basic", "aux"):
             raise ToolExecutionError(
                 f"KQL queryId {query_id!r} is tablePlan={plan_type!r}; use avd_evidence_query for Analytics tables.",
                 code=-32002,
             )
+        eff_workspace_tables = workspace_tables if workspace_tables is not None else self.workspace_tables
+        if eff_workspace_tables is not None:
+            allowed, reason = check_table_plan_allowed(
+                entry,
+                workspace_tables=eff_workspace_tables,
+                metered_explicit=True,
+            )
+            if not allowed:
+                raise ToolExecutionError(f"Metered KQL queryId {query_id!r} refused: {reason}", code=-32002)
 
-        approved_hash = str(args.get("approvedPlanHash") or "").strip().lower()
-        scan_gb = float(args.get("estimatedScanGb", entry.get("maxScanGb", 5.0)))
+        approved_hash = str(scrubbed_args.get("approvedPlanHash") or "").strip().lower()
+        scan_gb = float(scrubbed_args.get("estimatedScanGb", entry.get("maxScanGb", 5.0)))
         if self.prepaid_basic_aux_gb <= 0.0 and not PLAN_ID_HEX_RE.match(approved_hash):
             # NEVER executes inline: default 0 GB allowance refuses without an approved L2 plan hash.
             plan_draft = {

@@ -132,7 +132,6 @@
 
   function saveSettings() {
     try {
-      // Purge any non-settings keys so only settings stay in localStorage (docs/buddy-app.md section 8).
       const allowed = new Set([SETTINGS_KEY, "avd-ops-theme", "avd-ops-adopter-theme", "avd-ops-runin", "avd-ops-devmode"]);
       for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
         const key = window.localStorage.key(i);
@@ -448,18 +447,15 @@
     if (!text || text.length > 140) {
       return false;
     }
-    // Single-sentence check (max 1 sentence terminator).
     if ((text.match(/[.!?](\s|$)/g) || []).length > 1) {
       return false;
     }
-    // Client-side F16 check (no estate names shipped in public JS; server enforces full list).
     if (/\d|https?:\/\/|www\.|`|\/subscriptions\/|[0-9a-f]{8}-[0-9a-f]{4}-|\b[0-9a-f]{32}\b|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|dev|app|gov|us|mil|edu|cloud|azure|local|internal)\b/i.test(text)) {
       return false;
     }
     return true;
   }
 
-  // Safe subset Markdown renderer: creates DOM nodes with textContent only, never innerHTML with untrusted text (section 8).
   function appendSafeFormattedText(container, text) {
     const parts = String(text || "").split(/(`[^`]+`)/g);
     for (const part of parts) {
@@ -1441,8 +1437,14 @@
     stopSpeaking();
 
     const inputEl = document.getElementById("composer-input");
+    const stickyProv = inputEl && inputEl.dataset ? (inputEl.dataset.stickyProvenance || "") : "";
+    const stickyFindingOnly = Boolean(inputEl && inputEl.dataset && inputEl.dataset.findingOnly === "true");
     if (inputEl) {
       inputEl.value = "";
+      if (inputEl.dataset) {
+        delete inputEl.dataset.stickyProvenance;
+        delete inputEl.dataset.findingOnly;
+      }
     }
     state.draftInMemory = trimmed;
 
@@ -1553,6 +1555,10 @@
       };
       if (chipStance) {
         turnPayload.stance = chipStance;
+      }
+      if (stickyProv) {
+        turnPayload.stickyProvenance = stickyProv;
+        turnPayload.stickyFindingOnly = stickyFindingOnly;
       }
       const startRes = await fetch("/api/turns", {
         method: "POST",
@@ -1947,7 +1953,6 @@
     if (!("serviceWorker" in navigator) || window.location.protocol === "file:") {
       return;
     }
-    // ADR 0055: no root-scoped sw.js in v1 (avoids caching/intercepting /api/* or /.auth/*).
     if (DISABLE_ROOT_SW_V1 && isRootServiceWorkerScope()) {
       unregisterRootServiceWorkers();
       return;
