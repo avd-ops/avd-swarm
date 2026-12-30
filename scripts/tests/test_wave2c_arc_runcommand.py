@@ -110,7 +110,15 @@ class R1LfAndScriptPinTests(unittest.TestCase):
 
         catalog = gate_apply.load_action_catalog(ROOT)
         ps1_files = sorted((ROOT / "catalog/actions/scripts").glob("*.ps1"))
-        self.assertEqual([p.name for p in ps1_files], ["Get-AvdArcDiagnostics.ps1", "Restart-AvdAgent.ps1"])
+        self.assertEqual(
+            [p.name for p in ps1_files],
+            [
+                "Get-AvdArcDiagnostics.ps1",
+                "Invoke-AvdRegTokenRotateAndDrain.ps1",
+                "Restart-AvdAgent.ps1",
+                "Set-AvdRdpLockdown.ps1",
+            ],
+        )
 
         for ps1 in ps1_files:
             raw = ps1.read_bytes()
@@ -121,12 +129,30 @@ class R1LfAndScriptPinTests(unittest.TestCase):
 
         restart_arc = catalog["host.restart-agent"]["arcRunCommand"]
         diag_arc = catalog["host.arc-diagnostics"]["arcRunCommand"]
+        p1_arm = catalog["host.rdp-lockdown"]["armAction"]
+        p2_arm = catalog["host.rotate-and-drain"]["armAction"]
+        self.assertEqual(
+            p1_arm["sha256"],
+            "d1795a0ec8599c74b5f20371f17fa6219f109bc4a4955d3b4cf9c6b333039fd4",
+        )
+        self.assertEqual(
+            p2_arm["sha256"],
+            "8edc6a834788b9c39ffd514855d65d8f4a564287dd4e48741a09934c45f5df32",
+        )
         self.assertEqual(
             gate_arc.verify_pinned_script_lf_sha256(ROOT, restart_arc["script"], restart_arc["sha256"]),
             [],
         )
         self.assertEqual(
             gate_arc.verify_pinned_script_lf_sha256(ROOT, diag_arc["script"], diag_arc["sha256"]),
+            [],
+        )
+        self.assertEqual(
+            gate_arc.verify_pinned_script_lf_sha256(ROOT, p1_arm["script"], p1_arm["sha256"]),
+            [],
+        )
+        self.assertEqual(
+            gate_arc.verify_pinned_script_lf_sha256(ROOT, p2_arm["script"], p2_arm["sha256"]),
             [],
         )
 

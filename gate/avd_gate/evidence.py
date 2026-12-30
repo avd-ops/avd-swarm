@@ -40,6 +40,19 @@ FORBIDDEN_EXECUTOR_EVIDENCE_KEYS = (
     "secret",
     "upn",
 )
+FORBIDDEN_SECRET_KEYS = frozenset(
+    {
+        "registrationtoken",
+        "registrationinfo.token",
+        "token",
+        "secret",
+        "password",
+        "keyvaultsecretvalue",
+        "sastoken",
+        "accountkey",
+        "clientsecret",
+    }
+)
 _SHA256_RE = re.compile(r"^(sha256:)?[0-9a-f]{64}$")
 
 
@@ -167,6 +180,58 @@ def executor_evidence_refusals(evidence: object) -> list[str]:
     if not isinstance(hashes, list) or not all(isinstance(h, str) and _SHA256_RE.match(h) for h in hashes):
         out.append("CUA: executorEvidence.artifactHashes must be a list of SHA-256 digests")
     return out
+
+
+def find_forbidden_secret_paths(obj: object, *, prefix: str = "$") -> list[str]:
+    """Recursively locates forbidden secret keys (e.g. registrationToken, registrationInfo.token) at any depth."""
+    hits: list[str] = []
+
+    def _walk(node: object, path: str) -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                ks = str(k).strip()
+                child_path = f"{path}.{ks}"
+                if ks.lower() in FORBIDDEN_SECRET_KEYS:
+                    hits.append(child_path)
+                _walk(v, child_path)
+        elif isinstance(node, (list, tuple)):
+            for idx, item in enumerate(node):
+                _walk(item, f"{path}[{idx}]")
+
+    _walk(obj, prefix)
+    return hits
+
+
+def audit_record_refusals(record: object, *, label: str = "audit") -> list[str]:
+    """Fail-closed check ensuring audit sinks and snapshots never retain registrationInfo.token or secret fields."""
+    if not isinstance(record, dict):
+        return [f"{label}: record must be a mapping"]
+    hits = find_forbidden_secret_paths(record, prefix=label)
+    if not hits:
+        return []
+    return [f"{label}: secretsInActionOnly: forbidden secret field at {p}" for p in hits]
+
+
+def sanitize_p2_rotation_record(record: object) -> dict:
+    """Strips forbidden secret keys recursively and keeps only expirationTime + rotationStatus for P2."""
+
+    def _clean(node: object) -> object:
+        if isinstance(node, dict):
+            out_d: dict = {}
+            for k, v in node.items():
+                ks = str(k).strip()
+                if ks.lower() in FORBIDDEN_SECRET_KEYS:
+                    continue
+                out_d[k] = _clean(v)
+            return out_d
+        if isinstance(node, list):
+            return [_clean(item) for item in node]
+        if isinstance(node, tuple):
+            return [_clean(item) for item in node]
+        return node
+
+    cleaned = _clean(record)
+    return cleaned if isinstance(cleaned, dict) else {}
 
 
 CLOUDS = ("commercial", "usgov")
@@ -329,32 +394,28 @@ def cloud_refusals(
             out.append(f"C26: runnerCloud {runner_cloud!r} does not match plan cloud {plan_cloud!r}")
 
     az_env = merged_runner.get("azureEnvironment") or merged_runner.get("azCloudName")
-    if az_env is not None and az_env != "":
-        if az_env != expected["azCloudName"]:
-            out.append(
-                f"C26: runner OIDC Azure environment {az_env!r} does not match {expected['azCloudName']!r} for cloud {plan_cloud!r}"
-            )
+    if az_env is not None and az_env != "" and az_env != expected["azCloudName"]:
+        out.append(
+            f"C26: runner OIDC Azure environment {az_env!r} does not match {expected['azCloudName']!r} for cloud {plan_cloud!r}"
+        )
 
     graph_env = merged_runner.get("graphEnvironment") or merged_runner.get("mgGraphEnvironment")
-    if graph_env is not None and graph_env != "":
-        if graph_env != expected["mgGraphEnvironment"]:
-            out.append(
-                f"C26: runner OIDC Graph environment {graph_env!r} does not match {expected['mgGraphEnvironment']!r} for cloud {plan_cloud!r}"
-            )
+    if graph_env is not None and graph_env != "" and graph_env != expected["mgGraphEnvironment"]:
+        out.append(
+            f"C26: runner OIDC Graph environment {graph_env!r} does not match {expected['mgGraphEnvironment']!r} for cloud {plan_cloud!r}"
+        )
 
     arm_url = merged_runner.get("armEndpoint") or merged_runner.get("resourceManager")
-    if arm_url is not None and arm_url != "":
-        if str(arm_url).rstrip("/") != expected["resourceManager"]:
-            out.append(
-                f"C26: runner ARM endpoint {arm_url!r} does not match {expected['resourceManager']!r} for cloud {plan_cloud!r}"
-            )
+    if arm_url is not None and arm_url != "" and str(arm_url).rstrip("/") != expected["resourceManager"]:
+        out.append(
+            f"C26: runner ARM endpoint {arm_url!r} does not match {expected['resourceManager']!r} for cloud {plan_cloud!r}"
+        )
 
     graph_url = merged_runner.get("graphEndpoint")
-    if graph_url is not None and graph_url != "":
-        if str(graph_url).rstrip("/") != expected["graphEndpoint"]:
-            out.append(
-                f"C26: runner Graph endpoint {graph_url!r} does not match {expected['graphEndpoint']!r} for cloud {plan_cloud!r}"
-            )
+    if graph_url is not None and graph_url != "" and str(graph_url).rstrip("/") != expected["graphEndpoint"]:
+        out.append(
+            f"C26: runner Graph endpoint {graph_url!r} does not match {expected['graphEndpoint']!r} for cloud {plan_cloud!r}"
+        )
 
     # 3-state C26 capability gates: 'unknown' and False both fail closed on dependent writes.
     caps = expected.get("capabilities") if isinstance(expected.get("capabilities"), dict) else {}

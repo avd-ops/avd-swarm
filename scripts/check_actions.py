@@ -50,7 +50,12 @@ REQUIRED_S2_ACTIONS = {
 REQUIRED_WAVE2C_ACTIONS = {
     "host.arc-diagnostics",
 }
-KINDS = {"host", "power", "group", "deploy-pr", "recovery"}
+REQUIRED_WAVE3_ACTIONS = {
+    "host.rdp-lockdown",
+    "host.rotate-and-drain",
+    "intune.hardening-revert",
+}
+KINDS = {"host", "host-pool", "intune", "power", "group", "deploy-pr", "recovery"}
 STANDINGS = {"active", "guarded"}
 WHY_KINDS = {"build", "configure", "expand", "contract", "fix", "recover", "retire"}
 COMPLIANCE_RE = re.compile(r"^(none|(improves|may-lower)\s+\S.*)$")
@@ -58,15 +63,19 @@ ALLOWED_KEYS = {
     "id",
     "kind",
     "standing",
+    "status",
     "title",
     "defaultWhyKind",
     "complianceEffect",
+    "threatIds",
     "preconditions",
     "limits",
     "verify",
     "rollback",
     "runCommand",
     "arcRunCommand",
+    "armAction",
+    "intunePolicy",
     "secretsInActionOnly",
 }
 REQUIRED_PRECONDITIONS = {
@@ -285,6 +294,103 @@ def _validate_arc_runcommand(root: Path, action_id: str, arc: object, run_comman
     return errors
 
 
+def _validate_arm_action(root: Path, action_id: str, arm: object, data: dict) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(arm, dict):
+        return ["armAction must be a mapping"]
+
+    errors.extend(_validate_script_pin(root, "armAction", arm))
+    identity = arm.get("identity")
+    if (
+        not isinstance(identity, str)
+        or not identity.strip()
+        or not identity.startswith(("approve-p1-", "approve-p2-"))
+        or identity in FORBIDDEN_SHARED_IDENTITIES
+        or identity == "approve-restart-agent"
+    ):
+        errors.append("armAction.identity must name a dedicated 'approve-p1-*' or 'approve-p2-*' identity")
+
+    env = arm.get("environment")
+    if env not in {"approve-p1", "approve-p2"}:
+        errors.append("armAction.environment must be 'approve-p1' or 'approve-p2'")
+
+    if action_id == "host.rdp-lockdown":
+        if data.get("kind") != "host-pool" or data.get("standing") != "guarded":
+            errors.append("host.rdp-lockdown must declare kind: host-pool and standing: guarded")
+        if identity != "approve-p1-rdp-lockdown" or env != "approve-p1":
+            errors.append("host.rdp-lockdown must use identity 'approve-p1-rdp-lockdown' and environment 'approve-p1'")
+        if arm.get("allowedPatchKeys") != ["customRdpProperty"]:
+            errors.append("host.rdp-lockdown armAction.allowedPatchKeys must be ['customRdpProperty']")
+        if arm.get("requireIfMatchEtag") is not True:
+            errors.append("host.rdp-lockdown armAction.requireIfMatchEtag must be true")
+        if arm.get("postWriteDiffRevert") is not True:
+            errors.append("host.rdp-lockdown armAction.postWriteDiffRevert must be true")
+        if arm.get("snapshotField") != "customRdpProperty":
+            errors.append("host.rdp-lockdown armAction.snapshotField must be 'customRdpProperty'")
+        max_pools = arm.get("maxPoolsPerRun")
+        if isinstance(max_pools, bool) or not isinstance(max_pools, int) or not (1 <= max_pools <= 3):
+            errors.append("host.rdp-lockdown armAction.maxPoolsPerRun must be an integer in 1..3")
+
+    if action_id == "host.rotate-and-drain":
+        if data.get("kind") != "host-pool" or data.get("standing") != "guarded":
+            errors.append("host.rotate-and-drain must declare kind: host-pool and standing: guarded")
+        if data.get("secretsInActionOnly") is not True:
+            errors.append("host.rotate-and-drain must set secretsInActionOnly: true (token never enters plans or snapshots)")
+        if identity != "approve-p2-host-rotate-drain" or env != "approve-p2":
+            errors.append("host.rotate-and-drain must use identity 'approve-p2-host-rotate-drain' and environment 'approve-p2'")
+        if arm.get("compositeReversibility") != {"drainReversible": True, "tokenRotationIrreversible": True}:
+            errors.append("host.rotate-and-drain must declare compositeReversibility (drainReversible: true, tokenRotationIrreversible: true)")
+        frac = arm.get("maxDrainedFraction")
+        if isinstance(frac, bool) or not isinstance(frac, (int, float)) or not (0 < float(frac) <= 0.25):
+            errors.append("host.rotate-and-drain armAction.maxDrainedFraction must be in (0, 0.25]")
+        hours = arm.get("maxDrainHours")
+        if isinstance(hours, bool) or not isinstance(hours, int) or not (1 <= hours <= 24):
+            errors.append("host.rotate-and-drain armAction.maxDrainHours must be an integer in 1..24")
+        if arm.get("requireDataLossGuard") is not True:
+            errors.append("host.rotate-and-drain armAction.requireDataLossGuard must be true")
+        if arm.get("forbidTokenPersistence") is not True:
+            errors.append("host.rotate-and-drain armAction.forbidTokenPersistence must be true")
+
+    return errors
+
+
+def _validate_intune_policy(action_id: str, data: dict) -> list[str]:
+    errors: list[str] = []
+    if data.get("kind") != "intune" or data.get("standing") != "guarded":
+        errors.append(f"{action_id} must declare kind: intune and standing: guarded")
+    if data.get("status") != "proposed":
+        errors.append(f"{action_id} must remain status: proposed until Graph/Intune auth feasibility proof is verified")
+
+    threat_ids = data.get("threatIds")
+    if not isinstance(threat_ids, list) or "AVD-T18" in threat_ids or not set(threat_ids).issubset({"AVD-T07", "AVD-T10", "AVD-T13"}):
+        errors.append(f"{action_id}.threatIds must stay within ['AVD-T07', 'AVD-T10', 'AVD-T13'] and never include AVD-T18")
+
+    cfg = data.get("intunePolicy")
+    if not isinstance(cfg, dict):
+        return errors + [f"{action_id}.intunePolicy must be a mapping"]
+    if cfg.get("status") != "proposed":
+        errors.append(f"{action_id}.intunePolicy.status must be 'proposed'")
+    if cfg.get("identity") != "approve-p3-intune-proposed":
+        errors.append(f"{action_id}.intunePolicy.identity must be 'approve-p3-intune-proposed'")
+    forbid_scopes = cfg.get("forbidAppOnlyScopes") or []
+    if "DeviceManagementConfiguration.ReadWrite.All" not in forbid_scopes:
+        errors.append(f"{action_id}.intunePolicy.forbidAppOnlyScopes must include 'DeviceManagementConfiguration.ReadWrite.All'")
+    if cfg.get("requireHumanDelegatedOrVerifiedProof") is not True:
+        errors.append(f"{action_id}.intunePolicy.requireHumanDelegatedOrVerifiedProof must be true")
+    if cfg.get("requireAssignmentFilterVerification") is not True:
+        errors.append(f"{action_id}.intunePolicy.requireAssignmentFilterVerification must be true")
+    soak = cfg.get("minRing0SoakHours")
+    if isinstance(soak, bool) or not isinstance(soak, int) or soak < 24:
+        errors.append(f"{action_id}.intunePolicy.minRing0SoakHours must be >= 24")
+
+    pre = data.get("preconditions")
+    if not isinstance(pre, dict) or pre.get("graphAuthFeasibilityProofVerified") is not False:
+        errors.append(f"{action_id}.preconditions.graphAuthFeasibilityProofVerified must be false while proposed")
+    if not isinstance(pre, dict) or pre.get("tenantWideAppOnlyWriteBlocked") is not True:
+        errors.append(f"{action_id}.preconditions.tenantWideAppOnlyWriteBlocked must be true")
+    return errors
+
+
 def action_errors(root: Path, path: Path) -> list[str]:
     rel = path.relative_to(root).as_posix()
     try:
@@ -402,6 +508,15 @@ def action_errors(root: Path, path: Path) -> list[str]:
 
     if action_id == "host.reregister" and data.get("secretsInActionOnly") is not True:
         errors.append("host.reregister must set secretsInActionOnly: true (token never enters the plan)")
+
+    if action_id in {"host.rdp-lockdown", "host.rotate-and-drain"} and "armAction" not in data:
+        errors.append(f"{action_id} must declare armAction with a pinned script hash")
+
+    if "armAction" in data:
+        errors.extend(_validate_arm_action(root, str(action_id or ""), data["armAction"], data))
+
+    if kind == "intune" or action_id == "intune.hardening-revert":
+        errors.extend(_validate_intune_policy(str(action_id or ""), data))
 
     return [f"{rel}: {e}" for e in errors]
 
@@ -586,6 +701,9 @@ def check(root: Path) -> list[str]:
     missing_wave2c = sorted(REQUIRED_WAVE2C_ACTIONS - found_ids)
     if missing_wave2c:
         errors.append(f"{ACTION_DIR}: missing required Wave 2C action(s): {', '.join(missing_wave2c)}")
+    missing_wave3 = sorted(REQUIRED_WAVE3_ACTIONS - found_ids)
+    if missing_wave3:
+        errors.append(f"{ACTION_DIR}: missing required Wave 3 action(s): {', '.join(missing_wave3)}")
     for path in paths:
         errors.extend(action_errors(root, path))
     errors.extend(_gitattributes_errors(root))

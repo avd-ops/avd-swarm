@@ -1,0 +1,15 @@
+# The Users agent's read allowlist (spec section 4; canonical specialist ID 'users-and-access').
+# Scoped strictly to AVD/W365 user sessions, sign-ins, and access posture; never tenant-wide Graph mutations.
+# Protected path: an agent-authored PR cannot modify it.
+agent: users
+canonical_name: users-and-access
+status: draft
+tools:
+  - virtualdesktop_hostpool_host_user-list
+  - kql_catalog_run
+  - concierge_search
+  - concierge_facts
+kql:
+  - wvd-signins-without-ca-24h
+  - wvd-connection-ip-mismatch-24h
+  - wvd-cua-cross-lane-signins-24h

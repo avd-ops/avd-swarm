@@ -15,9 +15,11 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
+
 
 def _repo_root(here: Path) -> Path | None:
     """Returns the repo root when running from spikes/s1a/agent/, or None in a flat container."""
@@ -32,11 +34,23 @@ if (_HERE / "avd_gateway").is_dir() and str(_HERE) not in sys.path:
 elif _REPO_GATEWAY is not None and _REPO_GATEWAY.is_dir() and str(_REPO_GATEWAY) not in sys.path:
     sys.path.insert(0, str(_REPO_GATEWAY))
 
-from avd_gateway import flag as flags  # noqa: E402
-from avd_gateway.meter import Meter, SpendRefused, estimate_input_tokens  # noqa: E402
-from avd_gateway.prices import PriceBook  # noqa: E402
-from avd_gateway.providers import usable  # noqa: E402
-from avd_gateway.shield import MODES as SHIELD_MODES, SCOPE as CONTENT_SAFETY_SCOPE, Shield  # noqa: E402
+from avd_gateway import flag as flags
+from avd_gateway.meter import Meter, SpendRefused, estimate_input_tokens
+from avd_gateway.prices import PriceBook
+from avd_gateway.providers import usable
+from avd_gateway.shield import (
+    DEFAULT_F0_DAILY_LIMIT,
+    F0MonthlyBudget,
+    Shield,
+    ShieldAuthError,
+    ShieldQuotaExhausted,
+)
+from avd_gateway.shield import (
+    MODES as SHIELD_MODES,
+)
+from avd_gateway.shield import (
+    SCOPE as CONTENT_SAFETY_SCOPE,
+)
 
 TRUTHY = frozenset({"1", "true", "yes", "on"})
 MODEL_FAMILIES = ("openai", "anthropic")
@@ -111,6 +125,10 @@ def _content_safety_post(url: str, headers: dict, body: dict) -> Any:
     async def _post() -> dict:
         async with httpx.AsyncClient(timeout=15) as client:
             resp = await client.post(url, headers=headers, json=body)
+            if resp.status_code == 429:
+                raise ShieldQuotaExhausted("Content Safety HTTP 429 (F0 quota/rate exhausted)")
+            if resp.status_code == 403:
+                raise ShieldAuthError("Content Safety HTTP 403 (authentication/RBAC failure)")
             if resp.status_code != 200:
                 raise RuntimeError(f"Content Safety HTTP {resp.status_code}")
             return resp.json()
@@ -168,7 +186,7 @@ class FoundryGatewayGuard:
         *,
         flag_reader: flags.FlagReader | None = None,
         shield: Shield | None = None,
-    ) -> "FoundryGatewayGuard":
+    ) -> FoundryGatewayGuard:
         env = os.environ if environ is None else environ
         family = resolve_model_family(env)
         provider = PROVIDER_BY_FAMILY[family]
@@ -191,11 +209,13 @@ class FoundryGatewayGuard:
         if cs_mode not in SHIELD_MODES:
             raise ValueError(f"PROMPT_SHIELDS_MODE must be one of {SHIELD_MODES}, not {cs_mode!r}")
         cs_endpoint = (env.get("CONTENT_SAFETY_ENDPOINT") or "").strip()
+        f0_daily = int(env.get("F0_DAILY_LIMIT") or DEFAULT_F0_DAILY_LIMIT)
         active_shield = shield or Shield(
             endpoint=cs_endpoint,
             token=_content_safety_token_provider() if cs_endpoint else (lambda: _empty_token()),
             post=_content_safety_post,
             mode=cs_mode,
+            budget=F0MonthlyBudget(daily_limit=f0_daily) if cs_endpoint else None,
         )
         return cls(
             adapter_enabled=is_truthy(env.get("ADAPTER_FOUNDRY_ENABLED")),

@@ -25,7 +25,7 @@ import vendor_sync
 from avd_gate import apply as gate_apply
 from avd_swarm_mcp import contracts, tools
 
-EXPECTED_PIN_COMMIT = "56ca0d4a947218eeab4810cdcbcbde55e2d2e821"
+EXPECTED_PIN_COMMIT = "fd2a266df37dff13db95caac294884654d59ddee"
 STATIC_LEARN_LINKS = [
     "https://learn.microsoft.com/azure/virtual-desktop/azure-local-overview",
     "https://learn.microsoft.com/azure/virtual-desktop/hybrid-overview",
@@ -1060,18 +1060,29 @@ class R5LedgerAndWave2CExclusionTests(unittest.TestCase):
             [
                 "host.arc-diagnostics.yml",
                 "host.drain.yml",
+                "host.rdp-lockdown.yml",
                 "host.recycle-empty.yml",
                 "host.reregister.yml",
                 "host.restart-agent.yml",
                 "host.resume.yml",
+                "host.rotate-and-drain.yml",
                 "host.stop.yml",
+                "intune.hardening-revert.yml",
             ],
         )
         diag_yml = (ROOT / "catalog/actions/host.arc-diagnostics.yml").read_text(encoding="utf-8")
         self.assertIn("standing: guarded", diag_yml)
 
         scripts = sorted(p.name for p in (ROOT / "catalog/actions/scripts").iterdir() if p.is_file())
-        self.assertEqual(scripts, ["Get-AvdArcDiagnostics.ps1", "Restart-AvdAgent.ps1"])
+        self.assertEqual(
+            scripts,
+            [
+                "Get-AvdArcDiagnostics.ps1",
+                "Invoke-AvdRegTokenRotateAndDrain.ps1",
+                "Restart-AvdAgent.ps1",
+                "Set-AvdRdpLockdown.ps1",
+            ],
+        )
 
         rbac_bicep = ROOT / "templates/rbac/avd-arc-runcommand-rbac.bicep"
         self.assertTrue(rbac_bicep.is_file())
@@ -1090,11 +1101,17 @@ class R5LedgerAndWave2CExclusionTests(unittest.TestCase):
 
         # Zero BYO-deployer VM/host-pool templates in templates/
         rbac_biceps = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "templates/rbac").rglob("*.bicep"))
-        self.assertEqual(rbac_biceps, ["templates/rbac/avd-arc-runcommand-rbac.bicep"])
+        self.assertEqual(
+            rbac_biceps,
+            [
+                "templates/rbac/avd-arc-runcommand-rbac.bicep",
+                "templates/rbac/avd-threat-defense-rbac.bicep",
+            ],
+        )
         for bicep in (ROOT / "templates").rglob("*.bicep"):
             bicep_text = bicep.read_text(encoding="utf-8")
-            self.assertNotIn("Microsoft.Compute/virtualMachines", bicep_text, bicep)
-            self.assertNotIn("Microsoft.DesktopVirtualization/hostPools", bicep_text, bicep)
+            self.assertNotRegex(bicep_text, r"resource\s+\w+\s+'Microsoft\.Compute/virtualMachines@", bicep)
+            self.assertNotRegex(bicep_text, r"resource\s+\w+\s+'Microsoft\.DesktopVirtualization/hostPools@", bicep)
             self.assertNotIn("Microsoft.AzureStackHCI/", bicep_text, bicep)
 
         # Wave 2C ledger item carries $0.00/mo recurring delta

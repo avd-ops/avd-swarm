@@ -44,6 +44,7 @@ OVERLAP_CHARS = 100
 PROMPT_CHARS = 5_000  # the user prompt's limit is 10K characters, halved for the same reason
 RESULT_CAP_CHARS = 18_000  # per tool result: 20 documents, four calls
 RECORD_CHARS = 1_000  # Content Safety bills per text record of up to 1,000 characters
+DEFAULT_F0_DAILY_LIMIT = 150  # Local daily F0 pacing cap (records/day) within 5,000/month F0 tier
 MODES = ("observe", "enforce")
 STUB = "[withheld: possible prompt injection, evidence {id}]"
 UNSCANNED_STUB = "[withheld: not scanned, evidence {id}]"
@@ -153,6 +154,7 @@ class Shield:
     conversation: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     counts: dict = field(default_factory=lambda: {
         "shieldHits": 0, "promptHits": 0, "scannedRecords": 0, "unscannedChars": 0, "shieldErrors": 0,
+        "shieldQuotaHits": 0, "shieldAuthErrors": 0,
         "withheldDocuments": 0, "unknownToolCalls": 0, "decoyCalls": 0})
     events: list = field(default_factory=list)
     marked: str = ""  # '', 'flagged' or 'unscanned': why plans from this conversation would need the observer
@@ -265,6 +267,20 @@ class Shield:
         try:
             hit = prompt_hit(await self._call(request_body(user_prompt=scanned)))
             self.counts["scannedRecords"] += records([scanned])
+        except ShieldQuotaExhausted as error:
+            self.failed(error)
+            self.counts["unscannedChars"] += len(scanned)
+            self.mark("unscanned")
+            if raise_on_block and self.mode == "enforce":
+                raise
+            return
+        except ShieldAuthError as error:
+            self.failed(error)
+            self.counts["unscannedChars"] += len(scanned)
+            self.mark("unscanned")
+            if raise_on_block and self.mode == "enforce":
+                raise
+            return
         except Exception as error:
             self.failed(error)
             self.counts["unscannedChars"] += len(scanned)
@@ -283,6 +299,10 @@ class Shield:
         # Messages come from content_safety_post (status only), document_hits (counts) or the HTTP client
         # (the URL); none carries the scanned text.
         self.counts["shieldErrors"] += 1
+        if isinstance(error, ShieldQuotaExhausted) or getattr(error, "status_code", None) == 429:
+            self.counts["shieldQuotaHits"] += 1
+        elif isinstance(error, ShieldAuthError) or getattr(error, "status_code", None) == 403:
+            self.counts["shieldAuthErrors"] += 1
         self.last_error = f"{type(error).__name__}: {error}"[:200]
 
     def _event(self, kind: str, agent: str, tool: str, **extra) -> dict:
@@ -432,6 +452,30 @@ class Shield:
                         "chunksScanned": chunks_scanned,
                         "budget": budget_state,
                     }
+        except ShieldQuotaExhausted as exc:
+            self.failed(exc)
+            self.mark("unscanned")
+            return {
+                "allowed": False,
+                "fallbackStage": 1,
+                "statusCode": 429,
+                "reason": f"shield-quota-exhausted: {exc}",
+                "recordsBilled": total_records,
+                "chunksScanned": chunks_scanned,
+                "budget": budget_state,
+            }
+        except ShieldAuthError as exc:
+            self.failed(exc)
+            self.mark("unscanned")
+            return {
+                "allowed": False,
+                "fallbackStage": 1,
+                "statusCode": 503,
+                "reason": f"shield-auth-error-fail-closed: {exc}",
+                "recordsBilled": total_records,
+                "chunksScanned": chunks_scanned,
+                "budget": budget_state,
+            }
         except Exception as exc:
             self.failed(exc)
             self.mark("unscanned")
@@ -456,6 +500,14 @@ class ShieldBudgetExhausted(Exception):
     """Raised when Content Safety F0 monthly or reserved sub-budget would be exceeded."""
 
 
+class ShieldQuotaExhausted(ShieldBudgetExhausted):
+    """Raised when Content Safety returns HTTP 429 or local F0 daily pacing quota is exhausted."""
+
+
+class ShieldAuthError(Exception):
+    """Raised when Content Safety returns HTTP 403 (authentication/RBAC failure; never transitions to S0)."""
+
+
 class ShieldRefused(ValueError):
     """Raised when Prompt Shields enforce mode blocks a payload or fails closed."""
 
@@ -468,35 +520,62 @@ class F0MonthlyBudget:
         *,
         monthly_limit: int = 5000,
         secops_reserved: int = 1500,
+        daily_limit: int | None = None,
         store: object | None = None,
         month: str | None = None,
+        day: str | None = None,
         retries: int = 5,
     ) -> None:
         if monthly_limit <= 0 or secops_reserved < 0 or secops_reserved >= monthly_limit:
             raise ValueError("Invalid F0MonthlyBudget bounds")
+        if daily_limit is not None and (isinstance(daily_limit, bool) or not isinstance(daily_limit, int) or daily_limit <= 0):
+            raise ValueError("daily_limit must be a positive integer or None")
         self.monthly_limit = int(monthly_limit)
         self.secops_reserved = int(secops_reserved)
+        self.daily_limit = int(daily_limit) if daily_limit is not None else None
         self.workbench_cap = self.monthly_limit - self.secops_reserved
         self.store = store
-        self.partition = month or datetime.now(UTC).strftime("%Y-%m")
+        now_utc = datetime.now(UTC)
+        self.partition = month or now_utc.strftime("%Y-%m")
+        self.day = day or now_utc.strftime("%Y-%m-%d")
         self._retries = max(1, int(retries))
         self._lock = threading.Lock()
         self.used_by_consumer: dict[str, int] = {"workbench": 0, "secops-triage": 0}
+        self.daily_used_by_consumer: dict[str, int] = {"workbench": 0, "secops-triage": 0}
 
     @property
     def total_used(self) -> int:
         return sum(self.used_by_consumer.values())
 
-    def _result(self, total_used: int, workbench_used: int) -> dict[str, int]:
-        return {
+    @property
+    def daily_used(self) -> int:
+        return sum(self.daily_used_by_consumer.values())
+
+    def status(self) -> dict[str, int]:
+        return self._result(self.total_used, self.used_by_consumer["workbench"], self.daily_used)
+
+    def _result(self, total_used: int, workbench_used: int, daily_used: int = 0) -> dict[str, int]:
+        out = {
             "totalUsed": total_used,
             "workbenchUsed": workbench_used,
             "workbenchRemaining": max(0, self.workbench_cap - workbench_used),
             "secopsReserved": self.secops_reserved,
             "monthlyRemaining": max(0, self.monthly_limit - total_used),
         }
+        if self.daily_limit is not None:
+            out["dailyLimit"] = self.daily_limit
+            out["dailyUsed"] = daily_used
+            out["dailyRemaining"] = max(0, self.daily_limit - daily_used)
+        return out
 
-    def _check_caps(self, consumer: str, count: int, total_used: int, consumer_used: int) -> None:
+    def _check_caps(
+        self,
+        consumer: str,
+        count: int,
+        total_used: int,
+        consumer_used: int,
+        daily_used: int = 0,
+    ) -> None:
         if total_used + count > self.monthly_limit:
             raise ShieldBudgetExhausted(
                 f"F0 monthly limit exceeded ({total_used + count} > {self.monthly_limit})"
@@ -506,27 +585,39 @@ class F0MonthlyBudget:
                 f"Workbench F0 sub-budget exhausted ({consumer_used + count} > {self.workbench_cap}); "
                 f"{self.secops_reserved} reserved for secops-triage"
             )
+        if self.daily_limit is not None and daily_used + count > self.daily_limit:
+            raise ShieldQuotaExhausted(
+                f"F0 daily pacing limit exceeded ({daily_used + count} > {self.daily_limit})"
+            )
 
     def _consume_counter_store(self, consumer: str, other: str, count: int) -> dict[str, int]:
         consumer_key = f"f0-{consumer}"
         other_key = f"f0-{other}"
         total_key = "f0-total"
+        daily_key = f"f0-daily-{self.day}"
+        keys = [consumer_key, other_key, total_key]
+        if self.daily_limit is not None:
+            keys.append(daily_key)
         for _ in range(self._retries):
             try:
-                cur = self.store.read(self.partition, [consumer_key, other_key, total_key])  # type: ignore[union-attr]
+                cur = self.store.read(self.partition, keys)  # type: ignore[union-attr]
             except Exception as exc:
                 raise ShieldBudgetExhausted(f"F0 budget store unreadable: {type(exc).__name__}") from exc
-            consumer_used = int(round(cur[consumer_key][0]))
-            other_used = int(round(cur[other_key][0]))
-            total_used = int(round(cur[total_key][0]))
+            consumer_used = round(cur[consumer_key][0])
+            other_used = round(cur[other_key][0])
+            total_used = round(cur[total_key][0])
+            daily_used = round(cur[daily_key][0]) if self.daily_limit is not None else 0
             effective_total = max(total_used, consumer_used + other_used)
-            self._check_caps(consumer, count, effective_total, consumer_used)
+            self._check_caps(consumer, count, effective_total, consumer_used, daily_used)
             new_consumer = consumer_used + count
             new_total = effective_total + count
+            new_daily = daily_used + count
             rows = {
                 consumer_key: (float(new_consumer), cur[consumer_key][1]),
                 total_key: (float(new_total), cur[total_key][1]),
             }
+            if self.daily_limit is not None:
+                rows[daily_key] = (float(new_daily), cur[daily_key][1])
             try:
                 self.store.write(self.partition, rows)  # type: ignore[union-attr]
             except Conflict:
@@ -535,19 +626,26 @@ class F0MonthlyBudget:
                 raise ShieldBudgetExhausted(f"F0 budget store unwritable: {type(exc).__name__}") from exc
             self.used_by_consumer[consumer] = new_consumer
             self.used_by_consumer[other] = other_used
+            if self.daily_limit is not None:
+                self.daily_used_by_consumer[consumer] += count
             wb_used = new_consumer if consumer == "workbench" else other_used
-            return self._result(new_total, wb_used)
+            return self._result(new_total, wb_used, new_daily)
         raise ShieldBudgetExhausted(f"F0 budget store busy after {self._retries} tries")
 
     def _consume_entity_store(self, consumer: str, other: str, count: int) -> dict[str, int]:
         consumer_key = f"f0-{consumer}"
         other_key = f"f0-{other}"
         total_key = "f0-total"
+        daily_key = f"f0-daily-{self.day}"
         for _ in range(self._retries):
             try:
                 c_ent, c_etag = self.store.get(self.partition, consumer_key)  # type: ignore[union-attr]
                 o_ent, _ = self.store.get(self.partition, other_key)  # type: ignore[union-attr]
                 t_ent, t_etag = self.store.get(self.partition, total_key)  # type: ignore[union-attr]
+                if self.daily_limit is not None:
+                    d_ent, d_etag = self.store.get(self.partition, daily_key)  # type: ignore[union-attr]
+                else:
+                    d_ent, d_etag = None, None
             except Exception as exc:
                 raise ShieldBudgetExhausted(f"F0 budget store unreadable: {type(exc).__name__}") from exc
 
@@ -555,19 +653,23 @@ class F0MonthlyBudget:
                 if not ent:
                     return 0
                 raw = ent.get("records", ent.get("usd", 0))
-                return int(round(float(raw)))
+                return round(float(raw))
 
             consumer_used = _val(c_ent)
             other_used = _val(o_ent)
             total_used = _val(t_ent)
+            daily_used = _val(d_ent) if self.daily_limit is not None else 0
             effective_total = max(total_used, consumer_used + other_used)
-            self._check_caps(consumer, count, effective_total, consumer_used)
+            self._check_caps(consumer, count, effective_total, consumer_used, daily_used)
             new_consumer = consumer_used + count
             new_total = effective_total + count
+            new_daily = daily_used + count
             ops = [
                 ("create" if c_etag is None else "update", consumer_key, {"records": new_consumer}, c_etag),
                 ("create" if t_etag is None else "update", total_key, {"records": new_total}, t_etag),
             ]
+            if self.daily_limit is not None:
+                ops.append(("create" if d_etag is None else "update", daily_key, {"records": new_daily}, d_etag))
             try:
                 self.store.batch(self.partition, ops)  # type: ignore[union-attr]
             except Conflict:
@@ -576,8 +678,10 @@ class F0MonthlyBudget:
                 raise ShieldBudgetExhausted(f"F0 budget store unwritable: {type(exc).__name__}") from exc
             self.used_by_consumer[consumer] = new_consumer
             self.used_by_consumer[other] = other_used
+            if self.daily_limit is not None:
+                self.daily_used_by_consumer[consumer] += count
             wb_used = new_consumer if consumer == "workbench" else other_used
-            return self._result(new_total, wb_used)
+            return self._result(new_total, wb_used, new_daily)
         raise ShieldBudgetExhausted(f"F0 budget store busy after {self._retries} tries")
 
     def consume(self, consumer: str, record_count: int) -> dict[str, int]:
@@ -594,9 +698,10 @@ class F0MonthlyBudget:
                 return self._consume_entity_store(consumer, other, count)
             raise ShieldBudgetExhausted("F0 budget store does not implement CounterStore or EntityStore")
         with self._lock:
-            self._check_caps(consumer, count, self.total_used, self.used_by_consumer[consumer])
+            self._check_caps(consumer, count, self.total_used, self.used_by_consumer[consumer], self.daily_used)
             self.used_by_consumer[consumer] += count
-            return self._result(self.total_used, self.used_by_consumer["workbench"])
+            self.daily_used_by_consumer[consumer] += count
+            return self._result(self.total_used, self.used_by_consumer["workbench"], self.daily_used)
 
 
 def chunk_for_shield(text: str, *, max_chunk_chars: int = 4000, overlap_chars: int = 0) -> list[str]:
@@ -665,7 +770,7 @@ async def rescan_specialist_payload_async(
             await sleep_fn(min_interval_s)
         try:
             flagged = bool(await scan_fn(piece))
-        except ShieldRefused:
+        except (ShieldRefused, ShieldQuotaExhausted, ShieldAuthError):
             raise
         except Exception as exc:
             raise ShieldRefused(f"shield-error-fail-closed: {type(exc).__name__}") from exc

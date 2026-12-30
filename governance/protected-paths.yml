@@ -19,6 +19,7 @@ protected:
   - GEMINI.md
   - CODEOWNERS
   - LICENSE
+  - docs/identities.md
   - scripts/check-no-ids.sh
   - scripts/check_*.py
   - scripts/public-ids.txt

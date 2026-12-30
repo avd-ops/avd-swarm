@@ -14,19 +14,24 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Iterable
+from typing import Any
 
 import yaml
 
 _SCRIPTS_DIR = Path(__file__).resolve().parents[3] / "scripts"
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
+_MCP_SERVER_DIR = Path(__file__).resolve().parents[3] / "mcp_server"
+if _MCP_SERVER_DIR.is_dir() and str(_MCP_SERVER_DIR) not in sys.path:
+    sys.path.insert(0, str(_MCP_SERVER_DIR))
 
-import claim_check  # noqa: E402
+import claim_check
 import estate_rag_client
-import runbook_endpoint  # noqa: E402
+import runbook_endpoint
+from avd_swarm_mcp import threat_triage as _threat_triage
 
 LOCAL_RAG_TOOLS = ("kql_catalog_run", "concierge_search", "concierge_facts")
 
@@ -52,6 +57,27 @@ CITATION_PATTERN = re.compile(
 
 class RagToolError(ValueError):
     """Raised when a local RAG tool call fails validation before reaching Azure or the Concierge."""
+
+
+def sanitize_raw_capture_payload(payload: Any) -> tuple[Any, list[str]]:
+    """Firewall blocking raw guest OS event logs (4688/4104/4663), Ghost Trap contents, and raw external feeds."""
+    return _threat_triage.sanitize_untrusted_payload(payload, reject_raw=False)
+
+
+def sanitize_raw_capture_output(raw_text: str) -> tuple[str, list[str]]:
+    """Strips raw guest OS logs, Ghost Trap contents, and unredacted feed bodies from serialized tool outputs."""
+    if not isinstance(raw_text, str) or not raw_text:
+        return ("" if raw_text is None else str(raw_text)), []
+    try:
+        parsed = json.loads(raw_text)
+    except ValueError:
+        return _threat_triage.strip_raw_capture_text(raw_text)
+    cleaned, reasons = _threat_triage.sanitize_untrusted_payload(parsed, reject_raw=False)
+    if not reasons:
+        return raw_text, []
+    if cleaned is None:
+        return json.dumps({"withheld": True, "reasons": reasons}), reasons
+    return json.dumps(cleaned), reasons
 
 
 def load_agent_kql_allowlist(root: Path, agent: str = "hosts") -> list[str]:
@@ -379,10 +405,11 @@ class RagRuntime:
 
     def record_mcp_output(self, tool_name: str, call_id: str, scanned_text: str) -> None:
         """Records a scanned MCP tool output for section 4a deterministic claim checking."""
+        safe_text, _ = sanitize_raw_capture_output(scanned_text)
         try:
-            parsed = json.loads(scanned_text)
+            parsed = json.loads(safe_text)
         except Exception:
-            parsed = scanned_text
+            parsed = safe_text
         self.tool_outputs[tool_name] = parsed
         if call_id:
             self.tool_outputs[call_id] = parsed
@@ -448,7 +475,10 @@ class RagRuntime:
                     raise RagToolError("LOG_WORKSPACE_ID or RUNBOOK_IDENTITY_APP_ID is not configured for kql_catalog_run")
                 raw = await self.query_logs(kql)
                 rows = runbook_endpoint.rows_from_log_analytics(raw)
-                payload_obj = {"queryId": query_id, "rowCount": len(rows), "rows": rows}
+                safe_rows, _ = sanitize_raw_capture_payload(rows)
+                if not isinstance(safe_rows, list):
+                    safe_rows = []
+                payload_obj = {"queryId": query_id, "rowCount": len(safe_rows), "rows": safe_rows}
                 raw_text = json.dumps(payload_obj)
                 scanned = await self._scan(raw_text, name)
                 if not self._was_withheld(raw_text, scanned) or query_id in scanned:
@@ -461,10 +491,15 @@ class RagRuntime:
                 if self.concierge_search is None:
                     raise RagToolError("Concierge search is not configured (set CONCIERGE_URL or CONCIERGE_BRAIN_ROOT)")
                 payload = await self.concierge_search(question, top)
-                raw_text = json.dumps(payload)
+                safe_payload, _ = sanitize_raw_capture_payload(payload)
+                if not isinstance(safe_payload, dict):
+                    safe_payload = {"hits": []}
+                raw_text = json.dumps(safe_payload)
                 scanned = await self._scan(raw_text, name)
                 withheld = self._was_withheld(raw_text, scanned)
-                for hit in payload.get("hits") or []:
+                for hit in safe_payload.get("hits") or []:
+                    if not isinstance(hit, dict):
+                        continue
                     ref = hit.get("ref")
                     if isinstance(ref, str) and ref and (not withheld or ref in scanned):
                         self.observed_refs.add(ref)
@@ -480,11 +515,14 @@ class RagRuntime:
                 if self.concierge_facts is None:
                     raise RagToolError("Concierge facts store is not configured (set CONCIERGE_URL or CONCIERGE_FACTS_SNAPSHOT)")
                 payload = await self.concierge_facts(fact_ids)
-                raw_text = json.dumps(payload)
+                safe_payload, _ = sanitize_raw_capture_payload(payload)
+                if not isinstance(safe_payload, dict):
+                    safe_payload = {"facts": {}}
+                raw_text = json.dumps(safe_payload)
                 scanned = await self._scan(raw_text, name)
                 withheld = self._was_withheld(raw_text, scanned)
-                gen_utc = payload.get("generatedUtc")
-                for fid, fval in (payload.get("facts") or {}).items():
+                gen_utc = safe_payload.get("generatedUtc")
+                for fid, fval in (safe_payload.get("facts") or {}).items():
                     if not withheld or fid in scanned:
                         self.observed_refs.add(fid)
                         self.tool_outputs[fid] = {"id": fid, "value": fval, "generatedUtc": gen_utc}
@@ -502,11 +540,12 @@ class RagRuntime:
                     }
                 else:
                     result = self.estate_rag_client.call(op, args)
-                raw_text = json.dumps(result)
+                safe_result, _ = sanitize_raw_capture_payload(result)
+                raw_text = json.dumps(safe_result)
                 scanned = await self._scan(raw_text, name)
                 if not self._was_withheld(raw_text, scanned):
                     self.observed_refs.add(name)
-                    self.tool_outputs[name] = result
+                    self.tool_outputs[name] = safe_result
                 return scanned, False
 
             raise RagToolError(f"Unknown local RAG tool: {name}")

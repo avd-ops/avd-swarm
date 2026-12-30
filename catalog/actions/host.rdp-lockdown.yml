@@ -1,0 +1,41 @@
+# Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
+id: host.rdp-lockdown
+kind: host-pool
+standing: guarded
+title: Apply allowlisted emergency RDP lockdown properties on an AVD host pool
+defaultWhyKind: fix
+complianceEffect: improves AVD-T06, AVD-T08
+threatIds:
+  - AVD-T06
+  - AVD-T08
+armAction:
+  script: catalog/actions/scripts/Set-AvdRdpLockdown.ps1
+  sha256: d1795a0ec8599c74b5f20371f17fa6219f109bc4a4955d3b4cf9c6b333039fd4
+  identity: approve-p1-rdp-lockdown
+  environment: approve-p1
+  resourceType: Microsoft.DesktopVirtualization/hostPools
+  allowedPatchKeys:
+    - customRdpProperty
+  requireIfMatchEtag: true
+  postWriteDiffRevert: true
+  maxPoolsPerRun: 3
+  snapshotField: customRdpProperty
+preconditions:
+  serviceHealthClear: AVD
+  ifMatchEtagPresent: true
+  maxPoolsPerRun: 3
+  allowlistedCustomRdpKeysOnly: true
+  priorCustomRdpPropertyScalarSnapshot: true
+limits:
+  perHour: 3
+  perHostPerDay: 3
+  circuitBreakerFailures24h: 3
+verify:
+  positiveEvidenceRequired: true
+  fields:
+    - hostPool.customRdpProperty == expectedLockdownString
+    - hostPool.unexpectedFieldDiffCount == 0
+rollback:
+  restoreStateFound: true
+  fields:
+    - hostPool.customRdpProperty

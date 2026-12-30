@@ -13,10 +13,9 @@ sys.path.insert(0, str(ROOT / "gateway"))
 sys.path.insert(0, str(ROOT / "runner"))
 sys.path.insert(0, str(ROOT / "spikes" / "s1a" / "agent_api"))
 
-from avd_gateway.shield import Shield  # noqa: E402
-import rag_tools  # noqa: E402
-import specialists  # noqa: E402
-
+import rag_tools
+import specialists
+from avd_gateway.shield import Shield
 
 OFFERED_MCP_CATALOG = [
     {"name": "virtualdesktop_hostpool_list", "description": "List AVD host pools"},
@@ -39,7 +38,10 @@ OFFERED_MCP_CATALOG = [
 class CoordinatorHandoffTests(unittest.TestCase):
     def test_handoff_tools_cover_all_three_specialists(self):
         names = [t["name"] for t in specialists.HANDOFF_TOOLS]
-        self.assertEqual(names, ["handoff_to_hosts", "handoff_to_cost", "handoff_to_intune"])
+        self.assertEqual(
+            names,
+            ["handoff_to_hosts", "handoff_to_cost", "handoff_to_intune", "handoff_to_readiness", "handoff_to_users"],
+        )
         for tool in specialists.HANDOFF_TOOLS:
             self.assertIn(tool["name"], specialists.COORDINATOR_SYSTEM)
             self.assertEqual(tool["input_schema"]["additionalProperties"], False)
@@ -56,6 +58,14 @@ class CoordinatorHandoffTests(unittest.TestCase):
         self.assertEqual(
             specialists.resolve_handoff([{"type": "tool_use", "name": "handoff_to_intune", "id": "3", "input": {}}]),
             "intune",
+        )
+        self.assertEqual(
+            specialists.resolve_handoff([{"type": "tool_use", "name": "handoff_to_readiness", "id": "4", "input": {}}]),
+            "readiness",
+        )
+        self.assertEqual(
+            specialists.resolve_handoff([{"type": "tool_use", "name": "handoff_to_users", "id": "5", "input": {}}]),
+            "users",
         )
         self.assertIsNone(
             specialists.resolve_handoff([{"type": "text", "text": "That question is outside AVD desktop operations."}])

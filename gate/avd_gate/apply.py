@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import re
 import unicodedata
 from collections.abc import Callable
@@ -38,10 +39,12 @@ from .cosign import verify_cosignature
 from .evidence import (
     CLOUD_ENVIRONMENTS,  # noqa: F401
     CLOUDS,  # noqa: F401
+    audit_record_refusals,
     cloud_refusals,
     data_loss_guard_refusals,
     executor_evidence_refusals,  # noqa: F401
     external_executor_refusals,
+    find_forbidden_secret_paths,
     resolve_cloud_environment,  # noqa: F401
 )
 from .evidence import refusals as evidence_refusals
@@ -51,17 +54,18 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 WHY_KINDS = ("build", "configure", "expand", "contract", "fix", "recover", "retire")
 KILL_SWITCH_REFUSE_ACTIONS = ("halt-actions", "halt-agents", "halt-all")
 HOST_ACTIONS = ("host.drain", "host.restart-agent", "host.recycle-empty", "host.reregister", "host.stop", "host.resume")
+HOST_POOL_ACTIONS = ("host.rdp-lockdown", "host.rotate-and-drain")
 VALID_HOST_PLACEMENTS = ("azure", "azure-local", "avd-hybrid", "mixed")
 READ_ONLY_ACTIONS = frozenset({"host.arc-diagnostics"})
 ARC_COMPATIBLE_HOOK_ACTIONS = frozenset({"host.restart-agent", "host.arc-diagnostics"})
 PLACEMENT_ALLOWED_ACTIONS: dict[str, frozenset[str]] = {
-    "azure": frozenset(HOST_ACTIONS) | READ_ONLY_ACTIONS,
+    "azure": frozenset(HOST_ACTIONS) | frozenset(HOST_POOL_ACTIONS) | READ_ONLY_ACTIONS,
     "azure-local": frozenset({"host.drain", "host.restart-agent"}) | READ_ONLY_ACTIONS,
     "avd-hybrid": frozenset({"host.drain", "host.restart-agent"}) | READ_ONLY_ACTIONS,
     "mixed": READ_ONLY_ACTIONS,
 }
 _PLACEMENT_BLOCK_CONTEXT: dict[str, str] = {
-    "azure": "only allowlisted Azure AVD host and read-only actions are permitted (default-deny)",
+    "azure": "only allowlisted Azure AVD host, host-pool, and read-only actions are permitted (default-deny)",
     "azure-local": (
         "blocks Azure IaaS VM additions, Azure Files profile migration (ADR 0023), "
         "lifecycle power/recycle/reregister, Autoscale, Start VM on Connect, and Session Host Configuration"
@@ -75,7 +79,30 @@ _PLACEMENT_BLOCK_CONTEXT: dict[str, str] = {
         "(read-only actions only)"
     ),
 }
-FORBIDDEN_PLAN_SECRET_KEYS = ("registrationToken", "token", "secret", "password", "keyVaultSecretValue")
+FORBIDDEN_PLAN_SECRET_KEYS = (
+    "registrationToken",
+    "registrationInfo.token",
+    "token",
+    "secret",
+    "password",
+    "keyVaultSecretValue",
+)
+P1_ALLOWED_CUSTOM_RDP_KEYS = frozenset(
+    {
+        "drivestoredirect",
+        "redirectclipboard",
+        "redirectprinters",
+        "redirectcomports",
+        "redirectsmartcards",
+        "enablecredsspsupport",
+        "authentication level",
+        "audiocapturemode",
+        "camerastoredirect",
+        "usbdevicestoredirect",
+        "redirectwebauthn",
+    }
+)
+_P1_VALUE_RE = re.compile(r"^(i|s):[A-Za-z0-9._:,*-]*\Z")
 _BATCH_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
 
 
@@ -256,10 +283,10 @@ def catalog_action_refusals(
     out: list[str] = []
     st = state if isinstance(state, dict) else {}
 
-    # 1. Secrets never enter the plan (host.reregister and all catalog actions)
-    for key in FORBIDDEN_PLAN_SECRET_KEYS:
-        if key in plan or key in st:
-            out.append(f"5a: secretsInActionOnly: plan or state must never carry secret field {key!r}")
+    # 1. Secrets never enter the plan or state at any nesting depth (registrationInfo.token, etc.)
+    for src_label, src_obj in (("plan", plan), ("state", st)):
+        for secret_path in find_forbidden_secret_paths(src_obj, prefix=src_label):
+            out.append(f"5a: secretsInActionOnly: {src_label} or state must never carry secret field {secret_path!r}")
 
     # 2. Rate limits and 24-hour circuit breaker from the action manifest
     limits = manifest.get("limits") if isinstance(manifest.get("limits"), dict) else {}
@@ -343,6 +370,41 @@ def catalog_action_refusals(
                 out.append(
                     f"5a: runner approveIdentity {runner_env.get('approveIdentity')!r} does not match dedicated {dedicated_id!r}"
                 )
+
+    if "armAction" in manifest:
+        cat_arm = manifest.get("armAction")
+        if not isinstance(cat_arm, dict):
+            out.append(f"5a: action {action} has invalid armAction manifest")
+        else:
+            script_rel = str(cat_arm.get("script") or "")
+            pinned_sha = str(cat_arm.get("sha256") or "")
+            dedicated_id = str(cat_arm.get("identity") or "")
+            dedicated_env = str(cat_arm.get("environment") or "")
+            out.extend(verify_pinned_script_lf_sha256(base_root, script_rel, pinned_sha))
+            if isinstance(runner_env, dict):
+                if (
+                    "approveIdentity" in runner_env
+                    and runner_env.get("approveIdentity")
+                    and runner_env.get("approveIdentity") != dedicated_id
+                ):
+                    out.append(
+                        f"5a: runner approveIdentity {runner_env.get('approveIdentity')!r} does not match dedicated {dedicated_id!r}"
+                    )
+                if (
+                    "approveEnvironment" in runner_env
+                    and runner_env.get("approveEnvironment")
+                    and runner_env.get("approveEnvironment") != dedicated_env
+                ):
+                    out.append(
+                        f"5a: runner approveEnvironment {runner_env.get('approveEnvironment')!r} does not match {dedicated_env!r}"
+                    )
+
+    if action == "host.rdp-lockdown":
+        out.extend(p1_rdp_lockdown_refusals(plan, st, runner_env=runner_env, manifest=manifest))
+    elif action == "host.rotate-and-drain":
+        out.extend(p2_rotate_and_drain_refusals(plan, st, runner_env=runner_env, manifest=manifest))
+    elif action == "intune.hardening-revert" or manifest.get("kind") == "intune":
+        out.extend(p3_intune_refusals(plan, st, runner_env=runner_env, manifest=manifest))
 
     # 4. Compliance gate (governance.md section 2.5)
     compliance_policy = load_compliance_policy(base_root)
@@ -444,6 +506,347 @@ def host_precondition_refusals(action: str, state: object, plan_id: str = "") ->
     return out
 
 
+def _flatten_object(node: object, prefix: str = "") -> dict[str, str]:
+    out: dict[str, str] = {}
+    if isinstance(node, dict):
+        if not node and prefix:
+            out[prefix] = "{}"
+        for k, v in node.items():
+            key_str = f"{prefix}.{k}" if prefix else str(k)
+            out.update(_flatten_object(v, key_str))
+        return out
+    if isinstance(node, list):
+        out[prefix] = json.dumps(node, sort_keys=True, separators=(",", ":"))
+        return out
+    out[prefix] = json.dumps(node, sort_keys=True, separators=(",", ":"))
+    return out
+
+
+def detect_unexpected_hostpool_diff(before_obj: object, after_obj: object) -> list[str]:
+    """Compares full host-pool ARM objects before and after P1 write, returning any unexpected changed fields."""
+    if not isinstance(before_obj, dict) or not isinstance(after_obj, dict):
+        return ["<unreadable-hostpool-object>"]
+    ignored = frozenset(
+        {
+            "properties.customrdpproperty",
+            "etag",
+            "systemdata.lastmodifiedat",
+            "systemdata.lastmodifiedby",
+            "systemdata.lastmodifiedbytype",
+        }
+    )
+    before_flat = _flatten_object(before_obj)
+    after_flat = _flatten_object(after_obj)
+    diffs: list[str] = []
+    for path in sorted(set(before_flat) | set(after_flat)):
+        if path.lower() in ignored:
+            continue
+        if path not in before_flat or path not in after_flat or before_flat[path] != after_flat[path]:
+            diffs.append(path)
+    return diffs
+
+
+def p1_rdp_lockdown_refusals(
+    plan: object,
+    state: object = None,
+    *,
+    runner_env: dict | None = None,
+    manifest: dict | None = None,
+) -> list[str]:
+    """Gate checks for P1 Emergency RDP Lockdown (`host.rdp-lockdown`, AVD-T06 / AVD-T08)."""
+    if not isinstance(plan, dict):
+        return ["P1: plan must be a mapping"]
+    st = state if isinstance(state, dict) else {}
+    out: list[str] = []
+
+    if isinstance(runner_env, dict):
+        if runner_env.get("approveIdentity") and runner_env.get("approveIdentity") != "approve-p1-rdp-lockdown":
+            out.append("P1: approveIdentity must be 'approve-p1-rdp-lockdown'")
+        if runner_env.get("approveEnvironment") and runner_env.get("approveEnvironment") != "approve-p1":
+            out.append("P1: approveEnvironment must be 'approve-p1'")
+
+    # Allowlisted customRdpProperty patch keys only
+    patch = plan.get("customRdpPropertyPatch")
+    if patch is None:
+        patch = plan.get("patch")
+    if not isinstance(patch, dict) or not patch:
+        out.append("P1: plan requires non-empty allowlisted customRdpPropertyPatch mapping")
+    else:
+        for k, v in patch.items():
+            ks = str(k)
+            if ks not in P1_ALLOWED_CUSTOM_RDP_KEYS:
+                out.append(f"P1: non-allowlisted host-pool or customRdpProperty key {ks!r} is refused")
+                continue
+            vs = str(v) if v is not None else ""
+            if any(ch in vs for ch in ("\r", "\n", "\x00", ";")) or not _P1_VALUE_RE.fullmatch(vs):
+                out.append(f"P1: customRdpProperty value for {ks!r} is invalid or contains delimiter/control chars")
+
+    extra_patch_fields = plan.get("patchProperties")
+    if isinstance(extra_patch_fields, dict) and set(extra_patch_fields) - {"customRdpProperty"}:
+        out.append("P1: patchProperties may target customRdpProperty only")
+
+    # ARM ETag (If-Match) concurrency check
+    live_etag = st.get("etag")
+    if not isinstance(live_etag, str) or not live_etag.strip():
+        out.append("P1: live state is missing ARM ETag for If-Match concurrency check")
+    elif "ifMatch" in plan:
+        plan_etag = plan.get("ifMatch")
+        if not isinstance(plan_etag, str) or not hmac.compare_digest(plan_etag.strip(), live_etag.strip()):
+            out.append("P1: plan ifMatch ETag does not match live host pool ETag")
+
+    # maxPoolsPerRun <= 3
+    pools = plan.get("hostPoolNames")
+    pool_count = len(pools) if isinstance(pools, list) and pools else st.get("poolsInPlan", plan.get("poolsInPlan", 1))
+    if isinstance(pool_count, bool) or not isinstance(pool_count, int) or not (1 <= pool_count <= 3):
+        out.append("P1: maxPoolsPerRun must be between 1 and 3")
+
+    # Optional revertAfterHours TTL
+    if "revertAfterHours" in plan and plan.get("revertAfterHours") is not None:
+        ttl = plan.get("revertAfterHours")
+        if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or not (0 < float(ttl) <= 72):
+            out.append("P1: revertAfterHours must be in (0, 72]")
+
+    # Snapshot stores prior customRdpProperty scalar string ONLY
+    snap = plan.get("rollbackSnapshot") or st.get("rollbackSnapshot")
+    if snap is not None:
+        if not isinstance(snap, dict):
+            out.append("P1: rollbackSnapshot must be a mapping containing only prior customRdpProperty scalar string")
+        else:
+            bad_snap_keys = set(snap) - {"customRdpProperty", "schema", "planId", "revertAfterHours"}
+            if bad_snap_keys:
+                out.append(f"P1: rollbackSnapshot contains disallowed keys: {', '.join(sorted(bad_snap_keys))}")
+            if "customRdpProperty" not in snap or not isinstance(snap.get("customRdpProperty"), str):
+                out.append("P1: rollbackSnapshot.customRdpProperty must be a scalar string")
+
+    if st.get("serviceHealthClear") is not True:
+        out.append("P1: serviceHealthClear must be true")
+
+    return out
+
+
+def compute_cohort_drain_limit(
+    healthy_active_hosts: int,
+    max_drained_fraction: float,
+    *,
+    allow_single_host_override: bool = False,
+    min_available_hosts: int = 1,
+) -> dict[str, Any]:
+    """Computes bounded P2 cohort drain limit (`floor(healthyActiveHosts * maxDrainedFraction)`)."""
+    if isinstance(healthy_active_hosts, bool) or not isinstance(healthy_active_hosts, int) or healthy_active_hosts < 0:
+        raise ValueError("healthy_active_hosts must be a non-negative integer")
+    if isinstance(max_drained_fraction, bool) or not isinstance(max_drained_fraction, (int, float)) or not (0 < float(max_drained_fraction) <= 0.25):
+        raise ValueError("max_drained_fraction must be in (0, 0.25]")
+    if isinstance(min_available_hosts, bool) or not isinstance(min_available_hosts, int) or min_available_hosts < 1:
+        raise ValueError("min_available_hosts must be an integer >= 1")
+
+    max_drain = math.floor(healthy_active_hosts * float(max_drained_fraction))
+    if max_drain < 1:
+        if allow_single_host_override and healthy_active_hosts >= 1 and (healthy_active_hosts - 1) >= min_available_hosts:
+            return {
+                "status": "ok",
+                "healthyActiveHosts": healthy_active_hosts,
+                "maxDrainedFraction": float(max_drained_fraction),
+                "maxDrainCount": 1,
+                "allowedDrainCount": 1,
+                "minAvailableHosts": min_available_hosts,
+                "singleHostOverrideUsed": True,
+            }
+        return {
+            "status": "insufficient_capacity",
+            "healthyActiveHosts": healthy_active_hosts,
+            "maxDrainedFraction": float(max_drained_fraction),
+            "maxDrainCount": 0,
+            "allowedDrainCount": 0,
+            "minAvailableHosts": min_available_hosts,
+            "singleHostOverrideUsed": False,
+        }
+
+    allowed = min(max_drain, max(0, healthy_active_hosts - min_available_hosts))
+    if allowed < 1:
+        return {
+            "status": "insufficient_capacity",
+            "healthyActiveHosts": healthy_active_hosts,
+            "maxDrainedFraction": float(max_drained_fraction),
+            "maxDrainCount": max_drain,
+            "allowedDrainCount": 0,
+            "minAvailableHosts": min_available_hosts,
+            "singleHostOverrideUsed": False,
+        }
+    return {
+        "status": "ok",
+        "healthyActiveHosts": healthy_active_hosts,
+        "maxDrainedFraction": float(max_drained_fraction),
+        "maxDrainCount": max_drain,
+        "allowedDrainCount": allowed,
+        "minAvailableHosts": min_available_hosts,
+        "singleHostOverrideUsed": False,
+    }
+
+
+def p2_rotate_and_drain_refusals(
+    plan: object,
+    state: object = None,
+    *,
+    runner_env: dict | None = None,
+    manifest: dict | None = None,
+) -> list[str]:
+    """Gate checks for P2 Reg-Token Rotate & Cohort Drain (`host.rotate-and-drain`, AVD-T04 / AVD-T05 / AVD-T09)."""
+    if not isinstance(plan, dict):
+        return ["P2: plan must be a mapping"]
+    st = state if isinstance(state, dict) else {}
+    out: list[str] = []
+
+    if isinstance(runner_env, dict):
+        if runner_env.get("approveIdentity") and runner_env.get("approveIdentity") != "approve-p2-host-rotate-drain":
+            out.append("P2: approveIdentity must be 'approve-p2-host-rotate-drain'")
+        if runner_env.get("approveEnvironment") and runner_env.get("approveEnvironment") != "approve-p2":
+            out.append("P2: approveEnvironment must be 'approve-p2'")
+
+    # Strict secret invariant across plan, state, and any embedded snapshot or audit record
+    for label, obj in (("plan", plan), ("state", st)):
+        out.extend(audit_record_refusals(obj, label=f"P2:{label}"))
+
+    # Capacity math
+    frac = st.get("maxDrainedFraction", plan.get("maxDrainedFraction", 0.25))
+    healthy_active = st.get("healthyActiveHosts", plan.get("healthyActiveHosts"))
+    min_avail = st.get("minAvailableHosts", plan.get("minAvailableHosts", 1))
+    override = bool(plan.get("allowSingleHostDrainOverride") is True or st.get("allowSingleHostDrainOverride") is True)
+    if isinstance(frac, bool) or not isinstance(frac, (int, float)) or not (0 < float(frac) <= 0.25):
+        out.append("P2: maxDrainedFraction must be in (0, 0.25]")
+    elif isinstance(healthy_active, bool) or not isinstance(healthy_active, int) or healthy_active < 1:
+        out.append("P2: healthyActiveHosts must be a positive integer")
+    elif isinstance(min_avail, bool) or not isinstance(min_avail, int) or min_avail < 1:
+        out.append("P2: minAvailableHosts must be an integer >= 1")
+    else:
+        cap = compute_cohort_drain_limit(
+            healthy_active,
+            float(frac),
+            allow_single_host_override=override,
+            min_available_hosts=min_avail,
+        )
+        if cap["status"] == "insufficient_capacity":
+            out.append(
+                f"P2: insufficient_capacity: healthyActiveHosts={healthy_active}, "
+                f"maxDrainedFraction={float(frac)}, minAvailableHosts={min_avail}"
+            )
+        else:
+            hosts_in_plan = st.get("hostsInPlan", plan.get("hostsInPlan", 1))
+            if isinstance(hosts_in_plan, int) and not isinstance(hosts_in_plan, bool) and hosts_in_plan > cap["allowedDrainCount"]:
+                out.append(
+                    f"P2: hostsInPlan ({hosts_in_plan}) exceeds allowedDrainCount ({cap['allowedDrainCount']})"
+                )
+
+    # Bounded maxDrainHours TTL + auto-shutdown check
+    max_hours = plan.get("maxDrainHours", st.get("maxDrainHours"))
+    if isinstance(max_hours, bool) or not isinstance(max_hours, int) or not (1 <= max_hours <= 24):
+        out.append("P2: maxDrainHours must be an integer in 1..24")
+    if st.get("autoShutdownChecked") is not True or st.get("autoShutdownConflict") is True:
+        out.append("P2: autoShutdownChecked must be true with zero auto-shutdown conflicts")
+
+    # Explicit dataLossGuard for active FSLogix sessions
+    active_fslogix = st.get("activeFslogixSessions", 0)
+    guard = plan.get("dataLossGuard") if isinstance(plan.get("dataLossGuard"), dict) else {}
+    if isinstance(active_fslogix, bool) or not isinstance(active_fslogix, int) or active_fslogix < 0:
+        out.append("P2: activeFslogixSessions must be a non-negative integer")
+    elif active_fslogix > 0 and not (
+        guard.get("fslogixSessionSafe") is True or guard.get("restorePointVerified") is True
+    ):
+        out.append(
+            f"P2: dataLossGuard blocked drain with {active_fslogix} active FSLogix session(s) without verified protection"
+        )
+
+    # Snapshot shape (expirationTime + rotationStatus only; never token)
+    snap = plan.get("rollbackSnapshot") or st.get("rollbackSnapshot")
+    if snap is not None:
+        if not isinstance(snap, dict):
+            out.append("P2: rollbackSnapshot must be a mapping")
+        else:
+            out.extend(audit_record_refusals(snap, label="P2:rollbackSnapshot"))
+            if not isinstance(snap.get("expirationTime"), str) or not snap.get("expirationTime"):
+                out.append("P2: rollbackSnapshot must record expirationTime")
+            if not isinstance(snap.get("rotationStatus"), str) or not snap.get("rotationStatus"):
+                out.append("P2: rollbackSnapshot must record rotationStatus")
+
+    if st.get("serviceHealthClear") is not True:
+        out.append("P2: serviceHealthClear must be true")
+
+    return out
+
+
+def p3_intune_refusals(
+    plan: object,
+    state: object = None,
+    *,
+    runner_env: dict | None = None,
+    manifest: dict | None = None,
+) -> list[str]:
+    """Fail-closed checks for P3 Intune Hardening / Drift Revert (`intune.hardening-revert`, proposed)."""
+    if not isinstance(plan, dict):
+        return ["P3: plan must be a mapping"]
+    st = state if isinstance(state, dict) else {}
+    out: list[str] = []
+
+    # 1. Proposed freeze until Graph/Intune authorization feasibility proof is verified
+    cat_status = manifest.get("status") if isinstance(manifest, dict) else "proposed"
+    proof = plan.get("graphAuthFeasibilityProof") if isinstance(plan.get("graphAuthFeasibilityProof"), dict) else {}
+    proof_verified = bool(proof.get("verified") is True and st.get("graphAuthFeasibilityProofVerified") is True)
+    if cat_status == "proposed" or not proof_verified:
+        out.append(
+            "P3: intune.hardening-revert is proposed and frozen pending verified Graph/Intune authorization feasibility proof"
+        )
+
+    # 2. AVD-T18 is strictly excluded from P3
+    threats: list[str] = []
+    if isinstance(plan.get("threatId"), str):
+        threats.append(plan["threatId"])
+    if isinstance(plan.get("threatIds"), list):
+        threats.extend(str(t) for t in plan["threatIds"])
+    normalized_threats = {str(t).strip().upper() for t in threats}
+    if "AVD-T18" in normalized_threats:
+        out.append("P3: AVD-T18 is forbidden in P3; map AVD-T18 to local stdlib hygiene check + human pin-hold")
+
+    # 3. Refuse tenant-wide app-only DeviceManagementConfiguration.ReadWrite.All
+    auth_mode = str(plan.get("graphAuthMode") or st.get("graphAuthMode") or "").strip().lower()
+    scopes: list[str] = []
+    for container in (plan, st, proof):
+        for key in ("graphScopes", "appPermissions", "tokenRoles", "roles"):
+            val = container.get(key)
+            if isinstance(val, list):
+                scopes.extend(str(s) for s in val)
+    has_tenant_wide_rw = any(s.strip().lower() == "devicemanagementconfiguration.readwrite.all" for s in scopes)
+    if auth_mode == "app-only" or (has_tenant_wide_rw and auth_mode != "human-delegated"):
+        out.append(
+            "P3: tenant-wide app-only DeviceManagementConfiguration.ReadWrite.All is refused; "
+            "require human-delegated execution or verified constrained authorization model"
+        )
+    elif auth_mode != "human-delegated" and not (proof_verified and proof.get("tenantWideAppOnly") is False):
+        out.append("P3: graphAuthMode must be 'human-delegated' or backed by a verified non-tenant-wide feasibility proof")
+
+    # 4. ADR 0078 Intune assignment-filter verification before write
+    if st.get("assignmentFilterVerified") is not True or not str(
+        plan.get("assignmentFilterId") or st.get("assignmentFilterId") or ""
+    ).strip():
+        out.append("P3: ADR 0078 requires verified Intune assignment filter before write")
+
+    # 5. Mandatory Ring-0 soak >= 24h
+    soak_hours = st.get("ring0SoakHours", plan.get("ring0SoakHours"))
+    if isinstance(soak_hours, bool) or not isinstance(soak_hours, (int, float)) or float(soak_hours) < 24:
+        out.append("P3: mandatory Ring-0 soak >= 24h is required before rollout")
+
+    # 6. Quantitative abort/revert thresholds & prior policy assignment snapshot
+    thresholds = plan.get("abortThresholds") if isinstance(plan.get("abortThresholds"), dict) else {}
+    for req_key in ("maxSignInErrorRatePct", "maxPolicyConflictCount", "maxDeviceCheckinFailurePct"):
+        val = thresholds.get(req_key)
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or float(val) < 0:
+            out.append(f"P3: abortThresholds.{req_key} must be a non-negative number")
+
+    snap = plan.get("priorPolicyAssignmentSnapshot") or st.get("priorPolicyAssignmentSnapshot")
+    if not isinstance(snap, dict) or not str(snap.get("policyId") or "").strip() or not isinstance(snap.get("priorAssignments"), list):
+        out.append("P3: priorPolicyAssignmentSnapshot (policyId + priorAssignments) is required before write")
+
+    return out
+
+
 def canonical_plan_hash(plan: dict, live_state: dict | None = None) -> str:
     """Computes the SHA-256 digest over the security-critical plan fields and resolved target state
     (spec section 5 steps 3 and 7)."""
@@ -466,8 +869,19 @@ def canonical_plan_hash(plan: dict, live_state: dict | None = None) -> str:
     resolved_hp = state.get("hostPlacement") if "hostPlacement" in state else plan.get("hostPlacement")
     if resolved_hp is not None:
         material["hostPlacement"] = resolved_hp
-    if "transport" in plan:
-        material["transport"] = plan["transport"]
+    for key in (
+        "transport",
+        "hostPoolNames",
+        "ifMatch",
+        "customRdpPropertyPatch",
+        "patch",
+        "patchProperties",
+        "revertAfterHours",
+        "maxDrainedFraction",
+        "maxDrainHours",
+    ):
+        if key in plan:
+            material[key] = plan[key]
     encoded = json.dumps(material, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -689,6 +1103,99 @@ def apply_approved_plan(
     # 3. Apply action and require positive post-action verification + no compliance regression (spec section 5a, governance 2.5)
     try:
         effect = apply_action(plan, live_state)
+        secret_errs = audit_record_refusals(effect, label="effect") if isinstance(effect, dict) else []
+        if secret_errs:
+            return {
+                "planId": plan_id,
+                "planHash": approved_hash,
+                "action": action,
+                "passedCount": gate_check["passedCount"],
+                "failedCount": len(secret_errs),
+                "status": "verification-failed",
+                "reasons": secret_errs,
+            }
+
+        # P1 post-write read-back diff check + auto-revert + rollback_failed incident escalation
+        if action == "host.rdp-lockdown" and isinstance(effect, dict):
+            before_hp = effect.get("beforeHostPool") or live_state.get("beforeHostPool")
+            after_hp = effect.get("afterHostPool")
+            if before_hp is not None and after_hp is not None:
+                unexpected_diffs = detect_unexpected_hostpool_diff(before_hp, after_hp)
+                if unexpected_diffs:
+                    revert_ok = bool(effect.get("autoRevertSucceeded") is True)
+                    if not revert_ok:
+                        return {
+                            "planId": plan_id,
+                            "planHash": approved_hash,
+                            "action": action,
+                            "passedCount": gate_check["passedCount"],
+                            "failedCount": 1,
+                            "status": "rollback_failed",
+                            "incidentEscalation": "rollback_failed",
+                            "reasons": [
+                                f"rollback_failed: unexpected host-pool field changes ({', '.join(unexpected_diffs)}) and automatic revert failed"
+                            ],
+                        }
+                    return {
+                        "planId": plan_id,
+                        "planHash": approved_hash,
+                        "action": action,
+                        "passedCount": gate_check["passedCount"],
+                        "failedCount": 1,
+                        "status": "verification-failed",
+                        "reasons": [
+                            f"verify: P1 unexpected host-pool diff detected ({', '.join(unexpected_diffs)}); auto-reverted"
+                        ],
+                    }
+
+        # P2 post-rotation read-back invalidation & partial-failure state machine (rotated token never restored)
+        if action == "host.rotate-and-drain" and isinstance(effect, dict):
+            if effect.get("tokenRestored") is True:
+                return {
+                    "planId": plan_id,
+                    "planHash": approved_hash,
+                    "action": action,
+                    "passedCount": gate_check["passedCount"],
+                    "failedCount": 1,
+                    "status": "verification-failed",
+                    "reasons": ["P2: rotated registration token must never be restored"],
+                }
+            if effect.get("partialFailure") is True:
+                if effect.get("drainRevertFailed") is True:
+                    return {
+                        "planId": plan_id,
+                        "planHash": approved_hash,
+                        "action": action,
+                        "passedCount": gate_check["passedCount"],
+                        "failedCount": 1,
+                        "status": "rollback_failed",
+                        "incidentEscalation": "rollback_failed",
+                        "tokenRotationIrreversible": True,
+                        "tokenRestored": False,
+                        "reasons": ["rollback_failed: P2 partial drain failure and drain flag revert failed; token rotation remains irreversible"],
+                    }
+                return {
+                    "planId": plan_id,
+                    "planHash": approved_hash,
+                    "action": action,
+                    "passedCount": gate_check["passedCount"],
+                    "failedCount": 1,
+                    "status": "verification-failed",
+                    "tokenRotationIrreversible": True,
+                    "tokenRestored": False,
+                    "reasons": ["P2: partial_failure_drain_reverted: drain flags reverted; rotated registration token was NOT restored"],
+                }
+            if effect.get("priorTokenInvalidated") is not True or not str(effect.get("expirationTime") or "").strip():
+                return {
+                    "planId": plan_id,
+                    "planHash": approved_hash,
+                    "action": action,
+                    "passedCount": gate_check["passedCount"],
+                    "failedCount": 1,
+                    "status": "verification-failed",
+                    "reasons": ["verify: P2 post-rotation read-back failed to confirm priorTokenInvalidated and expirationTime"],
+                }
+
         compliance_regressed = bool(
             (isinstance(effect, dict) and effect.get("complianceRegressed") is True)
             or (isinstance(live_state, dict) and live_state.get("complianceRegressed") is True)
