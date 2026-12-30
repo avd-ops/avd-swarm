@@ -3,9 +3,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import yaml
 
@@ -17,8 +18,17 @@ from .channels import (
     TeamsAdaptiveCardChannel,
     WebPushChannel,
 )
-from .models import DeliveryResult, IncidentState, NotificationEvent, RedactedNotification
-from .redaction import build_redacted_notification
+from .models import (
+    DeliveryResult,
+    IncidentState,
+    NotificationEvent,
+    RedactedNotification,
+)
+from .redaction import (
+    assert_r17_compliant,
+    build_redacted_notification,
+    sanitize_notification_text,
+)
 from .store import StateStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,7 +93,7 @@ class NotificationRouter:
         self._policy = policy
         self._store = store
         self._secrets = secrets
-        self._now_fn = now_fn or (lambda: datetime.now(timezone.utc))
+        self._now_fn = now_fn or (lambda: datetime.now(UTC))
 
         ch_cfg = policy.get("channels") or {}
         vapid_ref = (ch_cfg.get("web_push") or {}).get("vapidKeySecretRef", "kv://vapid-private-key")
@@ -111,7 +121,7 @@ class NotificationRouter:
             return False
         start_h = int(qh.get("startHour", 22))
         end_h = int(qh.get("endHour", 7))
-        hour = now.astimezone(timezone.utc).hour
+        hour = now.astimezone(UTC).hour
         if start_h > end_h:
             return hour >= start_h or hour < end_h
         return start_h <= hour < end_h
@@ -145,7 +155,7 @@ class NotificationRouter:
             bucket = "standard"
         limits = self._policy.get("rateLimits") or {}
         max_per_hour = int((limits.get(bucket) or {}).get("maxPerHour", 20))
-        hour_key = now.astimezone(timezone.utc).strftime("%Y%m%d%H")
+        hour_key = now.astimezone(UTC).strftime("%Y%m%d%H")
         return self._store.increment_rate_bucket(bucket, hour_key, max_per_hour)
 
     def _deliver_channel(
@@ -160,7 +170,7 @@ class NotificationRouter:
     ) -> DeliveryResult:
         contact_id = str(contact.get("id") or "operator")
         endpoint_ref = str((contact.get("channels") or {}).get(channel_name) or "")
-        month_key = now.astimezone(timezone.utc).strftime("%Y-%m")
+        month_key = now.astimezone(UTC).strftime("%Y-%m")
 
         if channel_name == "web_push":
             return self.web_push.send(contact_id, endpoint_ref, notification, buddy_stopped=buddy_stopped)
@@ -225,7 +235,7 @@ class NotificationRouter:
         switch_position: str = "run",
         buddy_stopped: bool = False,
     ) -> dict[str, Any]:
-        now = self._now_fn().astimezone(timezone.utc)
+        now = self._now_fn().astimezone(UTC)
         effective_buddy_stopped = buddy_stopped or (switch_position == "halt-all")
 
         # Auto-cancel pending escalations on resolution events
@@ -324,7 +334,7 @@ class NotificationRouter:
         }
 
     def acknowledge(self, plan_id: str) -> list[str]:
-        now = self._now_fn().astimezone(timezone.utc)
+        now = self._now_fn().astimezone(UTC)
         acked: list[str] = []
         for inc in self._store.list_open_incidents():
             if inc.plan_id == plan_id:
@@ -336,7 +346,7 @@ class NotificationRouter:
         return acked
 
     def process_escalations(self, *, buddy_stopped: bool = False) -> list[dict[str, Any]]:
-        now = self._now_fn().astimezone(timezone.utc)
+        now = self._now_fn().astimezone(UTC)
         escalated: list[dict[str, Any]] = []
         tiers = self._policy.get("urgencyTiers") or {}
 
@@ -358,6 +368,7 @@ class NotificationRouter:
                 github_run_url=payload.get("githubRunUrl", ""),
                 trip_url=payload.get("tripUrl", ""),
             )
+            assert_r17_compliant(notif.to_dict())
 
             tier_cfg = tiers.get(inc.urgency) or {}
             if inc.urgency == "critical":
@@ -406,7 +417,9 @@ class NotificationRouter:
 
     def handle_dead_letter(self, dead_letter_event: dict[str, Any], *, buddy_stopped: bool = False) -> dict[str, Any]:
         """Routes Event Grid dead-letter events as critical alerts."""
-        dl_id = str(dead_letter_event.get("planId") or dead_letter_event.get("id") or "dead-letter")
+        dl_id = sanitize_notification_text(
+            str(dead_letter_event.get("planId") or dead_letter_event.get("id") or "dead-letter")
+        ) or "dead-letter"
         ev = NotificationEvent(
             event_type="budget.alert" if dead_letter_event.get("kind") == "budget" else "switch.changed",
             plan_id=dl_id,
@@ -419,7 +432,7 @@ class NotificationRouter:
         return self.route_event(ev, switch_position="halt-actions", buddy_stopped=buddy_stopped)
 
     def emit_heartbeat(self) -> dict[str, Any]:
-        now = self._now_fn().astimezone(timezone.utc)
+        now = self._now_fn().astimezone(UTC)
         self._store.set_last_heartbeat(now)
         return {
             "eventType": "router.heartbeat",
