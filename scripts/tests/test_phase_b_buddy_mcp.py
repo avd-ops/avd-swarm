@@ -1273,6 +1273,60 @@ class TestEndToEndRouteIntegrations(unittest.TestCase):
             agent_srv.shutdown()
             agent_srv.server_close()
 
+    def test_buddy_mission_proxy_returns_502_on_agent_api_500(self) -> None:
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        import server as buddy_server
+        from avd_swarm_mcp.mission_overview import generate_mission_id
+
+        valid_mid = generate_mission_id()
+
+        class _ErrAgent(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args) -> None:
+                return
+
+            def do_GET(self) -> None:
+                body = json.dumps({"error": "internal-error"}).encode("utf-8")
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        agent_srv = ThreadingHTTPServer(("127.0.0.1", 0), _ErrAgent)
+        threading.Thread(target=agent_srv.serve_forever, daemon=True).start()
+        agent_url = f"http://127.0.0.1:{agent_srv.server_address[1]}"
+        state = buddy_server.BuddyState(
+            require_easy_auth=False,
+            sim_mode=False,
+            agent_api_url=agent_url,
+            internal_signing_key=BUDDY_KEY,
+            internal_signing_kid="buddy-k1",
+        )
+        buddy_srv = ThreadingHTTPServer(("127.0.0.1", 0), buddy_server.make_handler(state))
+        threading.Thread(target=buddy_srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{buddy_srv.server_address[1]}"
+        try:
+            for mission_path in ("/api/missions/latest", f"/api/missions/{valid_mid}"):
+                try:
+                    urllib.request.urlopen(f"{base}{mission_path}", timeout=5)
+                    self.fail(f"expected 502 for {mission_path}")
+                except urllib.error.HTTPError as err:
+                    self.assertEqual(err.code, 502)
+                    self.assertEqual(err.headers.get("Cache-Control"), "no-store")
+                    payload = json.loads(err.read().decode("utf-8"))
+                    self.assertEqual(payload.get("error"), "upstream-mission-error")
+                    self.assertEqual(payload.get("status"), 500)
+                    err.close()
+        finally:
+            buddy_srv.shutdown()
+            buddy_srv.server_close()
+            agent_srv.shutdown()
+            agent_srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
