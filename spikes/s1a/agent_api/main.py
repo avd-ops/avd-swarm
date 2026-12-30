@@ -47,6 +47,7 @@ if _MCP_SERVER_DIR.is_dir() and str(_MCP_SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(_MCP_SERVER_DIR))
 
 import anthropic
+import async_identity_vault
 import httpx
 import jwt
 import mcp_tool_server
@@ -381,6 +382,8 @@ _flag_reader: Any = None
 _mission_store: Any = None
 _job_store: mission_store.JobStore | None = None
 _mission_schemas: Any = None
+_async_vault: async_identity_vault.AsyncIdentityVault | None = None
+_latest_morning_brief: dict[str, Any] | None = None
 _active_fanout_tasks: set[str] = set()
 _missions_rate_limiter = mission_store.SlidingWindowRateLimiter(max_requests=60, window_seconds=60.0, max_keys=4096)
 _export_rate_limiter = mission_store.SlidingWindowRateLimiter(
@@ -389,6 +392,15 @@ _export_rate_limiter = mission_store.SlidingWindowRateLimiter(
 _fanout_rate_limiter = mission_store.SlidingWindowRateLimiter(
     max_requests=10, window_seconds=60.0, max_keys=4096, global_max_requests=30
 )
+
+
+def get_async_identity_vault() -> async_identity_vault.AsyncIdentityVault:
+    """Returns TableEntityStore-backed AsyncIdentityVault in hosted mode or MemoryEntityStore offline."""
+    global _async_vault
+    if _async_vault is None:
+        entity_store = TableEntityStore(_build_table_client(STATE_TABLE_NAME)) if AVD_HOSTED else MemoryEntityStore()
+        _async_vault = async_identity_vault.AsyncIdentityVault(entity_store=entity_store)
+    return _async_vault
 
 
 def get_mission_schemas():
@@ -681,12 +693,23 @@ def _verify_operator_assertion(
     return verified
 
 
-def _set_request_auth(request: Request, verified: dict[str, str], raw_body: bytes) -> None:
+def _set_request_auth(
+    request: Request,
+    verified: dict[str, str],
+    raw_body: bytes,
+    *,
+    claims: dict[str, Any] | None = None,
+    caller_service: str = "",
+) -> None:
     state = getattr(request, "state", None)
     if state is not None:
         state.operator_assertion = verified
         state.operator_hash = verified["operatorHash"]
         state.raw_body = raw_body
+        if claims is not None:
+            state.caller_claims = claims
+        if caller_service:
+            state.caller_service = caller_service
 
 
 def _operator_hash_from_request(request: Request) -> str:
@@ -819,6 +842,7 @@ def guarded(
                 headers=err_headers,
             )
         caller_service = ""
+        claims: dict[str, Any] = {}
         try:
             if allow_buddy or allow_mcp_missions:
                 claims = verified_claims(request)
@@ -831,7 +855,7 @@ def guarded(
                 if not caller_service:
                     raise PermissionError("not the operator or allowed internal caller")
             else:
-                operator_claims(request)
+                claims = operator_claims(request)
                 caller_service = "operator"
         except (PermissionError, jwt.PyJWTError) as error:
             return JSONResponse({"error": f"unauthorized: {error}"}, status_code=401, headers=err_headers)
@@ -849,7 +873,7 @@ def guarded(
             except Exception as error:
                 log.error("assertion verification backend failed: %s", type(error).__name__)
                 return JSONResponse({"error": "assertion verification unavailable"}, status_code=503, headers=err_headers)
-            _set_request_auth(request, verified, raw_body)
+            _set_request_auth(request, verified, raw_body, claims=claims, caller_service=caller_service)
         return await handler(request)
     return wrapper
 
@@ -2646,6 +2670,239 @@ async def mcp_endpoint(request: Request) -> JSONResponse:
     return JSONResponse(response_body, status_code=status)
 
 
+_MONITORING_NO_STORE_HEADERS = {
+    "Cache-Control": "no-store",
+    "Pragma": "no-cache",
+    "X-Content-Type-Options": "nosniff",
+}
+_REHYDRATE_MISSION_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{2,127}\Z")
+_REHYDRATE_HANDLE_RE = re.compile(r"\A(?:user|ip|host|pool|corr)_[0-9a-f]{12}\Z")
+
+
+def _rehydrate_caller_context(request: Request, verified: dict[str, str]) -> async_identity_vault.CallerContext:
+    state = getattr(request, "state", None)
+    claims = getattr(state, "caller_claims", None) if state is not None else None
+    caller_service = str(getattr(state, "caller_service", "") or "")
+    claims_map = claims if isinstance(claims, dict) else {}
+
+    tid = str(claims_map.get("tid") or verified.get("tid") or "").strip()
+    oid = str(claims_map.get("oid") or verified.get("oid") or "").strip()
+    if caller_service == "operator":
+        idtyp = str(claims_map.get("idtyp") or "").strip().lower()
+        scp = claims_map.get("scp", "")
+        roles = claims_map.get("roles", "")
+        is_person = bool(scp) and idtyp != "app"
+    elif caller_service == "buddy":
+        idtyp = "user" if verified.get("caller_class") == "person" else "app"
+        scp = _header(request, "X-Avd-Operator-Scopes").replace("\r", " ").replace("\n", " ").strip()
+        roles = _header(request, "X-Avd-Operator-Roles").replace("\r", " ").replace("\n", " ").strip()
+        is_person = verified.get("caller_class") == "person"
+    else:
+        idtyp = "app"
+        scp = ""
+        roles = ""
+        is_person = False
+
+    return async_identity_vault.CallerContext.from_principal({
+        "tid": tid,
+        "oid": oid,
+        "isPerson": is_person,
+        "scp": scp,
+        "roles": roles,
+        "idtyp": idtyp,
+    })
+
+
+async def monitoring_rehydrate(request: Request) -> JSONResponse:
+    """Resolve an opaque handle via the encrypted <= 24h async identity vault (human callers only)."""
+    headers = dict(_MONITORING_NO_STORE_HEADERS)
+    if not async_identity_vault.is_monitoring_triage_enabled():
+        return JSONResponse(
+            {"error": "monitoring-triage-disabled", "value": "", "rehydrated": False},
+            status_code=503,
+            headers=headers,
+        )
+
+    try:
+        position = authoritative_kill_switch_check()
+    except SpendRefused as error:
+        msg = str(error).lower()
+        if "halt-agents" in msg and "halt-all" not in msg:
+            return JSONResponse({"error": "kill_switch_halt_agents"}, status_code=503, headers=headers)
+        if "halt-all" in msg:
+            if _async_vault is not None:
+                _async_vault.purge_all()
+            headers["Clear-Site-Data"] = '"cache", "storage"'
+            return JSONResponse(
+                {"error": "kill_switch_active", "clearSiteData": True},
+                status_code=503,
+                headers=headers,
+            )
+        return JSONResponse({"error": "spend_refused"}, status_code=503, headers=headers)
+    if position == "halt-all":
+        if _async_vault is not None:
+            _async_vault.purge_all()
+        headers["Clear-Site-Data"] = '"cache", "storage"'
+        return JSONResponse({"error": "kill_switch_active", "clearSiteData": True}, status_code=503, headers=headers)
+    if position == "halt-agents":
+        return JSONResponse({"error": "kill_switch_halt_agents"}, status_code=503, headers=headers)
+
+    verified = _operator_assertion_from_request(request)
+    if verified.get("caller_class") != "person":
+        return JSONResponse({"error": "person caller_class required"}, status_code=403, headers=headers)
+
+    try:
+        parse_idempotency_key(request)
+        raw_body = getattr(getattr(request, "state", None), "raw_body", None)
+        if raw_body is None:
+            raw_body = await _raw_body(request)
+        body = parse_strict_body(raw_body, allowed_keys={"missionId", "handle"})
+    except BodyValidationError as error:
+        return JSONResponse({"error": str(error)}, status_code=error.status_code, headers=headers)
+
+    mission_id = str(body.get("missionId") or "").strip()
+    handle = str(body.get("handle") or "").strip()
+    if not _REHYDRATE_MISSION_ID_RE.fullmatch(mission_id) or not _REHYDRATE_HANDLE_RE.fullmatch(handle):
+        return JSONResponse({"error": "invalid-rehydration-request"}, status_code=400, headers=headers)
+
+    caller_ctx = _rehydrate_caller_context(request, verified)
+    if not async_identity_vault.is_authorized_caller(caller_ctx):
+        return JSONResponse(
+            {
+                "error": "forbidden",
+                "missionId": mission_id,
+                "handle": handle,
+                "value": handle,
+                "rehydrated": False,
+                "outcome": "unauthorized",
+                "clearSiteData": False,
+            },
+            status_code=403,
+            headers=headers,
+        )
+
+    try:
+        vault = get_async_identity_vault()
+    except async_identity_vault.VaultKeyError:
+        return JSONResponse(
+            {
+                "error": "vault-unavailable",
+                "missionId": mission_id,
+                "handle": handle,
+                "value": handle,
+                "rehydrated": False,
+                "outcome": "vault-unavailable",
+                "clearSiteData": False,
+            },
+            status_code=503,
+            headers=headers,
+        )
+
+    resolved_val, outcome, clear_site = vault.resolve_with_status(caller_ctx, mission_id, handle)
+    if clear_site:
+        headers["Clear-Site-Data"] = '"cache", "storage"'
+    if outcome == "unauthorized":
+        return JSONResponse(
+            {
+                "error": "forbidden",
+                "missionId": mission_id,
+                "handle": handle,
+                "value": handle,
+                "rehydrated": False,
+                "outcome": outcome,
+                "clearSiteData": clear_site,
+            },
+            status_code=403,
+            headers=headers,
+        )
+    is_resolved = outcome == "resolved"
+    return JSONResponse(
+        {
+            "missionId": mission_id,
+            "handle": handle,
+            "value": resolved_val if is_resolved else handle,
+            "rehydrated": is_resolved,
+            "outcome": outcome,
+            "clearSiteData": clear_site,
+        },
+        status_code=200,
+        headers=headers,
+    )
+
+
+def _default_morning_brief() -> dict[str, Any]:
+    now_dt = time.gmtime()
+    date_utc = time.strftime("%Y-%m-%d", now_dt)
+    generated_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", now_dt)
+    return {
+        "schema": "avd-morning-brief/v1",
+        "briefId": f"brief-{date_utc}",
+        "generatedAtUtc": generated_at,
+        "dateUtc": date_utc,
+        "provenance": {
+            "source": "schedule",
+            "threadStartedBy": "schedule",
+            "runMode": "read-only",
+            "findingOnly": True,
+            "sticky": True,
+        },
+        "quota": {
+            "maxDailyBriefs": 1,
+            "briefsSentToday": 0,
+            "maxBriefTokensUsd": 0.0,
+            "llmTokensUsed": 0,
+        },
+        "overallOutcome": "clear",
+        "runbooks": [],
+        "followUpCatalogQueries": [],
+        "timelineCard": None,
+    }
+
+
+def _enforce_brief_sticky_readonly(brief: dict[str, Any]) -> dict[str, Any]:
+    out = dict(brief)
+    out["schema"] = "avd-morning-brief/v1"
+    out["provenance"] = {
+        "source": "schedule",
+        "threadStartedBy": "schedule",
+        "runMode": "read-only",
+        "findingOnly": True,
+        "sticky": True,
+    }
+    out["runMode"] = "read-only"
+    out["findingOnly"] = True
+    out["threadStartedBy"] = "schedule"
+    out["source"] = "schedule"
+    out["sticky"] = True
+    out.pop("plan", None)
+    if isinstance(out.get("timelineCard"), dict):
+        tl = dict(out["timelineCard"])
+        tl.pop("plan", None)
+        out["timelineCard"] = tl
+    return out
+
+
+async def monitoring_brief(request: Request) -> JSONResponse:
+    """Returns the latest quota-bounded, R17-scrubbed scheduled morning brief (read-only)."""
+    headers = dict(_MONITORING_NO_STORE_HEADERS)
+    if not async_identity_vault.is_monitoring_triage_enabled():
+        return JSONResponse({"error": "monitoring-triage-disabled"}, status_code=503, headers=headers)
+    ks_resp = _check_mission_kill_switch(request)
+    if ks_resp is not None:
+        ks_resp.headers.update(headers)
+        return ks_resp
+    verified = _operator_assertion_from_request(request)
+    if verified.get("caller_class") != "person":
+        return JSONResponse({"error": "person caller_class required"}, status_code=403, headers=headers)
+
+    brief_data: dict[str, Any]
+    if isinstance(_latest_morning_brief, dict):
+        brief_data = _enforce_brief_sticky_readonly(_latest_morning_brief)
+    else:
+        brief_data = _default_morning_brief()
+    return JSONResponse(brief_data, status_code=200, headers=headers)
+
+
 async def health(_request: Request) -> JSONResponse:
     """Strictly local liveness check: zero Table Storage calls, zero ARM calls, no bindingRemainingUsd."""
     hosted_errors = validate_hosted_config()
@@ -2676,6 +2933,8 @@ app = Starlette(routes=[
     Route("/missions/{mission_id}", guarded(missions_get, allow_buddy=True, allow_mcp_missions=True, require_assertion=True)),
     Route("/missions/{mission_id}/feedback", guarded(missions_feedback, allow_buddy=True, require_assertion=True), methods=["POST"]),
     Route("/api/artifacts/workload-placement", guarded(workload_placement, allow_buddy=True, require_assertion=True, no_store=True)),
+    Route("/monitoring/rehydrate", guarded(monitoring_rehydrate, allow_buddy=True, require_assertion=True, no_store=True), methods=["POST"]),
+    Route("/monitoring/brief", guarded(monitoring_brief, allow_buddy=True, require_assertion=True, no_store=True)),
     Route("/cost", guarded(cost_status, allow_buddy=True, require_assertion=True)),
     Route("/stop", guarded(stop, allow_buddy=True, require_assertion=True), methods=["POST"]),
     Route("/runbook", runbook, methods=["POST"]),

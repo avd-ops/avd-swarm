@@ -128,6 +128,8 @@ SAFE_NOTIFICATION_ACTIONS = frozenset(
         "host.drain",
         "host.stop",
         "router.heartbeat",
+        "monitoring.alert",
+        "monitoring.brief",
         "action.openurl",
         "action.submit",
         "action.execute",

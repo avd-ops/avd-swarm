@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import os
+import re
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -75,7 +77,45 @@ def validate_notifications_policy(policy: object) -> list[str]:
     if redaction.get("rule") != "R17" or redaction.get("requireEasyAuthBeforeUnfurl") is not True:
         errors.append("governance/notifications.yml: redaction must enforce R17 and requireEasyAuthBeforeUnfurl")
 
+    proactive_brief = policy.get("proactiveBrief")
+    if proactive_brief is not None:
+        if not isinstance(proactive_brief, dict):
+            errors.append("governance/notifications.yml: proactiveBrief must be a mapping")
+        else:
+            max_per_day = proactive_brief.get("maxPerDay")
+            if isinstance(max_per_day, bool) or not isinstance(max_per_day, int) or max_per_day < 1 or max_per_day > 1:
+                errors.append("governance/notifications.yml: proactiveBrief.maxPerDay must be integer 1")
+            if proactive_brief.get("requireReadOnly") is not True:
+                errors.append("governance/notifications.yml: proactiveBrief.requireReadOnly must be true")
+            if proactive_brief.get("stickyProvenance") != "schedule":
+                errors.append("governance/notifications.yml: proactiveBrief.stickyProvenance must be 'schedule'")
+
     return errors
+
+
+_MONITORING_TRIAGE_DISABLED = frozenset({"0", "false", "off", "no", "disabled", "none"})
+_RUNBOOK_ID_RE = re.compile(r"\A(?:hosts|cost|intune|users|readiness|deploy)\.[a-z0-9][a-z0-9-]*\Z")
+
+
+def _is_monitoring_triage_enabled() -> bool:
+    raw = os.environ.get("AVD_MONITORING_TRIAGE")
+    if raw is None:
+        return True
+    return str(raw).lstrip("\ufeff").strip().lower() not in _MONITORING_TRIAGE_DISABLED
+
+
+def _scrub_brief_for_r17_check(obj: Any) -> Any:
+    if isinstance(obj, Mapping):
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            if k == "runbook" and isinstance(v, str) and _RUNBOOK_ID_RE.fullmatch(v):
+                out[k] = "runbook-id"
+            else:
+                out[k] = _scrub_brief_for_r17_check(v)
+        return out
+    if isinstance(obj, (list, tuple)):
+        return [_scrub_brief_for_r17_check(item) for item in obj]
+    return obj
 
 
 class NotificationRouter:
@@ -438,4 +478,103 @@ class NotificationRouter:
             "eventType": "router.heartbeat",
             "timestamp": now.isoformat(),
             "status": "ok",
+        }
+
+    def route_scheduled_brief(
+        self,
+        brief: Mapping[str, Any],
+        *,
+        switch_position: str = "run",
+        buddy_stopped: bool = False,
+        buddy_host: str = "avd-buddy.example.invalid",
+    ) -> dict[str, Any]:
+        """Dispatches a quota-bounded, R17-compliant `monitoring.brief` (`info` tier)."""
+        if not _is_monitoring_triage_enabled():
+            return {
+                "status": "monitoring-triage-disabled",
+                "deliveries": [],
+            }
+
+        if switch_position not in ("run", "halt-actions"):
+            return {
+                "status": "suppressed-kill-switch",
+                "switchPosition": switch_position,
+                "deliveries": [],
+            }
+
+        proactive_cfg = self._policy.get("proactiveBrief") or {}
+        enabled_val = proactive_cfg.get("enabled", True)
+        if enabled_val is False or (isinstance(enabled_val, str) and enabled_val.strip().lower() in _MONITORING_TRIAGE_DISABLED):
+            return {
+                "status": "brief-disabled",
+                "deliveries": [],
+            }
+
+        if not isinstance(brief, Mapping):
+            raise TypeError("brief must be a mapping")
+
+        prov = brief.get("provenance")
+        if not isinstance(prov, Mapping):
+            raise ValueError("scheduled brief requires sticky schedule read-only provenance")
+        expected_src = str(proactive_cfg.get("stickyProvenance") or "schedule").strip().lower()
+        src_val = str(prov.get("source") or "").strip().lower()
+        started_val = str(prov.get("threadStartedBy") or "").strip().lower()
+        if src_val != expected_src or started_val != expected_src:
+            raise ValueError(f"scheduled brief provenance must be {expected_src!r}")
+        if proactive_cfg.get("requireReadOnly", True) and prov.get("runMode") != "read-only":
+            raise ValueError("scheduled brief requires runMode='read-only'")
+        if prov.get("findingOnly") is not True:
+            raise ValueError("scheduled brief requires findingOnly=True")
+
+        assert_r17_compliant(_scrub_brief_for_r17_check(brief))
+
+        now = self._now_fn().astimezone(UTC)
+        day_key = now.strftime("%Y-%m-%d")
+        max_daily_briefs = int(proactive_cfg.get("maxPerDay", 1))
+        if not self._consume_rate_limit("info", now):
+            return {
+                "status": "rate-limited",
+                "urgency": "info",
+                "deliveries": [],
+            }
+        if not self._store.increment_rate_bucket("brief-daily", day_key, max_daily_briefs):
+            return {
+                "status": "daily-quota-exceeded",
+                "dateUtc": day_key,
+                "maxDailyBriefs": max_daily_briefs,
+                "deliveries": [],
+            }
+
+        brief_id = sanitize_notification_text(str(brief.get("briefId") or f"brief-{day_key}")) or f"brief-{day_key}"
+        overall_outcome = sanitize_notification_text(str(brief.get("overallOutcome") or "clear")) or "clear"
+        ev = NotificationEvent(
+            event_type="monitoring.brief",
+            plan_id=brief_id,
+            plan_hash="",
+            action="monitoring.brief",
+            buddy_host=buddy_host,
+            metadata={
+                "schema": "avd-morning-brief/v1",
+                "dateUtc": day_key,
+                "overallOutcome": overall_outcome,
+            },
+        )
+        prefix_len = int((self._policy.get("redaction") or {}).get("planHashPrefixLength", 8))
+        notification = build_redacted_notification(ev, urgency="info", prefix_length=prefix_len)
+        tier_cfg = (self._policy.get("urgencyTiers") or {}).get("info") or {}
+        channels = list(tier_cfg.get("channels") or ["teams", "email"])
+        deliveries = self._deliver_with_immediate_failover(
+            channels,
+            notification,
+            now=now,
+            buddy_stopped=buddy_stopped,
+            contact_tier="primary",
+        )
+        any_ok = any(d.ok for d in deliveries)
+        return {
+            "status": "delivered" if any_ok else "delivery-failed",
+            "urgency": "info",
+            "dateUtc": day_key,
+            "briefId": brief_id,
+            "deliveries": [d.__dict__ for d in deliveries],
         }

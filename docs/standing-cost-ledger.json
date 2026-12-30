@@ -453,5 +453,198 @@
       "overageUsd": 0.0,
       "note": "Content Safety F0 enforces 3,500 workbench text records/month after reserving 1,500 records/month for SecOps triage, paced at 5 RPS with zero overage."
     }
+  },
+  "adr0082Phase2PricingDate": "2026-12-30",
+  "adr0082Phase2Scenarios": {
+    "description": "ADR 0082 Phase 2 entry-gated alert-path, enabled AMBA AVD rules, and encrypted <= 24h TTL async identity vault pricing in centralus (USD). Keeps standing idle items[*].monthlyRecurringUsd == 0.0 and existing pricingDate values intact, strictly enforcing <= $1.00/mo.",
+    "pricingDate": "2026-12-30",
+    "region": "centralus",
+    "currency": "USD",
+    "pricingSource": "azure-mcp/pricing_get",
+    "monthlyCeilingUsd": 1.0,
+    "components": {
+      "avdSwarmAlertJob": {
+        "pricingSource": "azure-mcp/pricing_get",
+        "resource": "avd-swarm-alert-job",
+        "sku": "Consumption Job 0.25 vCPU, 0.5 GiB (minExecutions: 0, maxExecutions: 1, replicaTimeoutSeconds: 900)",
+        "meters": {
+          "vcpuActivePerSecUsd": 0.000024,
+          "memoryActivePerGibSecUsd": 0.000003,
+          "idleMonthlyUsd": 0.0
+        },
+        "freeGrant": {
+          "vcpuSecondsPerMonth": 180000,
+          "gibSecondsPerMonth": 360000,
+          "sharedAcrossSubscription": true,
+          "idleMonthlyUsd": 0.0
+        },
+        "nominalModel": {
+          "wakesPerMonth": 300,
+          "secondsPerWake": 60,
+          "vcpuSeconds": 4500.0,
+          "gibSeconds": 9000.0,
+          "vcpuUsd": 0.108,
+          "memoryUsd": 0.027,
+          "totalMonthlyUsd": 0.135
+        },
+        "worstCaseCappedModel": {
+          "alertsPerMonth": 30,
+          "secondsPerAlert": 900,
+          "vcpuSeconds": 6750.0,
+          "gibSeconds": 13500.0,
+          "vcpuUsd": 0.162,
+          "memoryUsd": 0.0405,
+          "totalMonthlyUsd": 0.2025
+        },
+        "maxDailyWakesCeilingNote": "At maxDailyWakes=24 x 30d x 900s (162,000 vCPU-s, 324,000 GiB-s), uncontested usage fits inside the 180,000 vCPU-s / 360,000 GiB-s free grant; if the shared grant is exhausted, the $1/mo RG Consumption budget actual100 automated halt caps spend at $1.00/mo."
+      },
+      "consumptionLogicApp": {
+        "pricingSource": "azure-mcp/pricing_get",
+        "resource": "avd-swarm-alerts",
+        "sku": "Consumption Logic App (built-in HTTP MSI action only, 0 Standard/Enterprise connectors)",
+        "meters": {
+          "builtInActionUsd": 0.000025,
+          "standardConnectorActionUsd": 0.000125,
+          "enterpriseConnectorActionUsd": 0.001,
+          "dataRetentionPerGbMonthUsd": 0.12
+        },
+        "freeGrant": {
+          "builtInActionsPerMonth": 4000,
+          "sharedAcrossSubscription": true,
+          "idleMonthlyUsd": 0.0
+        },
+        "activeModel": {
+          "triggersPerMonth": 240,
+          "actionsPerTrigger": 3,
+          "builtInActions": 720,
+          "standardOrEnterpriseConnectorActions": 0,
+          "actionsCostUsd": 0.018,
+          "retentionGb": 0.01,
+          "retentionCostUsd": 0.0012,
+          "totalMonthlyUsd": 0.0192
+        }
+      },
+      "queueAndAlertGateStorage": {
+        "pricingSource": "azure-mcp/pricing_get",
+        "resource": "avdswarmalerts<suffix> (Queues v2 + alertgate Table)",
+        "sku": "StorageV2 Standard_LRS",
+        "meters": {
+          "queueDataStoredPerGbMonthUsd": 0.045,
+          "queueClass1OpsPer10kUsd": 0.004,
+          "queueClass2OpsPer10kUsd": 0.004,
+          "tableDataStoredPerGbMonthUsd": 0.045,
+          "tableOpsPer10kUsd": 0.00036
+        },
+        "idleMonthlyUsd": 0.0,
+        "activeModel": {
+          "queueStoredGb": 0.01,
+          "queueStorageUsd": 0.00045,
+          "queueClass1Ops": 43500,
+          "queueClass1OpsUsd": 0.0174,
+          "queueClass2Ops": 600,
+          "queueClass2OpsUsd": 0.00024,
+          "alertGateTableStoredGb": 0.001,
+          "alertGateTableStorageUsd": 0.000045,
+          "alertGateTableOps": 1000,
+          "alertGateTableOpsUsd": 0.000036,
+          "totalMonthlyUsd": 0.0182
+        }
+      },
+      "enabledAmbaAvdRules": {
+        "pricingSource": "azure-mcp/pricing_get",
+        "resource": "Microsoft.Insights (AMBA AVD Rules)",
+        "meters": {
+          "activityAndHealthAlertsMonthlyUsd": 0.0,
+          "metricMonitoredPerSeriesMonthUsd": 0.1,
+          "metricFreeSeriesPerSub": 10,
+          "resourceAlert15mMonthlyUsd": 0.05,
+          "resourceAlert5mMonthlyUsd": 0.15,
+          "systemLogAlert15mMonthlyUsd": 0.5,
+          "systemLogAlert10mMonthlyUsd": 1.0,
+          "systemLogAlert5mMonthlyUsd": 1.5
+        },
+        "standingDefaultModel": {
+          "activityHealthAlertsEnabled": true,
+          "activityHealthMonthlyUsd": 0.0,
+          "metricResource15mRules": 2,
+          "logSearchRules": 0,
+          "totalMonthlyUsd": 0.1
+        },
+        "optIn15mSystemLogModel": {
+          "activityHealthAlertsEnabled": true,
+          "metricResource15mRules": 0,
+          "systemLog15mRules": 1,
+          "totalMonthlyUsd": 0.5
+        },
+        "optInCombined15mModel": {
+          "activityHealthAlertsEnabled": true,
+          "metricResource15mRules": 2,
+          "systemLog15mRules": 1,
+          "totalMonthlyUsd": 0.6
+        },
+        "disabledHighFrequencyNote": "5m ($1.50/mo) breaches the <= $1.00/mo ceiling alone; 10m ($1.00/mo) breaches it once combined with standing alert-path overhead."
+      },
+      "asyncIdentityVault": {
+        "pricingSource": "azure-mcp/pricing_get",
+        "resource": "Encrypted <= 24h Async Identity Vault (state Table asyncvault partition + external Key Vault Standard)",
+        "maxTtlSeconds": 86400,
+        "maxTtlHours": 24,
+        "meters": {
+          "tableLrsDataStoredPerGbMonthUsd": 0.045,
+          "tableOpsPer10kUsd": 0.00036,
+          "keyVaultStandardOpsPer10kUsd": 0.03
+        },
+        "idleMonthlyUsd": 0.0,
+        "activeModel": {
+          "tableStoredGb": 0.05,
+          "tableStorageUsd": 0.00225,
+          "tableOps": 5000,
+          "tableOpsUsd": 0.00018,
+          "keyVaultOps": 1000,
+          "keyVaultOpsUsd": 0.003,
+          "totalMonthlyUsd": 0.0054
+        }
+      }
+    },
+    "totals": {
+      "withinFreeGrantMonthlyUsd": 0.0248,
+      "withinFreeGrantZeroRetentionMonthlyUsd": 0.0236,
+      "defaultStandingPostGrantMonthlyUsd": 0.3453,
+      "optInSystemLog15mOnlyPostGrantMonthlyUsd": 0.7453,
+      "optInCombined15mPostGrantMonthlyUsd": 0.8453,
+      "allWithinOneDollarCeiling": true
+    },
+    "disabledOptionalMeters": {
+      "logAnalyticsPerGb2018": {
+        "enabled": false,
+        "monthlyUsd": 0.0,
+        "note": "Reference Lean AVD DCR targets Analytics-tier tables only when owner opts in; Log Analytics PerGB2018 bills after the billing account's shared 5 GB/mo free grant."
+      },
+      "ambaSystemLog5mAnd10m": {
+        "enabled": false,
+        "monthlyUsd": 0.0,
+        "note": "5m ($1.50/mo) breaches <= $1.00/mo alone and 10m ($1.00/mo) breaches it combined with standing alert-path overhead; both are disabled by default."
+      }
+    }
+  },
+  "alertPathBicepAssertions": {
+    "templatePath": "templates/alert-path/main.bicep",
+    "minExecutions": 0,
+    "maxExecutions": 1,
+    "replicaTimeoutSeconds": 900,
+    "minReplicaTimeoutSeconds": 360,
+    "maxReplicaTimeoutSeconds": 900,
+    "cpu": 0.25,
+    "memory": "0.5Gi",
+    "dedupWindowMinutes": 15,
+    "cooldownWindowMinutes": 15,
+    "maxDailyWakes": 24,
+    "maxDailyLlmCalls": 10,
+    "maxRunbookTokensUsd": "0.50",
+    "monthlyBudgetUsd": 1,
+    "alertGateTableName": "alertgate",
+    "alertJobImageParam": "alertJobImage",
+    "forbidsColdStartRuntimeFetch": true,
+    "zeroAvdEstateWriteRbac": true
   }
 }

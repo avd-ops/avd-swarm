@@ -32,13 +32,50 @@ param managedEnvironmentId string
 param agentApiUrl string
 param agentApiResource string
 
-@description('Commit the job runs: the same public repository and commit the agent API was deployed from, so both read the same runbooks (a runbook only in a private repo needs an image build, not this download).')
-@minLength(40)
-@maxLength(40)
-param repoCommit string
+@description('Digest-pinned public container image on GHCR (for example ghcr.io/avd-ops/avd-swarm-alert-job@sha256:...). Required so no mutable runtime tarball or package install runs.')
+@minLength(1)
+param alertJobImage string
 
-@description('The public repository the job downloads anonymously, as owner/name: the agent API\'s.')
-param repo string = 'avd-ops/avd-swarm'
+@description('Maximum job execution duration in seconds (360..900) so queue visibility timeout always remains strictly shorter than replica timeout.')
+@minValue(360)
+@maxValue(900)
+param replicaTimeoutSeconds int = 900
+
+@description('Dedup window in minutes for identical (rule, condition) alerts.')
+@minValue(1)
+@maxValue(1440)
+param dedupWindowMinutes int = 15
+
+@description('Cooldown window in minutes after handling a rule before re-investigating.')
+@minValue(1)
+@maxValue(1440)
+param cooldownWindowMinutes int = 15
+
+@description('Maximum alert-job wakes per UTC day before dropping excess wakes.')
+@minValue(1)
+@maxValue(200)
+param maxDailyWakes int = 24
+
+@description('Maximum alert-job LLM investigation calls per UTC day before deterministic 0-LLM fallback.')
+@minValue(0)
+@maxValue(100)
+param maxDailyLlmCalls int = 10
+
+@description('Maximum per-runbook budget.tokensUsd ceiling permitted on the unattended alert path.')
+param maxRunbookTokensUsd string = '0.50'
+
+@description('Monthly Azure resource group budget alert in USD (default $1).')
+@minValue(1)
+param monthlyBudgetUsd int = 1
+
+@description('Optional email for the $1 resource group budget alert; leave empty when using action groups only.')
+param budgetAlertEmail string = ''
+
+@description('Optional owner-provisioned out-of-band Action Group resource IDs invoked on actual100 for automated halt.')
+param budgetActionGroupIds array = []
+
+@description('Start date (YYYY-MM-01) for the monthly budget resource when budget notifications are configured.')
+param budgetStartDate string = utcNow('yyyy-MM-01')
 
 @description('Resource group holding the kill switch tag (the swarm\'s resource group).')
 param swarmResourceGroup string = resourceGroup().name
@@ -53,12 +90,49 @@ param cloudEnvironment string = 'commercial'
 param suffix string = take(uniqueString(resourceGroup().id), 6)
 
 var effectiveBatchId = empty(batchId) ? toLower(runId) : toLower(batchId)
+var hasBudgetNotification = !empty(budgetAlertEmail) || !empty(budgetActionGroupIds)
+var emailNotifications = !empty(budgetAlertEmail)
+  ? {
+      forecasted80: {
+        enabled: true
+        operator: 'GreaterThan'
+        threshold: 80
+        contactEmails: [
+          budgetAlertEmail
+        ]
+        thresholdType: 'Forecasted'
+      }
+      actual80: {
+        enabled: true
+        operator: 'GreaterThan'
+        threshold: 80
+        contactEmails: [
+          budgetAlertEmail
+        ]
+        thresholdType: 'Actual'
+      }
+    }
+  : {}
+var actual100Notification = {
+  actual100: union(
+    {
+      enabled: true
+      operator: 'GreaterThanOrEqualTo'
+      threshold: 100
+      thresholdType: 'Actual'
+    },
+    empty(budgetAlertEmail) ? {} : { contactEmails: [budgetAlertEmail] },
+    empty(budgetActionGroupIds) ? {} : { contactGroups: budgetActionGroupIds }
+  )
+}
 var tags = { 'avd-swarm-run': runId, 'avd-swarm-part': 'alert-path', 'batch-id': effectiveBatchId, 'expire-on': expireOn }
 var queueName = 'alerts'
+var alertGateTableName = 'alertgate'
 var roles = {
   queueSender: 'c6a89b2d-59bc-44d0-9896-0f6e12d7b80a'    // Storage Queue Data Message Sender
   queueProcessor: '8a0f0c08-91a1-4084-bc3d-661d67233fed' // Storage Queue Data Message Processor
   queueReader: '19e7f393-937e-4f77-808e-94535e297925'    // Storage Queue Data Reader: the scaler reads the queue length
+  tableContributor: '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3' // Storage Table Data Contributor (scoped to alertgate table only)
 }
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
@@ -83,6 +157,16 @@ resource queueService 'Microsoft.Storage/storageAccounts/queueServices@2023-05-0
 resource queue 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-05-01' = {
   parent: queueService
   name: queueName
+}
+
+resource tableService 'Microsoft.Storage/storageAccounts/tableServices@2023-05-01' = {
+  parent: storage
+  name: 'default'
+}
+
+resource alertGateTable 'Microsoft.Storage/storageAccounts/tableServices/tables@2023-05-01' = {
+  parent: tableService
+  name: alertGateTableName
 }
 
 // The Logic App: takes the common alert schema from the action group and queues the alert ID, base64 encoded.
@@ -174,6 +258,16 @@ resource queueReaderRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
   }
 }
 
+resource tableContributorRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: alertGateTable
+  name: guid(alertGateTable.id, jobIdentity.id, roles.tableContributor)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.tableContributor)
+    principalId: jobIdentity.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
 // Alerts are read at their subscription-scoped ID (/subscriptions/<id>/providers/Microsoft.AlertsManagement/alerts/<id>),
 // so Monitoring Reader is granted on the subscription: read-only monitoring data, no estate writes.
 module alertReader 'subscription-role.bicep' = {
@@ -193,18 +287,18 @@ module readers 'readers.bicep' = {
   }
 }
 
-// The job: wakes when the queue holds a message, runs `python -m avd_runner alert-job` from the pinned commit.
+// The job: wakes when the queue holds a message, runs the digest-pinned distroless alert-job image.
 resource job 'Microsoft.App/jobs@2025-01-01' = {
   name: 'avd-swarm-alert-job-${suffix}'
   location: location
   tags: tags
   identity: { type: 'UserAssigned', userAssignedIdentities: { '${jobIdentity.id}': {} } }
-  dependsOn: [processorRole, queueReaderRole, readers, alertReader]
+  dependsOn: [processorRole, queueReaderRole, tableContributorRole, readers, alertReader]
   properties: {
     environmentId: managedEnvironmentId
     configuration: {
       triggerType: 'Event'
-      replicaTimeout: 1800
+      replicaTimeout: replicaTimeoutSeconds
       replicaRetryLimit: 0
       eventTriggerConfig: {
         parallelism: 1
@@ -228,12 +322,7 @@ resource job 'Microsoft.App/jobs@2025-01-01' = {
       containers: [
         {
           name: 'alert-job'
-          image: 'docker.io/library/python:3.13-slim'
-          command: ['sh', '-c']
-          // No image build: install the one pinned dependency, fetch the pinned commit, run the job.
-          args: [
-            'pip install --no-cache-dir -q pyyaml==6.0.2 && python -c "import io, tarfile, urllib.request as u; tarfile.open(fileobj=io.BytesIO(u.urlopen(\'https://codeload.github.com/${repo}/tar.gz/${repoCommit}\').read())).extractall(\'/tmp/src\', filter=\'data\')" && cd /tmp/src/* && PYTHONPATH=runner exec python -m avd_runner alert-job'
-          ]
+          image: alertJobImage
           resources: { cpu: json('0.25'), memory: '0.5Gi' }
           env: [
             { name: 'AZURE_CLIENT_ID', value: jobIdentity.properties.clientId }
@@ -241,6 +330,14 @@ resource job 'Microsoft.App/jobs@2025-01-01' = {
             { name: 'AVD_SWARM_RESOURCE_GROUP', value: swarmResourceGroup }
             { name: 'ALERT_QUEUE_ACCOUNT', value: storage.name }
             { name: 'ALERT_QUEUE_NAME', value: queueName }
+            { name: 'ALERT_GATE_TABLE_ENDPOINT', value: storage.properties.primaryEndpoints.table }
+            { name: 'ALERT_GATE_TABLE_NAME', value: alertGateTable.name }
+            { name: 'ALERT_DEDUP_WINDOW_MINUTES', value: string(dedupWindowMinutes) }
+            { name: 'ALERT_COOLDOWN_WINDOW_MINUTES', value: string(cooldownWindowMinutes) }
+            { name: 'ALERT_MAX_DAILY_WAKES', value: string(maxDailyWakes) }
+            { name: 'ALERT_MAX_DAILY_LLM_CALLS', value: string(maxDailyLlmCalls) }
+            { name: 'ALERT_MAX_RUNBOOK_TOKENS_USD', value: maxRunbookTokensUsd }
+            { name: 'ALERT_REPLICA_TIMEOUT_SECONDS', value: string(replicaTimeoutSeconds) }
             { name: 'AGENT_API_URL', value: agentApiUrl }
             { name: 'AGENT_API_RESOURCE', value: agentApiResource }
             { name: 'CLOUD_ENVIRONMENT', value: cloudEnvironment }
@@ -251,5 +348,20 @@ resource job 'Microsoft.App/jobs@2025-01-01' = {
   }
 }
 
+resource alertBudget 'Microsoft.Consumption/budgets@2023-11-01' = if (hasBudgetNotification) {
+  name: 'budget-avdswarm-alert-${suffix}'
+  properties: {
+    category: 'Cost'
+    amount: monthlyBudgetUsd
+    timeGrain: 'Monthly'
+    timePeriod: {
+      startDate: budgetStartDate
+    }
+    notifications: union(emailNotifications, actual100Notification)
+  }
+}
+
 output actionGroupId string = actionGroup.id
 output jobPrincipalId string = jobIdentity.properties.principalId
+output alertGateTableEndpoint string = storage.properties.primaryEndpoints.table
+output alertGateTableName string = alertGateTable.name

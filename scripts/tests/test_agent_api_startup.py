@@ -80,8 +80,25 @@ def _install_stubs() -> dict[str, types.ModuleType | None]:
     ):
         yield (None, None)
 
+    class _FakeAESGCM:
+        def __init__(self, key):
+            self._key = bytes(key)
+
+        def encrypt(self, nonce, data, associated_data):
+            return bytes(data) + b".stubtag"
+
+        def decrypt(self, nonce, data, associated_data):
+            if not bytes(data).endswith(b".stubtag"):
+                raise ValueError("invalid tag")
+            return bytes(data[:-8])
+
     needed = {
         "anthropic": {"AsyncAnthropicFoundry": _FakeAnthropic, "AsyncAnthropic": _FakeAnthropic},
+        "cryptography": {},
+        "cryptography.hazmat": {},
+        "cryptography.hazmat.primitives": {},
+        "cryptography.hazmat.primitives.ciphers": {},
+        "cryptography.hazmat.primitives.ciphers.aead": {"AESGCM": _FakeAESGCM},
         "httpx": {"AsyncClient": object},
         "jwt": {"PyJWTError": _PyJWTError, "PyJWKClient": lambda *a, **kw: object(), "decode": lambda *a, **kw: {}},
         "uvicorn": {"run": lambda *a, **kw: None},
@@ -157,6 +174,8 @@ class AgentApiStartupTests(unittest.TestCase):
                 "/missions/{mission_id}",
                 "/missions/{mission_id}/feedback",
                 "/api/artifacts/workload-placement",
+                "/monitoring/rehydrate",
+                "/monitoring/brief",
                 "/cost",
                 "/stop",
                 "/runbook",
@@ -210,6 +229,7 @@ class AgentApiStartupTests(unittest.TestCase):
         import_to_pkg = {
             "anthropic": "anthropic",
             "azure": "azure-identity",
+            "cryptography": "pyjwt",
             "httpx": "httpx",
             "jwt": "pyjwt",
             "mcp": "mcp",

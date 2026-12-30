@@ -629,7 +629,7 @@ class VisualCardContractAndSecurityTests(unittest.TestCase):
         self.assertNotIn("<style", html.lower())
         self.assertTrue((ROOT / "buddy/app/monitoring-card.js").is_file())
         wb_js = (ROOT / "buddy/app/workbench.js").read_text(encoding="utf-8")
-        self.assertIn("monitoring-card.js?v=1", wb_js)
+        self.assertIn("monitoring-card.js?v=2", wb_js)
 
         app_js = (ROOT / "buddy/app/app.js").read_text(encoding="utf-8")
         self.assertIn("turnPayload.stickyProvenance = stickyProv", app_js)

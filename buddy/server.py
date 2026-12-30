@@ -1633,6 +1633,8 @@ class BuddyState:
             if re.search(r"\bschedule\b", combined, re.IGNORECASE):
                 return "schedule"
             return "alert"
+        if "avd-morning-brief/v1" in combined.lower():
+            return "schedule"
         if sticky_finding_only is True:
             return "alert"
         return None
@@ -1808,6 +1810,88 @@ class BuddyState:
             raise RuntimeError(f"timeline card sink leak check failed: {leak_findings!r}")
         _ = operator_claim
         return card
+
+    @staticmethod
+    def _enforce_brief_sticky_readonly(brief: Mapping[str, Any]) -> dict[str, Any]:
+        out = dict(brief)
+        out["schema"] = "avd-morning-brief/v1"
+        out["provenance"] = {
+            "source": "schedule",
+            "threadStartedBy": "schedule",
+            "runMode": "read-only",
+            "findingOnly": True,
+            "sticky": True,
+        }
+        out["runMode"] = "read-only"
+        out["findingOnly"] = True
+        out["threadStartedBy"] = "schedule"
+        out["source"] = "schedule"
+        out["sticky"] = True
+        out.pop("plan", None)
+        if isinstance(out.get("timelineCard"), dict):
+            tl = dict(out["timelineCard"])
+            tl.pop("plan", None)
+            out["timelineCard"] = tl
+        return out
+
+    def _check_brief_sink_safety(self, brief: Mapping[str, Any]) -> None:
+        scrubbed = json.loads(json.dumps(brief, default=str))
+        if isinstance(scrubbed, dict) and isinstance(scrubbed.get("runbooks"), list):
+            for rb in scrubbed["runbooks"]:
+                if (
+                    isinstance(rb, dict)
+                    and isinstance(rb.get("runbook"), str)
+                    and re.fullmatch(r"(?:hosts|cost|intune|users|readiness|deploy)\.[a-z0-9][a-z0-9-]*", rb["runbook"])
+                ):
+                    rb["runbook"] = "runbook-id"
+        leaks = scan_issue_leaks.scan_sink_text(
+            json.dumps(scrubbed, sort_keys=True),
+            allowed_guids=scan_issue_leaks.load_public_ids(ROOT),
+        )
+        if leaks:
+            raise RuntimeError(f"morning brief sink leak check failed: {leaks!r}")
+
+    def build_monitoring_brief(
+        self,
+        *,
+        operator_claim: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Build a deterministic, zero-LLM `avd-morning-brief/v1` payload for offline/demo mode."""
+        now_dt = datetime.now(UTC)
+        date_utc = now_dt.strftime("%Y-%m-%d")
+        timeline_card = self.build_monitoring_timeline_card(
+            query_string="threadStartedBy=schedule",
+            operator_claim=operator_claim,
+        )
+        brief: dict[str, Any] = {
+            "schema": "avd-morning-brief/v1",
+            "briefId": f"brief-{date_utc}",
+            "generatedAtUtc": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "dateUtc": date_utc,
+            "provenance": {
+                "source": "schedule",
+                "threadStartedBy": "schedule",
+                "runMode": "read-only",
+                "findingOnly": True,
+                "sticky": True,
+            },
+            "quota": {
+                "maxDailyBriefs": 1,
+                "briefsSentToday": 0,
+                "maxBriefTokensUsd": 0.0,
+                "llmTokensUsed": 0,
+            },
+            "overallOutcome": str(timeline_card.get("triageOutcome") or "clear"),
+            "runbooks": [],
+            "followUpCatalogQueries": [
+                "wvd-host-input-delay-24h",
+                "wvd-connection-transport-rtt-24h",
+            ],
+            "timelineCard": timeline_card,
+        }
+        brief = self._enforce_brief_sticky_readonly(brief)
+        self._check_brief_sink_safety(brief)
+        return brief
 
     def _server_events(self) -> set[str]:
         """Server-derived events that client screen state can add to, never remove (F2)."""
@@ -3424,6 +3508,54 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(200, card, no_store=True, extra_headers={"Pragma": "no-cache"})
                 return
 
+            if path == "/api/monitoring/brief":
+                brief_headers = {"Pragma": "no-cache"}
+                if not mcp_kill_switch.is_monitoring_triage_enabled():
+                    self._send_json(503, {"error": "monitoring-triage-disabled"}, no_store=True, extra_headers=brief_headers)
+                    return
+                local_sw = mcp_tools.read_local_switch_position(state.mcp_core.switch_file)
+                if state.switch_position == "halt-all" or local_sw in ("halt-all", "unreadable"):
+                    self._send_json(503, {"error": "halt-all"}, no_store=True, extra_headers=brief_headers)
+                    return
+                principal = self._require_principal()
+                if principal is None:
+                    return
+                if not state.sim_mode and state.agent_api_url:
+                    try:
+                        st, raw_b, _rh = state._agent_api_raw_request(
+                            "/monitoring/brief",
+                            method="GET",
+                            operator_claim=principal,
+                            timeout=5.0,
+                            max_bytes=131072,
+                        )
+                        if st == 200 and raw_b:
+                            brief_payload = json.loads(raw_b.decode("utf-8"))
+                            if not isinstance(brief_payload, dict) or brief_payload.get("schema") != "avd-morning-brief/v1":
+                                raise ValueError("invalid brief payload")
+                            enforced = state._enforce_brief_sticky_readonly(brief_payload)
+                            state._check_brief_sink_safety(enforced)
+                            self._send_json(200, enforced, no_store=True, extra_headers=brief_headers)
+                            return
+                        if st == 403:
+                            self._send_json(403, {"error": "forbidden"}, no_store=True, extra_headers=brief_headers)
+                            return
+                        if st == 503:
+                            self._send_json(503, {"error": "monitoring-brief-unavailable"}, no_store=True, extra_headers=brief_headers)
+                            return
+                    except Exception:  # noqa: BLE001 - fail closed on upstream or sink-check errors
+                        self._send_json(502, {"error": "monitoring-brief-unavailable"}, no_store=True, extra_headers=brief_headers)
+                        return
+                    self._send_json(502, {"error": "monitoring-brief-unavailable"}, no_store=True, extra_headers=brief_headers)
+                    return
+                try:
+                    brief_data = state.build_monitoring_brief(operator_claim=principal)
+                except Exception:  # noqa: BLE001 - fail closed without echoing internal leak details
+                    self._send_json(500, {"error": "monitoring-brief-unavailable"}, no_store=True, extra_headers=brief_headers)
+                    return
+                self._send_json(200, brief_data, no_store=True, extra_headers=brief_headers)
+                return
+
             if path == "/api/monitoring/rehydrate":
                 self._handle_rehydrate(query=parsed.query, body=None)
                 return
@@ -3646,6 +3778,103 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                         "value": handle,
                         "rehydrated": False,
                         "outcome": outcome,
+                    },
+                    no_store=True,
+                    extra_headers=rehydrate_headers,
+                )
+                return
+            if outcome == "miss" and not state.sim_mode and state.agent_api_url:
+                try:
+                    def _hdr_tokens(val: object) -> str:
+                        if isinstance(val, (list, tuple, set, frozenset)):
+                            joined = " ".join(str(x) for x in val)
+                        else:
+                            joined = str(val or "")
+                        return joined.replace("\r", " ").replace("\n", " ").strip()
+
+                    idem_hdr = (self.headers.get("X-Idempotency-Key") or "").strip()
+                    if idem_hdr and len(idem_hdr) <= 128 and not any(c in idem_hdr for c in "\r\n"):
+                        rehydrate_idem = idem_hdr
+                    else:
+                        p_oid = str(principal.get("oid") or principal.get("sub") or "")
+                        rehydrate_idem = hashlib.sha256(
+                            f"rehydrate|{p_oid}|{mission_id}|{handle}".encode()
+                        ).hexdigest()[:32]
+                    st, raw_b, rh = state._agent_api_raw_request(
+                        "/monitoring/rehydrate",
+                        method="POST",
+                        body={"missionId": mission_id, "handle": handle},
+                        operator_claim=principal,
+                        idempotency_key=rehydrate_idem,
+                        extra_headers={
+                            "X-Avd-Operator-Scopes": _hdr_tokens(principal.get("scp")),
+                            "X-Avd-Operator-Roles": _hdr_tokens(principal.get("roles")),
+                        },
+                        timeout=5.0,
+                        max_bytes=65536,
+                    )
+                    try:
+                        data = json.loads(raw_b.decode("utf-8")) if raw_b else {}
+                    except ValueError:
+                        data = {}
+                    if not isinstance(data, dict):
+                        data = {}
+                    if st in (200, 403, 503) and (
+                        "clear-site-data" in rh
+                        or data.get("clearSiteData") is True
+                        or data.get("outcome") == "expired"
+                    ):
+                        rehydrate_headers["Clear-Site-Data"] = '"cache", "storage"'
+                    if st == 403:
+                        self._send_json(
+                            403,
+                            {
+                                "error": "forbidden",
+                                "missionId": mission_id,
+                                "handle": handle,
+                                "value": handle,
+                                "rehydrated": False,
+                                "outcome": "unauthorized",
+                            },
+                            no_store=True,
+                            extra_headers=rehydrate_headers,
+                        )
+                        return
+                    if st == 503:
+                        self._send_json(
+                            503,
+                            {"error": "service-unavailable"},
+                            no_store=True,
+                            extra_headers=rehydrate_headers,
+                        )
+                        return
+                    if st == 200:
+                        remote_outcome = str(data.get("outcome") or "miss")
+                        remote_ok = bool(data.get("rehydrated")) and remote_outcome == "resolved"
+                        remote_val = str(data.get("value") or handle) if remote_ok else handle
+                        self._send_json(
+                            200,
+                            {
+                                "missionId": mission_id,
+                                "handle": handle,
+                                "value": remote_val,
+                                "rehydrated": remote_ok,
+                                "outcome": remote_outcome,
+                            },
+                            no_store=True,
+                            extra_headers=rehydrate_headers,
+                        )
+                        return
+                except Exception:  # noqa: BLE001 - fail closed returning opaque handle
+                    pass
+                self._send_json(
+                    200,
+                    {
+                        "missionId": mission_id,
+                        "handle": handle,
+                        "value": handle,
+                        "rehydrated": False,
+                        "outcome": "miss",
                     },
                     no_store=True,
                     extra_headers=rehydrate_headers,
