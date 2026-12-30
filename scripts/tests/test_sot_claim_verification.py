@@ -377,6 +377,8 @@ class EvidenceC26WriteGateTests(unittest.TestCase):
         self.assertEqual(comm["storageEndpointSuffix"], "core.windows.net")
         self.assertIs(comm["capabilities"]["win365Supported"], True)
         self.assertIs(comm["capabilities"]["win365RequiresAnc"], False)
+        self.assertIs(comm["capabilities"]["win365Frontline"], True)
+        self.assertIs(comm["capabilities"]["win365FrontlineShared"], True)
 
         gov = gate_evidence.resolve_cloud_environment("usgov")
         self.assertEqual(gov["resourceManager"], "https://management.usgovcloudapi.net")
@@ -384,7 +386,9 @@ class EvidenceC26WriteGateTests(unittest.TestCase):
         self.assertEqual(gov["logAnalyticsEndpoint"], "https://api.loganalytics.us")
         self.assertEqual(gov["storageEndpointSuffix"], "core.usgovcloudapi.net")
         self.assertIs(gov["capabilities"]["win365RequiresAnc"], False)
+        self.assertIs(gov["capabilities"]["win365Frontline"], True)
         self.assertIs(gov["capabilities"]["win365FrontlineSupported"], True)
+        self.assertIs(gov["capabilities"]["win365FrontlineShared"], False)
         self.assertIs(gov["capabilities"]["confidentialVms"], False)
         self.assertIs(gov["capabilities"]["bastionDeveloperSku"], False)
 
@@ -438,6 +442,28 @@ class EvidenceC26WriteGateTests(unittest.TestCase):
         )
         self.assertTrue(any("win365Frontline='unknown'" in r for r in r4), r4)
 
+        # win365FrontlineShared passes when True in commercial and fails closed when False, 'unknown', or missing
+        self.assertEqual(
+            gate_evidence.cloud_refusals(
+                _valid_c26_plan("commercial", targetSurface="win365", provisioningMode="frontlineShared")
+            ),
+            [],
+        )
+        for bad_shared_val in (False, "unknown", "__MISSING__"):
+            custom_shared = copy.deepcopy(gate_evidence.CLOUD_ENVIRONMENTS)
+            if bad_shared_val == "__MISSING__":
+                custom_shared["commercial"]["capabilities"].pop("win365FrontlineShared", None)
+            else:
+                custom_shared["commercial"]["capabilities"]["win365FrontlineShared"] = bad_shared_val
+            r_shared = gate_evidence.cloud_refusals(
+                _valid_c26_plan("commercial", targetSurface="win365", provisioningMode="frontlineShared"),
+                cloud_envs=custom_shared,
+            )
+            self.assertTrue(
+                any("win365FrontlineShared" in r and "commercial" in r for r in r_shared),
+                (bad_shared_val, r_shared),
+            )
+
         # Generic requiredCapabilities blocks False and 'unknown'
         r5 = gate_evidence.cloud_refusals(
             _valid_c26_plan("usgov", requiredCapabilities=["confidentialVms"]),
@@ -465,6 +491,38 @@ class GrammarBoundsAndKernelTests(unittest.TestCase):
                 token = f"c26:{env['id']}.{cap}"
                 self.assertEqual(sot.classify_citation(token), ("c26", token))
         self.assertEqual(sot.sanitize_citation_token("ref:BAD/TOKEN"), "<invalid-id>")
+
+    def test_real_vendored_c26_win365_frontline_shared_claims(self) -> None:
+        idx, ce, cb = cc._load_sot_bundle(ROOT)
+        fresh_ok = {"references": {r["id"]: {"status": "ok"} for r in idx["references"] if "id" in r}}
+
+        gov_neg = {
+            "claim_type": "negative_claim",
+            "consequence": "advisory",
+            "sot_citations": ["c26:usgov.win365FrontlineShared"],
+            "c26_assertion": {"cloud": "usgov", "capability": "win365FrontlineShared", "asserted_bool": False},
+        }
+        v_gov_neg = sot.verify_claim(gov_neg, "usgov", idx, ce, cb, fresh_ok, None, True)
+        self.assertEqual(v_gov_neg["verdict"], cc.SUPPORTED, v_gov_neg)
+
+        gov_wrong = {
+            "claim_type": "sot_citation",
+            "consequence": "advisory",
+            "sot_citations": ["c26:usgov.win365FrontlineShared"],
+            "c26_assertion": {"cloud": "usgov", "capability": "win365FrontlineShared", "asserted_bool": True},
+        }
+        v_gov_wrong = sot.verify_claim(gov_wrong, "usgov", idx, ce, cb, fresh_ok, None, True)
+        self.assertEqual(v_gov_wrong["verdict"], cc.UNSUPPORTED, v_gov_wrong)
+        self.assertIn("c26-polarity-mismatch", v_gov_wrong["reasons"])
+
+        comm_pos = {
+            "claim_type": "sot_citation",
+            "consequence": "advisory",
+            "sot_citations": ["c26:commercial.win365FrontlineShared"],
+            "c26_assertion": {"cloud": "commercial", "capability": "win365FrontlineShared", "asserted_bool": True},
+        }
+        v_comm_pos = sot.verify_claim(comm_pos, "commercial", idx, ce, cb, fresh_ok, None, True)
+        self.assertEqual(v_comm_pos["verdict"], cc.SUPPORTED, v_comm_pos)
 
     def test_resource_bounds(self) -> None:
         with self.assertRaises(ValueError):

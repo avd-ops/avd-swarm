@@ -37,6 +37,10 @@
       "win365Frontline": [
         "ref:windows-365-intune#provisioning-policy-sso"
       ],
+      "win365FrontlineShared": [
+        "ref:win365-flex-overview#flex-shared-global-cloud-only",
+        "ref:win365-gov-requirements#flex-shared-single-region"
+      ],
       "win365MicrosoftHostedNetwork": [
         "ref:windows-365-intune#anc-health-checks"
       ],
@@ -78,6 +82,9 @@
       "win365Frontline": [
         "ref:win365-gov-overview#gcch-offerings-il4",
         "ref:win365-gov-requirements#gcc-gcch-regions-enterprise-flex-dedicated"
+      ],
+      "win365FrontlineShared": [
+        "ref:win365-flex-overview#flex-shared-global-cloud-only"
       ],
       "win365MicrosoftHostedNetwork": [
         "ref:win365-whats-new-gov-mhn#gcch-mhn-multi-region",

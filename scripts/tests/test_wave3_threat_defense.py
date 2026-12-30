@@ -58,8 +58,8 @@ def _load_gateway_guard() -> types.ModuleType:
 
 gateway_guard = _load_gateway_guard()
 
-EXPECTED_V511_COMMIT = "fd2a266df37dff13db95caac294884654d59ddee"
-EXPECTED_V511_DIGESTS = {
+EXPECTED_V512_COMMIT = "8d7ff694aa35e78b3f877d75eb81787ad004546e"
+EXPECTED_V512_DIGESTS = {
     "threat-register.json": "35a56ac348a3341a1cbeb1de73d443655646dac2a0720232196c57dc235ba5eb",
     "schemas/threat-register.schema.json": "656df4b1ccc815284bbf21513aa241171d54e3b18c6a15df05b552990d941225",
     "schemas/threat-triage.schema.json": "7a9637c9120da09003fc2fcc6ce2dfeb15bf3e9ecedf8b1fd21f32a7bc455b78",
@@ -68,18 +68,18 @@ NOW_DT = datetime(2026, 12, 30, 12, 0, 0, tzinfo=UTC)
 
 
 class PinsAndMcpAllowlistInvariantTests(unittest.TestCase):
-    def test_pins_v511_and_vendored_c38_c39_contracts_verify_cleanly(self) -> None:
+    def test_pins_v512_and_vendored_c38_c39_contracts_verify_cleanly(self) -> None:
         pins = json.loads((ROOT / "contracts" / "PINS.json").read_text(encoding="utf-8"))
         assess = pins["sources"]["avd-assess"]
-        self.assertEqual(assess["commit"], EXPECTED_V511_COMMIT)
-        for rel, expected_sha in EXPECTED_V511_DIGESTS.items():
+        self.assertEqual(assess["commit"], EXPECTED_V512_COMMIT)
+        for rel, expected_sha in EXPECTED_V512_DIGESTS.items():
             self.assertEqual(assess["files"].get(rel), expected_sha, rel)
             actual_sha = hashlib.sha256((ROOT / "contracts" / rel).read_bytes()).hexdigest()
             self.assertEqual(actual_sha, expected_sha, rel)
 
         self.assertEqual(check_runbooks.check(ROOT), [])
         pyproject_text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        for rel in EXPECTED_V511_DIGESTS:
+        for rel in EXPECTED_V512_DIGESTS:
             self.assertIn(f"contracts/{rel}", pyproject_text)
 
     def test_mcp_allowlist_unchanged_at_12_zero_new_security_tools(self) -> None:

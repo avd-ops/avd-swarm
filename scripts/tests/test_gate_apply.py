@@ -249,18 +249,59 @@ class GateApplyTests(unittest.TestCase):
         self.assertEqual(bad_oidc["status"], "refused")
         self.assertGreaterEqual(bad_oidc["failedCount"], 4)
 
-        # Under avd-assess@v5.8.0, usgov has Windows 365 MHN and Frontline parity
+        # Under avd-assess@v5.12.0, usgov allows Frontline Dedicated (win365Frontline=True)
+        # while failing closed on Frontline Shared (win365FrontlineShared=False).
         from copy import deepcopy
 
         from avd_gate import evidence as gate_evidence
 
-        w365_plan = valid_plan(usgov_live)
-        w365_plan["cloud"] = "usgov"
-        w365_plan["why"]["cloud"] = "usgov"
-        w365_plan["targetSurface"] = "win365"
-        w365_plan["networkConnectionType"] = "mhn"
-        w365_plan["provisioningMode"] = "frontline"
-        self.assertEqual(gate_evidence.cloud_refusals(w365_plan, usgov_live), [])
+        for ded_mode in ("frontline", "frontlineDedicated"):
+            w365_plan = valid_plan(usgov_live)
+            w365_plan["cloud"] = "usgov"
+            w365_plan["why"]["cloud"] = "usgov"
+            w365_plan["targetSurface"] = "win365"
+            w365_plan["networkConnectionType"] = "mhn"
+            w365_plan["provisioningMode"] = ded_mode
+            self.assertEqual(gate_evidence.cloud_refusals(w365_plan, usgov_live), [], ded_mode)
+
+        for shared_mode in ("frontlineShared", "flex-shared"):
+            shared_gov = valid_plan(usgov_live)
+            shared_gov["cloud"] = "usgov"
+            shared_gov["why"]["cloud"] = "usgov"
+            shared_gov["targetSurface"] = "win365"
+            shared_gov["provisioningMode"] = shared_mode
+            shared_gov_reasons = gate_evidence.cloud_refusals(shared_gov, usgov_live)
+            self.assertTrue(any("win365FrontlineShared" in r and "usgov" in r for r in shared_gov_reasons), shared_gov_reasons)
+
+        comm_live = valid_live_state()
+        comm_live["cloud"] = "commercial"
+        comm_shared = valid_plan(comm_live)
+        comm_shared["cloud"] = "commercial"
+        comm_shared["why"]["cloud"] = "commercial"
+        comm_shared["targetSurface"] = "win365"
+        comm_shared["provisioningMode"] = "frontlineShared"
+        self.assertEqual(gate_evidence.cloud_refusals(comm_shared, comm_live), [])
+
+        # Mixed plan Dedicated + state Shared (via provisioningMode or win365-handoff/v1 fields) MUST fail closed in usgov
+        mixed_state_cases = (
+            {"provisioningMode": "frontlineShared"},
+            {"edition": "flex-shared"},
+            {"provisioningType": "shared"},
+            {"policyStarter": {"provisioningType": "shared"}},
+            {"concurrencyMode": "shared-non-persistent-1-to-1"},
+        )
+        for state_extra in mixed_state_cases:
+            mixed_plan = valid_plan(usgov_live)
+            mixed_plan["cloud"] = "usgov"
+            mixed_plan["why"]["cloud"] = "usgov"
+            mixed_plan["targetSurface"] = "win365"
+            mixed_plan["provisioningMode"] = "frontline"
+            mixed_state = {**usgov_live, **state_extra}
+            mixed_reasons = gate_evidence.cloud_refusals(mixed_plan, mixed_state)
+            self.assertTrue(
+                any("win365FrontlineShared" in r and "usgov" in r for r in mixed_reasons),
+                (state_extra, mixed_reasons),
+            )
 
         # Disabled capabilities in usgov (confidentialVms, bastionDeveloperSku) fail closed via check_plan
         for disabled_cap in ("confidentialVms", "bastionDeveloperSku"):

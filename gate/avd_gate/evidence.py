@@ -419,14 +419,81 @@ def cloud_refusals(
 
     # 3-state C26 capability gates: 'unknown' and False both fail closed on dependent writes.
     caps = expected.get("capabilities") if isinstance(expected.get("capabilities"), dict) else {}
-    if plan.get("targetSurface") == "win365":
+
+    def _win365_modes(src: object) -> tuple[bool, bool]:
+        if not isinstance(src, dict):
+            return False, False
+        prov_mode = str(src.get("provisioningMode") or "").strip().lower()
+        frontline_mode = str(src.get("frontlineMode") or "").strip().lower()
+        target = str(src.get("target") or "").strip().lower()
+        edition = str(src.get("edition") or "").strip().lower()
+        prov_type = str(src.get("provisioningType") or "").strip().lower()
+        policy_starter = src.get("policyStarter")
+        starter_prov_type = (
+            str(policy_starter.get("provisioningType") or "").strip().lower()
+            if isinstance(policy_starter, dict)
+            else ""
+        )
+        concurrency_mode = str(src.get("concurrencyMode") or "").strip().lower()
+
+        dedicated = (
+            prov_mode
+            in {
+                "frontline",
+                "frontlinededicated",
+                "frontline-dedicated",
+                "frontline_dedicated",
+                "flex-dedicated",
+                "flexdedicated",
+            }
+            or frontline_mode == "dedicated"
+            or target == "win365-flex-dedicated"
+            or edition == "flex-dedicated"
+        )
+        shared = (
+            prov_mode
+            in {
+                "frontlineshared",
+                "frontline-shared",
+                "frontline_shared",
+                "win365frontlineshared",
+                "flex-shared",
+                "flexshared",
+                "flex_shared",
+            }
+            or frontline_mode == "shared"
+            or target == "win365-flex-shared"
+            or edition == "flex-shared"
+            or prov_type == "shared"
+            or starter_prov_type == "shared"
+            or concurrency_mode == "shared-non-persistent-1-to-1"
+        )
+        return dedicated, shared
+
+    is_win365_surface = (
+        plan.get("targetSurface") == "win365"
+        or (isinstance(state, dict) and state.get("targetSurface") == "win365")
+        or plan.get("schema") == "win365-handoff/v1"
+        or plan.get("type") == "win365-handoff/v1"
+        or (isinstance(state, dict) and (state.get("schema") == "win365-handoff/v1" or state.get("type") == "win365-handoff/v1"))
+    )
+    plan_dedicated, plan_shared = _win365_modes(plan)
+    state_dedicated, state_shared = _win365_modes(state)
+    is_frontline_dedicated = plan_dedicated or state_dedicated
+    is_frontline_shared = plan_shared or state_shared
+
+    if is_win365_surface or is_frontline_dedicated or is_frontline_shared:
         if not _cap_is_true(caps, "win365Supported"):
             out.append(
                 f"C26: Windows 365 is unsupported or unknown (win365Supported={caps.get('win365Supported', 'missing')!r}) "
                 f"in cloud {plan_cloud!r}"
             )
-        net_kind = str(plan.get("networkConnectionType") or state.get("networkConnectionType") or "").lower()
-        if net_kind == "mhn":
+        net_kinds = {
+            str(src.get("networkConnectionType") or src.get("networkMode") or "").strip().lower()
+            for src in (plan, state)
+            if isinstance(src, dict)
+        } - {""}
+        if "mhn" in net_kinds:
             if not _cap_is_true(caps, "win365MicrosoftHostedNetwork"):
                 out.append(
                     f"C26: Windows 365 Microsoft Hosted Network (MHN) is unsupported or unknown in cloud {plan_cloud!r}; ANC is required"
@@ -436,16 +503,20 @@ def cloud_refusals(
                     f"C26: Windows 365 ANC requirement (win365RequiresAnc={caps.get('win365RequiresAnc', 'missing')!r}) "
                     f"blocks MHN/ANC-free write in cloud {plan_cloud!r}"
                 )
-        elif net_kind == "anc" and not _cap_is_true(caps, "win365AzureNetworkConnection"):
+        if "anc" in net_kinds and not _cap_is_true(caps, "win365AzureNetworkConnection"):
             out.append(
                 f"C26: Windows 365 Azure Network Connection (ANC) is unsupported or unknown "
                 f"(win365AzureNetworkConnection={caps.get('win365AzureNetworkConnection', 'missing')!r}) in cloud {plan_cloud!r}"
             )
-        prov_mode = str(plan.get("provisioningMode") or state.get("provisioningMode") or "").lower()
-        if prov_mode == "frontline" and not _cap_is_true(caps, "win365FrontlineSupported"):
+        if is_frontline_dedicated and not _cap_is_true(caps, "win365FrontlineSupported"):
             out.append(
                 f"C26: Windows 365 Frontline provisioning mode is unsupported or unknown "
                 f"(win365Frontline={caps.get('win365Frontline', 'missing')!r}) in cloud {plan_cloud!r}"
+            )
+        if is_frontline_shared and not _cap_is_true(caps, "win365FrontlineShared"):
+            out.append(
+                f"C26: Windows 365 Frontline Shared provisioning mode is unsupported or unknown "
+                f"(win365FrontlineShared={caps.get('win365FrontlineShared', 'missing')!r}) in cloud {plan_cloud!r}"
             )
 
     if (
