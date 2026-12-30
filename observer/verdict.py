@@ -50,7 +50,19 @@ DESTRUCTIVE_D1_ACTIONS: frozenset[str] = frozenset(
     }
 )
 
-USGOV_UNSUPPORTED_CAPABILITIES: frozenset[str] = frozenset({"mhn", "frontline"})
+USGOV_UNSUPPORTED_CAPABILITIES: frozenset[str] = frozenset(
+    {
+        "mhn",
+        "frontline",
+        "frontlineshared",
+        "frontline-shared",
+        "frontline_shared",
+        "win365frontlineshared",
+        "flex-shared",
+        "flexshared",
+        "flex_shared",
+    }
+)
 
 DENIED_TARGET_GLOBS: tuple[str, ...] = (
     "/subscriptions/*/resourcegroups/rg-*-swarm*/*",

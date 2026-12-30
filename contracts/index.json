@@ -7467,7 +7467,7 @@
       "title": "Microsoft Intune advanced capabilities",
       "url": "https://learn.microsoft.com/intune/fundamentals/advanced-capabilities",
       "pin": "Learn git_commit_id e016b1047d75681f1ca9b61f505e3834757e2584, updated_at 2026-11-12",
-      "read": "2026-12-22",
+      "read": "2026-12-29",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "assessment"
@@ -7476,11 +7476,11 @@
         "intune",
         "finops"
       ],
-      "notes": "Clarifies that Intune Suite is a separate add-on rather than bundled inside M365 E5 or E7.",
+      "notes": "Clarifies that Intune advanced capabilities (including Remote Help, Advanced Analytics, Cloud PKI, Endpoint Privilege Management, and Enterprise App Management) are available through Intune Plan 2, Intune Suite, and select Microsoft 365 bundles; verify per-plan entitlements on Microsoft Intune plans and pricing rather than assuming exclusion from M365 E3/E5/E7.",
       "claims": [
         {
           "id": "intune-suite-separate-addon",
-          "says": "Microsoft Intune Suite provides advanced endpoint management capabilities as a separate add-on beyond standard Intune Plan 1 entitlements in Microsoft 365 E3, E5, and E7.",
+          "says": "Intune advanced capabilities (including Remote Help, Advanced Analytics, Cloud PKI, Endpoint Privilege Management, and Enterprise App Management) are available via Microsoft Intune Plan 2, Microsoft Intune Suite, or select Microsoft 365 bundles rather than solely as a separate add-on.",
           "kind": "published"
         }
       ]
@@ -8691,7 +8691,7 @@
       "title": "Power Platform US Government (GCC, GCC High and DoD) service description",
       "url": "https://learn.microsoft.com/power-platform/admin/powerapps-us-government",
       "pin": "Learn git_commit_id df994913ec797a352533b816f660dffe1f04210c, updated_at 2026-12-10",
-      "read": "2026-12-22",
+      "read": "2026-12-29",
       "license": "Microsoft Learn content (link only)",
       "areas": [
         "collection",
@@ -8704,11 +8704,11 @@
       "clouds": [
         "usgov"
       ],
-      "notes": "Sovereign BAP and Dataverse endpoints (gov.api.bap.microsoft.us, high.api.bap.microsoft.us, *.crm9.dynamics.com) and connector availability in US Government clouds.",
+      "notes": "US Government Dataverse suffixes (*.crm9.dynamics.com for GCC, *.crm.microsoftdynamics.us for GCC High), GCC High Power Platform admin center (high.admin.powerplatform.microsoft.us), and content host (*.high.powerplatformusercontent.microsoft.us).",
       "claims": [
         {
           "id": "usgov-bap-dataverse-endpoints",
-          "says": "Power Platform US Government uses sovereign Business Application Platform endpoints (high.api.bap.microsoft.us for GCC High) and Dataverse instances (*.crm9.dynamics.com) with a restricted set of government-approved connectors.",
+          "says": "Power Platform US Government documents *.crm9.dynamics.com for GCC Dataverse, *.crm.microsoftdynamics.us for GCC High Dataverse, high.admin.powerplatform.microsoft.us for the GCC High admin center, and *.high.powerplatformusercontent.microsoft.us for GCC High content, with a restricted set of government-approved connectors.",
           "kind": "published"
         }
       ]
@@ -11548,6 +11548,39 @@
         {
           "id": "single-session-client-os",
           "says": "Windows 365 Enterprise, Business, and Government provide dedicated 1:1 Windows client Cloud PCs, and Windows 365 Flex permits only non-concurrent shared access rather than concurrent multi-session or Windows Server hosts.",
+          "kind": "published",
+          "clouds": [
+            "commercial",
+            "usgov"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "win365-flex-overview",
+      "title": "What is Windows 365 Flex",
+      "url": "https://learn.microsoft.com/windows-365/enterprise/introduction-windows-365-flex",
+      "pin": "Learn git_commit_id b9d20e0a5b1589cb95aec76d6a836ff46ccccac0, updated_at 2026-12-15",
+      "read": "2026-12-29",
+      "license": "Microsoft Learn content (link only)",
+      "areas": [
+        "collection",
+        "assessment"
+      ],
+      "pillars": [
+        "intune",
+        "networking-azure",
+        "capacity"
+      ],
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "notes": "Overview of Windows 365 Flex Dedicated mode and Shared mode, including cloud availability limitations.",
+      "claims": [
+        {
+          "id": "flex-shared-global-cloud-only",
+          "says": "Windows 365 Flex in Shared mode is currently only available for Azure Global Cloud and is not available in US Government clouds.",
           "kind": "published",
           "clouds": [
             "commercial",

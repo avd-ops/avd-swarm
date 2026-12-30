@@ -25,7 +25,7 @@ import vendor_sync
 from avd_gate import apply as gate_apply
 from avd_swarm_mcp import contracts, tools
 
-EXPECTED_PIN_COMMIT = "fd2a266df37dff13db95caac294884654d59ddee"
+EXPECTED_PIN_COMMIT = "8d7ff694aa35e78b3f877d75eb81787ad004546e"
 STATIC_LEARN_LINKS = [
     "https://learn.microsoft.com/azure/virtual-desktop/azure-local-overview",
     "https://learn.microsoft.com/azure/virtual-desktop/hybrid-overview",

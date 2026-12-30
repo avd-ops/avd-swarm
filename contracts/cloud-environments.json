@@ -75,6 +75,7 @@
         "win365AzureNetworkConnection": true,
         "win365CrossCloudAnc": false,
         "win365Frontline": true,
+        "win365FrontlineShared": true,
         "win365Supported": true,
         "win365RequiresAnc": false,
         "bastionDeveloperSku": true,
@@ -157,7 +158,7 @@
       "powerPlatform": {
         "bapEndpoint": "https://high.api.bap.microsoft.us",
         "flowEndpoint": "https://high.flow.microsoft.us",
-        "powerPlatformSuffix": "High.powerplatform.us",
+        "powerPlatformSuffix": "high.powerplatform.microsoft.us",
         "pacCloud": "UsGovHigh",
         "dataverseSuffixes": [
           "crm.microsoftdynamics.us"
@@ -186,6 +187,7 @@
         "win365AzureNetworkConnection": true,
         "win365CrossCloudAnc": true,
         "win365Frontline": true,
+        "win365FrontlineShared": false,
         "win365Supported": true,
         "win365RequiresAnc": false,
         "bastionDeveloperSku": false,
@@ -297,6 +299,7 @@
         "win365AzureNetworkConnection": true,
         "win365CrossCloudAnc": false,
         "win365Frontline": true,
+        "win365FrontlineShared": true,
         "win365Supported": true,
         "win365RequiresAnc": false,
         "bastionDeveloperSku": true,
@@ -378,7 +381,7 @@
       "powerPlatform": {
         "bapEndpoint": "https://high.api.bap.microsoft.us",
         "flowEndpoint": "https://high.flow.microsoft.us",
-        "powerPlatformSuffix": "High.powerplatform.us",
+        "powerPlatformSuffix": "high.powerplatform.microsoft.us",
         "pacCloud": "UsGovHigh",
         "dataverseSuffixes": [
           "crm.microsoftdynamics.us"
@@ -407,6 +410,7 @@
         "win365AzureNetworkConnection": true,
         "win365CrossCloudAnc": true,
         "win365Frontline": true,
+        "win365FrontlineShared": false,
         "win365Supported": true,
         "win365RequiresAnc": false,
         "bastionDeveloperSku": false,

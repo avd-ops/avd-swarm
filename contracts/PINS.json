@@ -3,13 +3,13 @@
   "sources": {
     "avd-assess": {
       "url": "https://github.com/avd-ops/avd-assess",
-      "commit": "fd2a266df37dff13db95caac294884654d59ddee",
+      "commit": "8d7ff694aa35e78b3f877d75eb81787ad004546e",
       "files": {
         "fact-register.json": "a43354703e3169a38f34f095a3aa1e005dfa612d85ecdcd22198f6b5f8013668",
-        "index.json": "fc04cdd77177ef4c3eda1a65557862957b4c7c58eae4d2055bc108308573a5d5",
+        "index.json": "ff2cd2b5e0ee388d59f2e7d3d3d0e0c0babfad3882c35f41a551aab87a217736",
         "map.json": "1247fcddf1ae58146db3c6ad5ceedf1556792efcfd90a3067adf8910b8202104",
-        "cloud-environments.json": "4d1c7eb82fbe44295da88b2ff0021ce10c0a06cfdd3b10238af77ceab228c34c",
-        "c26-bindings.json": "aa935085aefcc6485b19ccd2bc477cde92fad7439c8d1f62480b38fbb954953b",
+        "cloud-environments.json": "49cef352b93a46266087aaaf83bff7b97597ef2c387d4c8a364f4b7a87fd804b",
+        "c26-bindings.json": "108bbd4aa7b3c29d6db1950d179b234b0d8f29bbec8bd5eef4c1ba029a2c3081",
         "threat-register.json": "35a56ac348a3341a1cbeb1de73d443655646dac2a0720232196c57dc235ba5eb",
         "schemas/threat-register.schema.json": "656df4b1ccc815284bbf21513aa241171d54e3b18c6a15df05b552990d941225",
         "schemas/threat-triage.schema.json": "7a9637c9120da09003fc2fcc6ce2dfeb15bf3e9ecedf8b1fd21f32a7bc455b78"
