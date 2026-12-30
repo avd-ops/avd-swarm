@@ -5,17 +5,14 @@
 html, strong, b, h1, h2, h3 { font-weight: 600; }
 
 body.buddy-body {
+  display: flex;
+  flex-direction: column;
   height: 100%;
+  min-height: 100dvh;
   margin: 0;
   background: var(--bg);
   color: var(--fg);
   font-family: var(--body);
-}
-
-body.buddy-body {
-  display: flex;
-  flex-direction: column;
-  min-height: 100dvh;
   overflow-x: hidden;
 }
 
@@ -1018,10 +1015,10 @@ body.buddy-body {
 
 /* Phase 3: 4-mode picker, composer mode select, snippet gate, and Red Team blocks (tokens only) */
 .mode-picker {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
-  margin: var(--space-2) 0 var(--space-3);
+  margin: var(--space-2) 0;
 }
 
 .mode-tile {
@@ -1030,12 +1027,13 @@ body.buddy-body {
   background: var(--bg);
   color: var(--fg);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
+  border-radius: var(--pill);
+  padding: var(--space-1) var(--space-3);
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
+  font: 600 0.85rem var(--body);
 }
 
 .mode-tile span {
@@ -1141,20 +1139,6 @@ body.buddy-body {
 .msg-details summary {
   color: var(--muted);
   font: 400 0.78rem var(--mono);
-}
-
-.mode-picker {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: var(--space-2) 0;
-}
-
-.mode-tile {
-  min-height: var(--tap);
-  padding: var(--space-1) var(--space-3);
-  font: 600 0.85rem var(--body);
-  border-radius: var(--pill);
 }
 
 .header-notice,
@@ -2207,28 +2191,14 @@ dialog.wb-dialog::backdrop {
   .wb-attention-chip {
     min-height: var(--tap);
   }
-  .wb-diff-table {
-    display: block;
-    overflow-x: auto;
-  }
 }
 
 @media (min-width: 1024px) and (max-width: 1199px) {
-  .wb-oversight-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .wb-flow-label {
     font-size: 8px;
   }
 }
 
-@media (min-width: 1200px) {
-  .wb-oversight-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-/* ADR 0074 Wave 3: Workload Placement & TCO cards (design-system tokens only, zero raw hex) */
 .wb-place-lz-card {
   border-color: var(--info);
   background: var(--info-soft);
@@ -2245,4 +2215,9 @@ dialog.wb-dialog::backdrop {
   align-self: flex-start;
   margin-top: var(--space-1);
 }
+
+.wb-mc-spark-strip { display: flex; align-items: flex-end; gap: 2px; height: 2.5rem; padding: var(--space-1); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.wb-mc-spark-col { flex: 1 1 0; min-width: 2px; background: var(--accent); }
+.wb-mc-spark-anomaly { background: var(--bad); }
+.wb-mc-h-25 { height: 25%; } .wb-mc-h-50 { height: 50%; } .wb-mc-h-75 { height: 75%; } .wb-mc-h-100 { height: 100%; }
 

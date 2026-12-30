@@ -1028,6 +1028,14 @@
       list.appendChild(row);
     }
     root.appendChild(list);
+
+    const mc = global.AvdMonitoringCard;
+    if (mc && p.timelineCard) {
+      const slot = el("div", "wb-trace-list");
+      slot.id = "wb-monitoring-timeline-slot";
+      mc.renderSessionTimelineCard(slot, p.timelineCard);
+      root.appendChild(slot);
+    }
   }
 
   function renderDeploy(env) {

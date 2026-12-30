@@ -541,6 +541,7 @@ def validate_against_schema(
 CONTRACT_SCHEMA_FILES: dict[str, str] = {
     "threat-register": "threat-register.schema.json",
     "threat-triage": "threat-triage.schema.json",
+    "session-timeline-card": "session-timeline-card.schema.json",
 }
 
 _CONTRACT_SCHEMA_ALIASES: dict[str, str] = {
@@ -548,6 +549,8 @@ _CONTRACT_SCHEMA_ALIASES: dict[str, str] = {
     "avd-threat-register/v1": "threat-register",
     "threat-triage": "threat-triage",
     "avd-threat-triage/v1": "threat-triage",
+    "session-timeline-card": "session-timeline-card",
+    "avd-session-timeline-card/v1": "session-timeline-card",
 }
 
 
@@ -578,6 +581,14 @@ def validate_threat_register(document: dict[str, Any], repo_root: Path) -> None:
 def validate_threat_triage(document: dict[str, Any], repo_root: Path) -> None:
     """Validate a C39 (`avd-threat-triage/v1`) payload against its vendored JSON Schema."""
     schema = load_contract_schema(repo_root, "threat-triage")
+    errors = validate_against_schema(document, schema)
+    if errors:
+        raise SchemaValidationError("; ".join(errors))
+
+
+def validate_session_timeline_card(document: dict[str, Any], repo_root: Path) -> None:
+    """Validate an `avd-session-timeline-card/v1` payload against its vendored JSON Schema."""
+    schema = load_contract_schema(repo_root, "session-timeline-card")
     errors = validate_against_schema(document, schema)
     if errors:
         raise SchemaValidationError("; ".join(errors))
@@ -643,6 +654,10 @@ class ArtifactSchemaRegistry:
     def validate_threat_triage(self, document: dict[str, Any]) -> None:
         """Validate a C39 (`avd-threat-triage/v1`) payload using cached schema."""
         self.validate_contract("threat-triage", document)
+
+    def validate_session_timeline_card(self, document: dict[str, Any]) -> None:
+        """Validate an `avd-session-timeline-card/v1` payload using cached schema."""
+        self.validate_contract("session-timeline-card", document)
 
     def validate_envelope(self, envelope: dict[str, Any]) -> None:
         errors = validate_against_schema(envelope, self.envelope_schema)

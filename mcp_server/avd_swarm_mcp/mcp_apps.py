@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import hashlib
 import html
+import math
 import re
 import urllib.parse
+from collections.abc import Mapping
 from typing import Any
 
-from .egress import normalize_untrusted_text
+from .egress import TYPED_HANDLE_RE, normalize_untrusted_text
 from .mission_overview import REF_ID_RE
 
 MCP_APP_CSP = (
@@ -45,6 +47,16 @@ _MISSION_CLAIM_BADGES: tuple[str, ...] = (
 )
 _MISSION_THREAD_ORDER: tuple[str, ...] = ("blocked", "active", "verifying", "done")
 
+MAX_CARD_METRIC_MS = 86_400_000.0
+_FORBIDDEN_FRAGMENT_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"<\s*(?:script|foreignobject|iframe|object|embed|style|link|meta|base|a)\b", re.IGNORECASE),
+    re.compile(r"\bon[a-z]+\s*=", re.IGNORECASE),
+    re.compile(r"\b(?:xlink:)?href\s*=", re.IGNORECASE),
+    re.compile(r"\b(?:src|formaction|action|style)\s*=", re.IGNORECASE),
+    re.compile(r"(?:javascript|vbscript|data)\s*:", re.IGNORECASE),
+    re.compile(r"\b(?:d|viewbox|fill|stroke|transform)\s*=", re.IGNORECASE),
+)
+
 SAMPLE_APP_SCHEMA_VERSIONS: dict[str, str] = {
     "posture": "estate-posture/v1",
     "plan": "plan-gate-inspector/v1",
@@ -61,6 +73,136 @@ def _sanitize_mcp_text(text: Any) -> str:
     """NFKC-normalize, strip C0/C1/bidi/zero-width/tag chars, and HTML-escape with quote=True."""
     cleaned = _CTRL_STRIP_RE.sub("", normalize_untrusted_text(str("" if text is None else text)))
     return html.escape(cleaned, quote=True)
+
+
+def sanitize_svg_or_html_fragment(fragment: Any) -> str:
+    """Strictly sanitize text/fragment for SVG/HTML cards (ADR 0082 R5).
+
+    Strips C0/C1/bidi/zero-width/Tag characters after NFKC normalization, refuses forbidden tags/attributes
+    (`<foreignObject>`, SVG `<a>`, `href`/`xlink:href`, `on*`, `javascript:`/`data:`, untrusted
+    `d`/`viewBox`/`fill`/`stroke`/`transform`/`style`), and escapes with `html.escape(..., quote=True)`.
+    """
+    raw = _CTRL_STRIP_RE.sub("", normalize_untrusted_text(str("" if fragment is None else fragment)))
+    unescaped = html.unescape(raw)
+    for check_str in (raw, unescaped):
+        for pat in _FORBIDDEN_FRAGMENT_PATTERNS:
+            if pat.search(check_str):
+                raise ValueError("Forbidden SVG/HTML vector detected in visual card fragment")
+    return html.escape(raw, quote=True)
+
+
+def clamp_finite_number(
+    value: Any,
+    *,
+    minimum: float = 0.0,
+    maximum: float = MAX_CARD_METRIC_MS,
+) -> float:
+    """Require finite numeric value (rejecting bool, NaN, Inf) and clamp to [minimum, maximum]."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise ValueError(f"Non-finite or non-numeric card metric value: {value!r}")
+    num = float(value)
+    return max(float(minimum), min(float(maximum), num))
+
+
+def validate_visual_card_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate and sanitize an `avd-session-timeline-card/v1` payload for zero-XSS/CSP-safe rendering."""
+    if not isinstance(payload, Mapping):
+        raise TypeError("Visual card payload must be a mapping")
+    if payload.get("schema") != "avd-session-timeline-card/v1":
+        raise ValueError(f"Unsupported visual card schema: {payload.get('schema')!r}")
+
+    provenance = payload.get("provenance")
+    if not isinstance(provenance, Mapping) or provenance.get("runMode") != "read-only":
+        raise ValueError("Visual card provenance.runMode must be 'read-only'")
+
+    subject = payload.get("subject")
+    if not isinstance(subject, Mapping) or not TYPED_HANDLE_RE.fullmatch(str(subject.get("handle") or "")):
+        raise ValueError("Visual card subject.handle must be an opaque pseudonymized handle")
+
+    def _clean_text(val: Any) -> str:
+        return sanitize_svg_or_html_fragment(val)
+
+    provenance_out = {
+        **provenance,
+        "source": _clean_text(provenance.get("source")),
+        "threadStartedBy": _clean_text(provenance.get("threadStartedBy")),
+        "runMode": _clean_text(provenance.get("runMode")),
+    }
+    subject_out = {
+        **subject,
+        "kind": _clean_text(subject.get("kind")),
+        "handle": _clean_text(subject.get("handle")),
+    }
+    for opt_handle in ("poolHandle", "hostHandle", "correlationHandle"):
+        if subject.get(opt_handle) is not None:
+            subject_out[opt_handle] = _clean_text(subject.get(opt_handle))
+
+    sparklines_out: list[dict[str, Any]] = []
+    for sp in payload.get("sparklines") or []:
+        if not isinstance(sp, Mapping):
+            raise TypeError("Sparkline entry must be a mapping")
+        pts = [clamp_finite_number(x) for x in (sp.get("points") or [])]
+        if not pts:
+            raise ValueError("Sparkline points must not be empty")
+        sparklines_out.append({
+            **sp,
+            "id": _clean_text(sp.get("id")),
+            "label": _clean_text(sp.get("label")),
+            "unit": _clean_text(sp.get("unit")),
+            "points": pts,
+        })
+
+    c25_out: list[dict[str, Any]] = []
+    for row in payload.get("c25Comparison") or []:
+        if not isinstance(row, Mapping):
+            raise TypeError("C25 comparison row must be a mapping")
+        cleaned_row = dict(row)
+        cleaned_row["metric"] = _clean_text(row.get("metric"))
+        if row.get("label") is not None:
+            cleaned_row["label"] = _clean_text(row.get("label"))
+        cleaned_row["unit"] = _clean_text(row.get("unit"))
+        cleaned_row["status"] = _clean_text(row.get("status"))
+        if row.get("maturity") is not None:
+            cleaned_row["maturity"] = _clean_text(row.get("maturity"))
+        cleaned_row["observedP50"] = clamp_finite_number(row.get("observedP50"))
+        cleaned_row["observedP95"] = clamp_finite_number(row.get("observedP95"))
+        if row.get("c25P50") is not None:
+            cleaned_row["c25P50"] = clamp_finite_number(row.get("c25P50"))
+        if row.get("c25P95") is not None:
+            cleaned_row["c25P95"] = clamp_finite_number(row.get("c25P95"))
+        c25_out.append(cleaned_row)
+
+    waterfall_out: list[dict[str, Any]] = []
+    for phase in payload.get("waterfall") or []:
+        if not isinstance(phase, Mapping):
+            raise TypeError("Waterfall phase must be a mapping")
+        cleaned_phase = dict(phase)
+        cleaned_phase["phase"] = _clean_text(phase.get("phase"))
+        if phase.get("checkpointName") is not None:
+            cleaned_phase["checkpointName"] = _clean_text(phase.get("checkpointName"))
+        cleaned_phase["status"] = _clean_text(phase.get("status"))
+        cleaned_phase["startMs"] = clamp_finite_number(phase.get("startMs"))
+        cleaned_phase["durationMs"] = clamp_finite_number(phase.get("durationMs"))
+        waterfall_out.append(cleaned_phase)
+
+    warnings_out = [_clean_text(w) for w in (payload.get("warnings") or [])]
+
+    out = dict(payload)
+    out["schema"] = _clean_text(payload.get("schema"))
+    out["cardId"] = _clean_text(payload.get("cardId"))
+    if payload.get("generatedAtUtc") is not None:
+        out["generatedAtUtc"] = _clean_text(payload.get("generatedAtUtc"))
+    out["provenance"] = provenance_out
+    out["subject"] = subject_out
+    for status_key in ("readinessTier", "triageOutcome", "baselineStatus", "c25Status"):
+        if payload.get(status_key) is not None:
+            out[status_key] = _clean_text(payload.get(status_key))
+    out["sparklines"] = sparklines_out
+    out["c25Comparison"] = c25_out
+    out["waterfall"] = waterfall_out
+    if "warnings" in payload:
+        out["warnings"] = warnings_out
+    return out
 
 
 def validate_mcp_hostname(mcp_hostname: str) -> str:
