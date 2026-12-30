@@ -32,7 +32,7 @@ def is_monitoring_triage_enabled(env: Mapping[str, str] | None = None) -> bool:
     raw = source.get("AVD_MONITORING_TRIAGE")
     if raw is None:
         return True
-    return str(raw).strip().lower() not in MONITORING_TRIAGE_DISABLED_VALUES
+    return str(raw).lstrip("\ufeff").strip().lower() not in MONITORING_TRIAGE_DISABLED_VALUES
 
 
 def read_local_switch_position(switch_file: Path | None) -> str:

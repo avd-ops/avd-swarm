@@ -523,7 +523,7 @@ _TAG_CTX_KEYS = frozenset({"tags", "tag", "metadata", "properties", "label", "ma
 
 def _has_canary_marker(container: Any, *, _depth: int = 0, _in_tag_ctx: bool = False) -> bool:
     if _depth > 16:
-        return False
+        return True
     if isinstance(container, dict):
         kv_key = str(
             container.get("Key") or container.get("key") or container.get("Name") or container.get("name") or ""

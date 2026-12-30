@@ -477,6 +477,13 @@ class Adr0082Phase1AcceptanceTests(unittest.TestCase):
             def __init__(self, kql_rows: dict[str, list[dict]]) -> None:
                 self.scope: dict = {}
                 self._kql_rows = kql_rows
+                self.table_plans = {
+                    "WVDConnections": "analytics",
+                    "WVDCheckpoints": "analytics",
+                    "WVDErrors": "analytics",
+                    "Perf": "analytics",
+                    "Event": "analytics",
+                }
 
             def tool(self, name: str, args: dict) -> list[dict]:
                 return []

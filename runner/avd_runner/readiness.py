@@ -68,7 +68,7 @@ def evaluate_readiness(
             "eventAvailable": False,
         }
 
-    if table_plans is not None and not isinstance(table_plans, Mapping):
+    if not isinstance(table_plans, Mapping):
         return {
             "tier": "unavailable",
             "readinessTier": "unavailable",
@@ -82,31 +82,30 @@ def evaluate_readiness(
         }
 
     # Fail closed on any Basic, Aux, or unknown/unreadable table plan.
-    if table_plans is not None:
-        blocked: list[str] = []
-        for tbl_raw, plan_raw in table_plans.items():
-            plan = str(plan_raw or "").strip().lower()
-            if plan in ("basic", "aux") or plan != "analytics":
-                blocked.append(str(tbl_raw))
-        # Also verify every available core/host table is declared on analytics plan.
-        for tbl in CORE_WVD_TABLES + FULL_HOST_TABLES:
-            avail = _is_available(_lookup_case_insensitive(table_availability, tbl))
-            if avail:
-                p_val = _lookup_case_insensitive(table_plans, tbl)
-                if str(p_val or "").strip().lower() != "analytics" and tbl not in blocked:
-                    blocked.append(tbl)
-        if blocked:
-            return {
-                "tier": "unavailable",
-                "readinessTier": "unavailable",
-                "triageOutcome": "could-not-run",
-                "reason": "refused-basic-or-aux-table",
-                "missingCoreTables": [],
-                "missingHostTables": [],
-                "blockedTables": sorted(set(blocked)),
-                "perfAvailable": False,
-                "eventAvailable": False,
-            }
+    blocked: list[str] = []
+    for tbl_raw, plan_raw in table_plans.items():
+        plan = str(plan_raw or "").strip().lower()
+        if plan in ("basic", "aux") or plan != "analytics":
+            blocked.append(str(tbl_raw))
+    # Also verify every available core/host table is declared on analytics plan.
+    for tbl in CORE_WVD_TABLES + FULL_HOST_TABLES:
+        avail = _is_available(_lookup_case_insensitive(table_availability, tbl))
+        if avail:
+            p_val = _lookup_case_insensitive(table_plans, tbl)
+            if str(p_val or "").strip().lower() != "analytics" and tbl not in blocked:
+                blocked.append(tbl)
+    if blocked:
+        return {
+            "tier": "unavailable",
+            "readinessTier": "unavailable",
+            "triageOutcome": "could-not-run",
+            "reason": "refused-basic-or-aux-table",
+            "missingCoreTables": [],
+            "missingHostTables": [],
+            "blockedTables": sorted(set(blocked)),
+            "perfAvailable": False,
+            "eventAvailable": False,
+        }
 
     missing_core = [
         tbl for tbl in CORE_WVD_TABLES if not _is_available(_lookup_case_insensitive(table_availability, tbl))

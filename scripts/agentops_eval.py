@@ -1408,11 +1408,23 @@ class _MonitoringFixtureReads:
         tool_map: dict[str, list[dict[str, Any]]] | None = None,
         scope: dict[str, str] | None = None,
         raising_kql: set[str] | None = None,
+        table_plans: dict[str, str] | None = None,
     ) -> None:
         self.scope: dict[str, str] = dict(scope or {})
         self._kql_map = kql_map
         self._tool_map = dict(tool_map or {})
         self._raising_kql = set(raising_kql or set())
+        self.table_plans: dict[str, str] = dict(
+            table_plans
+            if table_plans is not None
+            else {
+                "WVDConnections": "analytics",
+                "WVDCheckpoints": "analytics",
+                "WVDErrors": "analytics",
+                "Perf": "analytics",
+                "Event": "analytics",
+            }
+        )
 
     def tool(self, name: str, _args: dict[str, Any]) -> list[dict[str, Any]]:
         if name in self._tool_map:

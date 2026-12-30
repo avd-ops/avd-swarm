@@ -312,12 +312,16 @@ class ReadinessAndProvenanceTests(unittest.TestCase):
         self.assertEqual(r_miss["tier"], "unavailable")
         self.assertEqual(r_miss["triageOutcome"], "could-not-run")
 
-        # Basic/Aux or unknown table plan fails closed
+        # Basic/Aux, unknown, or missing/None table plan fails closed
         for bad_plan in ("basic", "aux", "unknown"):
             r_bad = readiness.evaluate_readiness(full_avail, {**analytics_plans, "Perf": bad_plan})
             self.assertEqual(r_bad["tier"], "unavailable")
             self.assertEqual(r_bad["triageOutcome"], "could-not-run")
             self.assertEqual(r_bad["reason"], "refused-basic-or-aux-table")
+        r_none = readiness.evaluate_readiness(full_avail, None)
+        self.assertEqual(r_none["tier"], "unavailable")
+        self.assertEqual(r_none["triageOutcome"], "could-not-run")
+        self.assertEqual(r_none["reason"], "refused-basic-or-aux-table")
 
     def test_sticky_provenance_blocks_laundering(self) -> None:
         stamped = readiness.stamp_sticky_provenance({"runbook": "hosts.connection-quality-baseline"}, "schedule")
@@ -354,6 +358,13 @@ class RunbookThreeLayerExecutionTests(unittest.TestCase):
             def __init__(self, kql_map: dict):
                 self.scope: dict = {}
                 self._kql = kql_map
+                self.table_plans = {
+                    "WVDConnections": "analytics",
+                    "WVDCheckpoints": "analytics",
+                    "WVDErrors": "analytics",
+                    "Perf": "analytics",
+                    "Event": "analytics",
+                }
 
             def tool(self, name: str, args: dict) -> list[dict]:
                 return []

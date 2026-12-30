@@ -160,6 +160,8 @@ def _infer_monitoring_metadata(
 
     explicit_avail = getattr(reads, "table_availability", None)
     table_plans = getattr(reads, "table_plans", None)
+    if table_plans is None and isinstance(eff_meta.get("tablePlans"), dict):
+        table_plans = eff_meta.get("tablePlans")
     if isinstance(explicit_avail, dict):
         avail = dict(explicit_avail)
     else:

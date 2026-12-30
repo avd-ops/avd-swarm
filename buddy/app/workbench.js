@@ -1030,48 +1030,20 @@
     root.appendChild(list);
 
     if (p.timelineCard) {
-      const slot = el("div", "wb-trace-list");
-      slot.id = "wb-monitoring-timeline-slot";
-      root.appendChild(slot);
-      if (global.AvdMonitoringCard) {
-        global.AvdMonitoringCard.renderSessionTimelineCard(slot, p.timelineCard);
-      } else {
-        ensureMonitoringCardLoaded().then((loaded) => {
-          if (loaded && slot.isConnected) {
-            loaded.renderSessionTimelineCard(slot, p.timelineCard);
-          }
-        });
-      }
+      const s = el("div", "wb-trace-list"); s.id = "wb-monitoring-timeline-slot"; root.appendChild(s);
+      const draw = (m) => { if (m && s.isConnected) m.renderSessionTimelineCard(s, p.timelineCard); };
+      if (global.AvdMonitoringCard) draw(global.AvdMonitoringCard);
+      else (_mcP = _mcP || new Promise((r) => {
+        const elS = typeof document !== "undefined" && document.head && document.createElement("script");
+        if (!elS) return r(null);
+        elS.src = "monitoring-card.js?v=1"; elS.defer = true;
+        elS.addEventListener("load", () => r(global.AvdMonitoringCard || null), { once: true });
+        elS.addEventListener("error", () => { _mcP = null; r(null); }, { once: true });
+        document.head.appendChild(elS);
+      })).then(draw);
     }
   }
-
-  let monitoringCardLoadPromise = null;
-  function ensureMonitoringCardLoaded() {
-    if (global.AvdMonitoringCard) {
-      return Promise.resolve(global.AvdMonitoringCard);
-    }
-    if (monitoringCardLoadPromise) {
-      return monitoringCardLoadPromise;
-    }
-    monitoringCardLoadPromise = new Promise((resolve) => {
-      if (typeof document === "undefined" || !document.head) {
-        resolve(null);
-        return;
-      }
-      const script = document.createElement("script");
-      script.src = "monitoring-card.js?v=1";
-      script.defer = true;
-      script.addEventListener("load", () => {
-        resolve(global.AvdMonitoringCard || null);
-      }, { once: true });
-      script.addEventListener("error", () => {
-        monitoringCardLoadPromise = null;
-        resolve(null);
-      }, { once: true });
-      document.head.appendChild(script);
-    });
-    return monitoringCardLoadPromise;
-  }
+  let _mcP = null;
 
   function renderDeploy(env) {
     const root = document.getElementById("wb-deploy-body");

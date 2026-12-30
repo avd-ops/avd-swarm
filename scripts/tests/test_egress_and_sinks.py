@@ -197,6 +197,14 @@ class EgressNormalizationAndPseudonymTests(unittest.TestCase):
         self.assertEqual(len(deep_kept), 1)
         self.assertEqual(deep_kept[0]["CheckType"], "CanaryAgentSignal")
 
+        over_nested: dict = {"leaf": "ok"}
+        for _ in range(18):
+            over_nested = {"wrap": over_nested}
+        nest_kept, nest_excl = egress.exclude_ghost_traps_with_count([over_nested, {"host": "sh-ok"}])
+        self.assertEqual(nest_excl, 1)
+        self.assertEqual(len(nest_kept), 1)
+        self.assertEqual(nest_kept[0]["host"], "sh-ok")
+
     def test_scrubbing_ansi_html_comments_storage_accounts_ipv4_mapped_and_preserve_newlines(self) -> None:
         raw_ansi = "\x1b[31mError\x1b[0m \x1b]0;title\x07ok"
         norm_ansi = egress.normalize_untrusted_text(raw_ansi)

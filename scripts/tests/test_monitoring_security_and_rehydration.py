@@ -684,7 +684,7 @@ class Gate2RegressionTests(unittest.TestCase):
         )
 
         # Disabled at register time -> no-op
-        for val in ("0", "false", "OFF"):
+        for val in ("0", "false", "OFF", "\ufeff0"):
             with mock.patch.dict(os.environ, {"AVD_MONITORING_TRIAGE": val}):
                 store.register(TID_A, OID_A, mission_id, handle, "alice@contoso.com")
                 self.assertEqual(len(store), 0)
@@ -692,7 +692,7 @@ class Gate2RegressionTests(unittest.TestCase):
         # Register while enabled, then disable -> resolve_with_status and resolve return opaque handle
         store.register(TID_A, OID_A, mission_id, handle, "alice@contoso.com")
         self.assertEqual(store.resolve(caller, mission_id, handle), "alice@contoso.com")
-        for val in ("0", "false", "off"):
+        for val in ("0", "false", "off", "\ufeff0"):
             with mock.patch.dict(os.environ, {"AVD_MONITORING_TRIAGE": val}):
                 resolved, outcome, clear_site = store.resolve_with_status(caller, mission_id, handle)
                 self.assertEqual(resolved, handle)
