@@ -183,16 +183,16 @@ All resource IDs strictly validated (`planId` = `^[0-9a-f]{64}$`; `id` = `^[A-Za
 **Tested Mode A Install & Verify Procedure (GitHub Release wheel, `$0`):**
 ```bash
 # 1. Download wheel + SHA-256 sidecar from the immutable GitHub Release
-gh release download v0.3.0 -R avd-ops/avd-swarm --pattern 'avd_swarm_mcp-*'
+gh release download v0.4.0 -R avd-ops/avd-swarm --pattern 'avd_swarm_mcp-*'
 
 # 2. Verify SHA-256 checksum (Linux/macOS; in PowerShell compare Get-FileHash -Algorithm SHA256)
-sha256sum -c avd_swarm_mcp-0.3.0-py3-none-any.whl.sha256
+sha256sum -c avd_swarm_mcp-0.4.0-py3-none-any.whl.sha256
 
 # 3. Verify GitHub artifact build provenance attestation
-gh attestation verify avd_swarm_mcp-0.3.0-py3-none-any.whl --repo avd-ops/avd-swarm
+gh attestation verify avd_swarm_mcp-0.4.0-py3-none-any.whl --repo avd-ops/avd-swarm
 
 # 4. Install into an isolated uv tool environment (or use `uv pip install --require-hashes -r <hashed-lockfile>`)
-uv tool install ./avd_swarm_mcp-0.3.0-py3-none-any.whl
+uv tool install ./avd_swarm_mcp-0.4.0-py3-none-any.whl
 ```
 
 **Local `stdio` (Antigravity / Claude Desktop / Claude Code / Codex / OpenCode / VS Code / Cursor / GitHub Copilot CLI & VS Code):**

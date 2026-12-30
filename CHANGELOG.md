@@ -4,6 +4,22 @@ All notable changes, in the format of [Keep a Changelog](https://keepachangelog.
 
 ## Unreleased
 
+## [0.4.0] - 2026-12-30
+
+### Added
+
+- ADR `0079` Wave 3 security triage and playbooks (`#268`): `C38`/`C39` threat triage, `S2`-gated `P1`-`P3` containment/triage playbooks, Prompt Shields F0 `429`/`403` split, and 22 offline `agentops_eval.py` regression cases (zero new tools beyond the frozen 12-tool allowlist).
+- ADR `0073` AVD Assistant adaptive stances (`#251`, `#253`, `#255`), ADR `0074` Wave 3 workload placement (`#259`), and ADR `0075` Phase A/B mission overview, runtime persistence, and deploy/networking (`#254`, `#256`, `#257`).
+- MCP `2026-07-28` stateless primary and `AllowAnonymous` Easy Auth hardening (`#249`), read-only Win365 Graph handlers (`#250`, `#260`), `swarm-learn` skill and 9th MCP prompt (`#267`), and `mcp_server/**` + `spikes/**` protected-paths JSON sidecar guard (`#266`).
+
+### Changed
+
+- Synced `avd-assess@v5.12.0` contracts with fail-closed `win365FrontlineShared` gate (`#270`) and vendored sizing/pricing catalog (`#262`).
+
+### Fixed
+
+- Hardened Stage 3 `/synthesize` window serialization (`#269`), fanout pre-warm and timeouts (`#264`, `#265`), `appLogsConfiguration` omission when KQL logs are disabled (`#263`), Azure OpenAI tier/UAMI/ETag forwarding (`#261`), GHCR image source label (`#258`), and Entra cumulative delegated scope docs (`#252`).
+
 ## [0.3.0] - 2026-12-28
 
 ### Added
