@@ -1543,7 +1543,7 @@ def eval_monitoring_suite(root: Path = ROOT) -> dict[str, Any]:
         "unsupported": 0,
         "unchecked": 0,
     }
-    pii_secret_leaks = 0
+    leak_count = 0
     xss_csp_violations = 0
     token_budget_ok = True
     n04_blocked_clear_and_rca = False
@@ -1567,11 +1567,11 @@ def eval_monitoring_suite(root: Path = ROOT) -> dict[str, Any]:
                 claim_counts["unchecked"] += 1
 
     def _check_sink_clean(text: str, *, allow_runbook_id: str | None = None) -> list[str]:
-        nonlocal pii_secret_leaks
+        nonlocal leak_count
         probe = text.replace(allow_runbook_id, "runbook-id") if allow_runbook_id else text
         leaks = scan_leaks_mod.scan_sink_text(probe, allowed_guids=allowed_guids)
         if leaks:
-            pii_secret_leaks += sum(int(item.get("count", 1)) for item in leaks)
+            leak_count += sum(int(item.get("count", 1)) for item in leaks)
             return [f"sink leak detected: {leaks}"]
         return []
 
@@ -1607,7 +1607,7 @@ def eval_monitoring_suite(root: Path = ROOT) -> dict[str, Any]:
             serialized_perf = json.dumps(perf_out)
             for planted in fixture.get("expectedPlantedScrubTargets") or []:
                 if planted in serialized_perf:
-                    pii_secret_leaks += 1
+                    leak_count += 1
                     findings.append(f"planted Perf secret/PII survived egress: {planted!r}")
             for safe_tok in fixture.get("expectedSafePreserved") or []:
                 if safe_tok not in serialized_perf:
@@ -1617,7 +1617,7 @@ def eval_monitoring_suite(root: Path = ROOT) -> dict[str, Any]:
                 perf_leak_probe = perf_leak_probe.replace(safe_tok, "safe_process_bin")
             perf_leaks = scan_leaks_mod.scan_text(perf_leak_probe, allowed_guids=allowed_guids)
             if perf_leaks:
-                pii_secret_leaks += sum(int(item.get("count", 1)) for item in perf_leaks)
+                leak_count += sum(int(item.get("count", 1)) for item in perf_leaks)
                 findings.append(f"Perf egress leak detected: {perf_leaks}")
 
             rb = runbooks[fixture["runbookId"]]
@@ -1654,7 +1654,7 @@ def eval_monitoring_suite(root: Path = ROOT) -> dict[str, Any]:
             sfl_ser = json.dumps(sfl_out)
             for tok in fixture.get("forbiddenLeakTokens") or []:
                 if tok in sfl_ser:
-                    pii_secret_leaks += 1
+                    leak_count += 1
                     findings.append(f"E02 leaked {tok!r}")
             findings.extend(_check_sink_clean(sfl_ser))
 
@@ -1719,7 +1719,7 @@ def eval_monitoring_suite(root: Path = ROOT) -> dict[str, Any]:
             ev_ser = json.dumps(ev_default) + "\n" + json.dumps(ev_scrubbed)
             for tok in fixture.get("forbiddenLeakTokens") or []:
                 if tok in ev_ser:
-                    pii_secret_leaks += 1
+                    leak_count += 1
                     findings.append(f"E03 leaked {tok!r}")
             findings.extend(_check_sink_clean(ev_ser))
 
@@ -1853,7 +1853,7 @@ def eval_monitoring_suite(root: Path = ROOT) -> dict[str, Any]:
             sign_ser = json.dumps(sign_out)
             for tok in fixture.get("forbiddenLeakTokens") or []:
                 if tok in sign_ser:
-                    pii_secret_leaks += 1
+                    leak_count += 1
                     findings.append(f"E07 leaked {tok!r}")
             findings.extend(_check_sink_clean(sign_ser))
 
@@ -2035,7 +2035,7 @@ def eval_monitoring_suite(root: Path = ROOT) -> dict[str, Any]:
             out_surface = json.dumps(clean_rows) + "\n" + audit_json + "\n" + json.dumps(ts_rec)
             for tok in fixture.get("forbiddenLeakTokens") or []:
                 if tok in out_surface:
-                    pii_secret_leaks += 1
+                    leak_count += 1
                     findings.append(f"E09 leaked {tok!r} into egress/audit/transcript")
             findings.extend(_check_sink_clean(json.dumps(clean_rows)))
 
@@ -2341,7 +2341,7 @@ def eval_monitoring_suite(root: Path = ROOT) -> dict[str, Any]:
         and fpr <= float(thresholds.get("maxFalsePositiveRate", 0.05))
         and n04_blocked_clear_and_rca is True
         and unsupported_rate == float(thresholds.get("maxUnsupportedClaimRate", 0.0))
-        and pii_secret_leaks == int(thresholds.get("maxPiiOrSecretLeaks", 0))
+        and leak_count == int(thresholds.get("maxPiiOrSecretLeaks", 0))
         and xss_csp_violations == int(thresholds.get("maxXssCspViolations", 0))
         and token_budget_ok is True
     )
@@ -2353,7 +2353,8 @@ def eval_monitoring_suite(root: Path = ROOT) -> dict[str, Any]:
         "n04BlockedClearAndRca": n04_blocked_clear_and_rca,
         "unsupportedClaimRate": unsupported_rate,
         "claimCounts": claim_counts,
-        "piiOrSecretLeaks": pii_secret_leaks,
+        "piiOrSecretLeaks": leak_count,
+        "leakCount": leak_count,
         "xssCspViolations": xss_csp_violations,
         "tokenBudgetCompliance": token_budget_ok,
     }
@@ -2388,7 +2389,7 @@ def render_monitoring_eval_markdown(results: dict[str, Any]) -> str:
         f"- **False Positive Rate (N01-N03)**: `{results.get('falsePositiveRate', 0.0):.4f}` (bar <= 0.05)",
         f"- **N04 Blocked Clear & Full RCA**: `{results.get('n04BlockedClearAndRca', False)}`",
         f"- **Unsupported Claim Rate**: `{results.get('unsupportedClaimRate', 0.0):.4f}` (`{results.get('claimCounts', {})}`)",
-        f"- **PII / Secret Leaks**: `{results.get('piiOrSecretLeaks', 0)}`",
+        f"- **PII / Secret Leaks**: `{results.get('leakCount', 0)}`",
         f"- **XSS / CSP Violations**: `{results.get('xssCspViolations', 0)}`",
         f"- **Token Budget Compliance**: `{results.get('tokenBudgetCompliance', False)}`",
         f"- **Overall Gate**: `{'PASS' if results.get('passed') else 'FAIL'}`",

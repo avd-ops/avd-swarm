@@ -20,6 +20,8 @@ COPY gate/ /app/gate/
 COPY gateway/avd_gateway/ /app/gateway/avd_gateway/
 COPY runner/avd_runner/ /app/runner/avd_runner/
 COPY scripts/claim_check.py /app/scripts/claim_check.py
+COPY scripts/scan_issue_leaks.py /app/scripts/scan_issue_leaks.py
+COPY scripts/public-ids.txt /app/scripts/public-ids.txt
 COPY scripts/sot_tools/ /app/scripts/sot_tools/
 COPY mcp_server/avd_swarm_mcp/__init__.py /app/mcp_server/avd_swarm_mcp/__init__.py
 COPY mcp_server/avd_swarm_mcp/azure_readonly.py /app/mcp_server/avd_swarm_mcp/azure_readonly.py
@@ -28,6 +30,7 @@ COPY mcp_server/avd_swarm_mcp/confinement.py /app/mcp_server/avd_swarm_mcp/confi
 COPY mcp_server/avd_swarm_mcp/contracts.py /app/mcp_server/avd_swarm_mcp/contracts.py
 COPY mcp_server/avd_swarm_mcp/egress.py /app/mcp_server/avd_swarm_mcp/egress.py
 COPY mcp_server/avd_swarm_mcp/kill_switch.py /app/mcp_server/avd_swarm_mcp/kill_switch.py
+COPY mcp_server/avd_swarm_mcp/kql_validator.py /app/mcp_server/avd_swarm_mcp/kql_validator.py
 COPY mcp_server/avd_swarm_mcp/mcp_apps.py /app/mcp_server/avd_swarm_mcp/mcp_apps.py
 COPY mcp_server/avd_swarm_mcp/mission_overview.py /app/mcp_server/avd_swarm_mcp/mission_overview.py
 COPY mcp_server/avd_swarm_mcp/threat_triage.py /app/mcp_server/avd_swarm_mcp/threat_triage.py

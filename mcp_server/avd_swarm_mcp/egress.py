@@ -57,22 +57,6 @@ _STRIP_CTRL_RE = re.compile(
     "\U000e0000-\U000e007f"  # Unicode Tag block
     "]"
 )
-_STRIP_CTRL_KEEP_NL_RE = re.compile(
-    "["
-    "\x00-\x09"     # C0 controls except \n (\x0a)
-    "\x0b-\x1f"
-    "\x7f-\x9f"     # DEL + C1 controls
-    "\u00ad"
-    "\u034f"
-    "\u061c"
-    "\u180e"
-    "\u200b-\u200f"
-    "\u202a-\u202e"
-    "\u2060-\u2069"
-    "\ufeff"
-    "\U000e0000-\U000e007f"
-    "]"
-)
 _ANSI_RE = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
 _HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->|<!--[^\r\n]*")
 _F1_FORBIDDEN_RE = re.compile(
@@ -595,7 +579,7 @@ def normalize_untrusted_text(text: str, *, preserve_newlines: bool = False) -> s
     norm = _ANSI_RE.sub("", norm)
     if preserve_newlines:
         norm = norm.replace("\r\n", "\n").replace("\r", "\n")
-        cleaned = _STRIP_CTRL_KEEP_NL_RE.sub("", norm)
+        cleaned = "\n".join(_STRIP_CTRL_RE.sub("", line) for line in norm.split("\n"))
     else:
         cleaned = _STRIP_CTRL_RE.sub("", norm)
     if any(unicodedata.category(ch) == "Cf" for ch in cleaned):
