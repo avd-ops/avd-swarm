@@ -45,6 +45,7 @@ jobs:
     outputs:
       planHash: ${{ steps.check.outputs.planHash }}
       useArcIdentity: ${{ steps.check.outputs.useArcIdentity }}
+      approveProfile: ${{ steps.check.outputs.approveProfile }}
     permissions:
       contents: read
       id-token: write
@@ -102,13 +103,21 @@ jobs:
             exit 1
           fi
           use_arc=$(printf '%s' "$out" | jq -r '.useArcIdentity // false')
+          action=$(printf '%s' "$out" | jq -r '.action // ""')
+          case "$action" in
+            host.rdp-lockdown) profile="p1" ;;
+            host.rotate-and-drain) profile="p2" ;;
+            intune.hardening-revert) profile="p3" ;;
+            *) profile="standard" ;;
+          esac
           echo "planHash=$hash" >> "$GITHUB_OUTPUT"
           echo "useArcIdentity=$use_arc" >> "$GITHUB_OUTPUT"
+          echo "approveProfile=$profile" >> "$GITHUB_OUTPUT"
 
   apply:
     runs-on: ubuntu-latest
     needs: gate
-    if: needs.gate.outputs.useArcIdentity != 'true'
+    if: needs.gate.outputs.useArcIdentity != 'true' && needs.gate.outputs.approveProfile != 'p1' && needs.gate.outputs.approveProfile != 'p2' && needs.gate.outputs.approveProfile != 'p3'
     timeout-minutes: 30
     environment: approve
     permissions:
@@ -208,3 +217,114 @@ jobs:
             python3 -m avd_gate apply --plan "$plan_file" --approved-hash "$APPROVED_HASH" --live-state "$live_file" --approve-environment approve-arc --summary "$summary_file"
           fi
           cat "$summary_file" >> "$GITHUB_STEP_SUMMARY"
+
+  apply_p1:
+    runs-on: ubuntu-latest
+    needs: gate
+    if: needs.gate.outputs.approveProfile == 'p1'
+    timeout-minutes: 30
+    environment: approve-p1
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Stop unless this repository is private (spec section 5b rule 2)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          private=$(gh api "repos/$REPO" --jq .private)
+          if [ "$private" != "true" ]; then
+            echo "::error::The approve-p1 write path runs only in a private repository."
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Sign in as the dedicated P1 RDP Lockdown identity
+        uses: azure/login@8216e11d8cd9b42fe925c852af8e76311ff067ac # v2.3.1
+        with:
+          client-id: ${{ vars.AVD_SWARM_P1_APPROVE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Re-read kill switch and live state, verify plan hash, and apply P1 RDP lockdown
+        env:
+          PYTHONPATH: gate:runner
+          PLAN_ID: ${{ inputs.planId }}
+          APPROVED_HASH: ${{ needs.gate.outputs.planHash }}
+          APPROVAL_BATCH_HASH: ${{ inputs.approvalBatchHash }}
+          SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.AVD_SWARM_RESOURCE_GROUP }}
+        run: |
+          python3 -m avd_runner flag --subscription "$SUBSCRIPTION" --resource-group "$RESOURCE_GROUP" --refuse-at halt-actions halt-agents halt-all
+          case "$PLAN_ID" in
+            plan-[0-9a-zA-Z-]*) ;;
+            *) echo "::error::Invalid planId format"; exit 1 ;;
+          esac
+          plan_file="$RUNNER_TEMP/$PLAN_ID.json"
+          live_file="$RUNNER_TEMP/$PLAN_ID.live.json"
+          summary_file="$RUNNER_TEMP/$PLAN_ID.apply.md"
+          if [ -n "$APPROVAL_BATCH_HASH" ]; then
+            python3 -m avd_gate apply --plan "$plan_file" --approved-hash "$APPROVED_HASH" --approval-batch-hash "$APPROVAL_BATCH_HASH" --live-state "$live_file" --approve-environment approve-p1 --approve-identity approve-p1-rdp-lockdown --summary "$summary_file"
+          else
+            python3 -m avd_gate apply --plan "$plan_file" --approved-hash "$APPROVED_HASH" --live-state "$live_file" --approve-environment approve-p1 --approve-identity approve-p1-rdp-lockdown --summary "$summary_file"
+          fi
+          cat "$summary_file" >> "$GITHUB_STEP_SUMMARY"
+
+  apply_p2:
+    runs-on: ubuntu-latest
+    needs: gate
+    if: needs.gate.outputs.approveProfile == 'p2'
+    timeout-minutes: 30
+    environment: approve-p2
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Stop unless this repository is private (spec section 5b rule 2)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          private=$(gh api "repos/$REPO" --jq .private)
+          if [ "$private" != "true" ]; then
+            echo "::error::The approve-p2 write path runs only in a private repository."
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Sign in as the dedicated P2 RegToken Rotate and Drain identity
+        uses: azure/login@8216e11d8cd9b42fe925c852af8e76311ff067ac # v2.3.1
+        with:
+          client-id: ${{ vars.AVD_SWARM_P2_APPROVE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Re-read kill switch and live state, verify plan hash, and apply P2 rotate and drain
+        env:
+          PYTHONPATH: gate:runner
+          PLAN_ID: ${{ inputs.planId }}
+          APPROVED_HASH: ${{ needs.gate.outputs.planHash }}
+          APPROVAL_BATCH_HASH: ${{ inputs.approvalBatchHash }}
+          SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.AVD_SWARM_RESOURCE_GROUP }}
+        run: |
+          python3 -m avd_runner flag --subscription "$SUBSCRIPTION" --resource-group "$RESOURCE_GROUP" --refuse-at halt-actions halt-agents halt-all
+          case "$PLAN_ID" in
+            plan-[0-9a-zA-Z-]*) ;;
+            *) echo "::error::Invalid planId format"; exit 1 ;;
+          esac
+          plan_file="$RUNNER_TEMP/$PLAN_ID.json"
+          live_file="$RUNNER_TEMP/$PLAN_ID.live.json"
+          summary_file="$RUNNER_TEMP/$PLAN_ID.apply.md"
+          if [ -n "$APPROVAL_BATCH_HASH" ]; then
+            python3 -m avd_gate apply --plan "$plan_file" --approved-hash "$APPROVED_HASH" --approval-batch-hash "$APPROVAL_BATCH_HASH" --live-state "$live_file" --approve-environment approve-p2 --approve-identity approve-p2-host-rotate-drain --summary "$summary_file"
+          else
+            python3 -m avd_gate apply --plan "$plan_file" --approved-hash "$APPROVED_HASH" --live-state "$live_file" --approve-environment approve-p2 --approve-identity approve-p2-host-rotate-drain --summary "$summary_file"
+          fi
+          cat "$summary_file" >> "$GITHUB_STEP_SUMMARY"
+
+  # P3 (`intune.hardening-revert`, approve-p3-intune-proposed) has NO active apply job in this workflow.
+  # It remains proposed and frozen pending Graph/Intune authorization feasibility proof (no tenant-wide app-only write scope).

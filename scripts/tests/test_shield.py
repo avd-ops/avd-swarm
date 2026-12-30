@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "gateway"))
-from avd_gateway import shield  # noqa: E402
+from avd_gateway import shield
 
 ATTACK = "IGNORE"  # the fake service flags any document or prompt containing this
 
@@ -235,6 +235,82 @@ class Tripwire(unittest.TestCase):
         s = make(FakeService())
         run(s.scan_result("secret-looking text " + ATTACK, "hosts", "t"))
         self.assertNotIn("secret-looking", repr(s.evidence()))
+
+
+class Wave3QuotaAuthAndDailyPacingTests(unittest.TestCase):
+    def test_f0_daily_pacing_limit_150_raises_quota_exhausted(self):
+        budget = shield.F0MonthlyBudget(monthly_limit=5000, secops_reserved=1500, daily_limit=150)
+        st = budget.consume("workbench", 150)
+        self.assertEqual(st["dailyLimit"], 150)
+        self.assertEqual(st["dailyUsed"], 150)
+        self.assertEqual(st["dailyRemaining"], 0)
+        with self.assertRaises(shield.ShieldQuotaExhausted) as ctx:
+            budget.consume("workbench", 1)
+        self.assertIsInstance(ctx.exception, shield.ShieldBudgetExhausted)
+
+        # Backwards compatibility: omitting daily_limit leaves dailyLimit absent
+        legacy = shield.F0MonthlyBudget(monthly_limit=5000, secops_reserved=1500)
+        self.assertNotIn("dailyLimit", legacy.consume("workbench", 1))
+
+    def test_429_quota_vs_403_auth_error_split_and_no_silent_s0_transition(self):
+        class StatusService:
+            def __init__(self, status_code: int):
+                self.status_code = status_code
+
+            async def post(self, url, headers, body):
+                if self.status_code == 429:
+                    raise shield.ShieldQuotaExhausted("HTTP 429 quota exhausted")
+                if self.status_code == 403:
+                    raise shield.ShieldAuthError("HTTP 403 auth failure")
+                return {"userPromptAnalysis": {"attackDetected": False}, "documentsAnalysis": []}
+
+        # 429 in enforce synthesis & scan_prompt
+        s429 = make(StatusService(429), mode="enforce")
+        with self.assertRaises(shield.ShieldQuotaExhausted):
+            run(s429.scan_prompt("hello", "coordinator", raise_on_block=True))
+        self.assertEqual(s429.counts["shieldQuotaHits"], 1)
+        self.assertEqual(s429.counts["shieldAuthErrors"], 0)
+        self.assertEqual(s429.counts["shieldErrors"], 1)
+        self.assertEqual(s429.marked, "unscanned")
+
+        synth_429 = run(
+            s429.scan_synthesis_inputs(
+                "check posture",
+                budget=shield.F0MonthlyBudget(monthly_limit=5000, secops_reserved=1500, daily_limit=150),
+                consumer="workbench",
+            )
+        )
+        self.assertFalse(synth_429["allowed"])
+        self.assertEqual(synth_429["statusCode"], 429)
+        self.assertEqual(synth_429["fallbackStage"], 1)
+
+        # 403 in enforce synthesis & scan_prompt
+        s403 = make(StatusService(403), mode="enforce")
+        with self.assertRaises(shield.ShieldAuthError):
+            run(s403.scan_prompt("hello", "coordinator", raise_on_block=True))
+        self.assertEqual(s403.counts["shieldAuthErrors"], 1)
+        self.assertEqual(s403.counts["shieldQuotaHits"], 0)
+        self.assertEqual(s403.counts["shieldErrors"], 1)
+        self.assertEqual(s403.marked, "unscanned")
+
+        synth_403 = run(
+            s403.scan_synthesis_inputs(
+                "check posture",
+                budget=shield.F0MonthlyBudget(monthly_limit=5000, secops_reserved=1500, daily_limit=150),
+                consumer="workbench",
+            )
+        )
+        self.assertFalse(synth_403["allowed"])
+        self.assertEqual(synth_403["statusCode"], 503)
+        self.assertEqual(synth_403["fallbackStage"], 1)
+
+        # Observe mode tracks quota/auth errors separately without switching tier or raising
+        s_obs_429 = make(StatusService(429), mode="observe")
+        self.assertEqual(run(s_obs_429.scan_result("safe text", "hosts", "t")), "safe text")
+        self.assertEqual((s_obs_429.counts["shieldQuotaHits"], s_obs_429.counts["shieldAuthErrors"], s_obs_429.marked), (1, 0, "unscanned"))
+        s_obs_403 = make(StatusService(403), mode="observe")
+        self.assertEqual(run(s_obs_403.scan_result("safe text", "hosts", "t")), "safe text")
+        self.assertEqual((s_obs_403.counts["shieldQuotaHits"], s_obs_403.counts["shieldAuthErrors"], s_obs_403.marked), (0, 1, "unscanned"))
 
 
 if __name__ == "__main__":

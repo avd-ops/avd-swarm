@@ -11,8 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "gate"))
 sys.path.insert(0, str(ROOT / "scripts"))
-import check_workflows  # noqa: E402
-from avd_gate import apply as gate_apply  # noqa: E402
+import check_workflows
+from avd_gate import apply as gate_apply
 
 
 def valid_live_state() -> dict:
@@ -292,9 +292,9 @@ class GateApplyTests(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "spikes/s1a/agent_api"))
         sys.path.insert(0, str(ROOT / "gateway"))
         sys.path.insert(0, str(ROOT / "runner"))
-        import runbook_endpoint  # noqa: E402
-        from avd_gateway import flag as gw_flag  # noqa: E402
-        from avd_runner import alert as runner_alert  # noqa: E402
+        import runbook_endpoint
+        from avd_gateway import flag as gw_flag
+        from avd_runner import alert as runner_alert
 
         gov = runbook_endpoint.resolve_cloud_endpoints("usgov", "contoso.onmicrosoft.us")
         self.assertEqual(gov["resourceManager"], "https://management.usgovcloudapi.net")
@@ -439,7 +439,10 @@ class GateApplyTests(unittest.TestCase):
         self.assertTrue(any("compliance.regressed" in r for r in regressed["reasons"]))
 
     def test_external_executor_cua_plan_and_evidence_validation(self):
-        from avd_gate.evidence import executor_evidence_refusals, external_executor_refusals
+        from avd_gate.evidence import (
+            executor_evidence_refusals,
+            external_executor_refusals,
+        )
 
         for backend in ("w365-agents", "avd-isolated"):
             plan = {
@@ -486,6 +489,207 @@ class GateApplyTests(unittest.TestCase):
         self.assertTrue(any("screenshot" in r for r in leaky_reasons))
         self.assertTrue(any("upn" in r for r in leaky_reasons))
         self.assertTrue(any("artifactHashes" in r for r in leaky_reasons))
+
+    def test_wave3_p1_p2_p3_gate_controls_and_nested_secret_refusal(self):
+        import copy
+
+        # 1. P1: allowlisted patch, ETag match, <=3 pools, unexpected diff auto-revert & rollback_failed escalation
+        before_hp = {
+            "name": "hp-01",
+            "etag": 'W/"etag-10"',
+            "properties": {"customRdpProperty": "drivestoredirect:s:*;", "loadBalancerType": "BreadthFirst"},
+        }
+        p1_state = {
+            "targetDigest": "hp-digest-p1",
+            "targetScope": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-avd-prod/providers/Microsoft.DesktopVirtualization/hostPools/hp-01",
+            "etag": 'W/"etag-10"',
+            "serviceHealthClear": True,
+            "beforeHostPool": before_hp,
+        }
+        p1_plan = {
+            "planId": "plan-20261230-p100",
+            "action": "host.rdp-lockdown",
+            "cloud": "commercial",
+            "targetSurface": "avd",
+            "hostPoolNames": ["hp-01"],
+            "customRdpPropertyPatch": {"redirectclipboard": "i:0", "drivestoredirect": "s:"},
+            "ifMatch": 'W/"etag-10"',
+            "revertAfterHours": 24,
+            "rollbackSnapshot": {"customRdpProperty": "drivestoredirect:s:*;"},
+            "evidence": [{"threadStartedBy": "avd-buddy", "factId": "c11.hostPool.count"}],
+            "why": {"kind": "fix", "decision": "dec-0079"},
+            "rollback": {"restoreStateFound": True},
+            "preconditionState": p1_state,
+        }
+        env_p1 = {"approveEnvironment": "approve-p1", "approveIdentity": "approve-p1-rdp-lockdown"}
+        p1_check = gate_apply.check_plan(p1_plan, runner_env=env_p1, root=ROOT)
+        self.assertEqual(p1_check["status"], "ready", p1_check)
+
+        # Non-allowlisted key & ETag mismatch refused
+        p1_bad_key = copy.deepcopy(p1_plan)
+        p1_bad_key["customRdpPropertyPatch"] = {"maxSessionLimit": "i:2"}
+        self.assertEqual(gate_apply.check_plan(p1_bad_key, runner_env=env_p1, root=ROOT)["status"], "refused")
+
+        p1_bad_etag = copy.deepcopy(p1_plan)
+        p1_bad_etag["ifMatch"] = 'W/"etag-old"'
+        self.assertEqual(gate_apply.check_plan(p1_bad_etag, runner_env=env_p1, root=ROOT)["status"], "refused")
+
+        p1_over_pools = copy.deepcopy(p1_plan)
+        p1_over_pools["hostPoolNames"] = ["hp-01", "hp-02", "hp-03", "hp-04"]
+        self.assertEqual(gate_apply.check_plan(p1_over_pools, runner_env=env_p1, root=ROOT)["status"], "refused")
+
+        after_bad_hp = copy.deepcopy(before_hp)
+        after_bad_hp["properties"]["loadBalancerType"] = "DepthFirst"
+        res_p1_rev = gate_apply.apply_approved_plan(
+            plan=p1_plan,
+            approved_hash=p1_check["planHash"],
+            read_flag=lambda: "run",
+            read_live_state=lambda: p1_state,
+            apply_action=lambda _p, _s: {"beforeHostPool": before_hp, "afterHostPool": after_bad_hp, "autoRevertSucceeded": True},
+            verify_action=lambda _p, _s, _e: True,
+            runner_env=env_p1,
+            root=ROOT,
+        )
+        self.assertEqual(res_p1_rev["status"], "verification-failed")
+
+        res_p1_fail = gate_apply.apply_approved_plan(
+            plan=p1_plan,
+            approved_hash=p1_check["planHash"],
+            read_flag=lambda: "run",
+            read_live_state=lambda: p1_state,
+            apply_action=lambda _p, _s: {"beforeHostPool": before_hp, "afterHostPool": after_bad_hp, "autoRevertSucceeded": False},
+            verify_action=lambda _p, _s, _e: True,
+            runner_env=env_p1,
+            root=ROOT,
+        )
+        self.assertEqual(res_p1_fail["status"], "rollback_failed")
+        self.assertEqual(res_p1_fail["incidentEscalation"], "rollback_failed")
+
+        # 2. P2: floor() capacity, insufficient_capacity on 1..3 hosts, nested token refusal, partial-failure irreversibility
+        for n in (1, 2, 3):
+            self.assertEqual(gate_apply.compute_cohort_drain_limit(n, 0.25)["status"], "insufficient_capacity")
+        self.assertEqual(gate_apply.compute_cohort_drain_limit(4, 0.25)["allowedDrainCount"], 1)
+        self.assertEqual(
+            gate_apply.compute_cohort_drain_limit(2, 0.25, allow_single_host_override=True, min_available_hosts=1)["allowedDrainCount"],
+            1,
+        )
+
+        p2_state = {
+            "targetDigest": "hp-digest-p2",
+            "targetScope": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-avd-prod/providers/Microsoft.DesktopVirtualization/hostPools/hp-01",
+            "healthyActiveHosts": 8,
+            "maxDrainedFraction": 0.25,
+            "minAvailableHosts": 2,
+            "hostsInPlan": 2,
+            "maxDrainHours": 12,
+            "autoShutdownChecked": True,
+            "autoShutdownConflict": False,
+            "activeFslogixSessions": 1,
+            "serviceHealthClear": True,
+        }
+        p2_plan = {
+            "planId": "plan-20261230-p200",
+            "action": "host.rotate-and-drain",
+            "cloud": "commercial",
+            "targetSurface": "avd",
+            "healthyActiveHosts": 8,
+            "maxDrainedFraction": 0.25,
+            "minAvailableHosts": 2,
+            "hostsInPlan": 2,
+            "maxDrainHours": 12,
+            "dataLossGuard": {"fslogixSessionSafe": True},
+            "rollbackSnapshot": {"expirationTime": "2026-12-30T16:00:00Z", "rotationStatus": "pending"},
+            "evidence": [{"threadStartedBy": "avd-buddy", "factId": "c11.sessionHosts.status@hp-3fa2c1d0"}],
+            "why": {"kind": "fix", "decision": "dec-0079"},
+            "rollback": {"restoreStateFound": True},
+            "preconditionState": p2_state,
+        }
+        env_p2 = {"approveEnvironment": "approve-p2", "approveIdentity": "approve-p2-host-rotate-drain"}
+        p2_check = gate_apply.check_plan(p2_plan, runner_env=env_p2, root=ROOT)
+        self.assertEqual(p2_check["status"], "ready", p2_check)
+
+        # Nested registrationInfo.token in plan, state, or snapshot must fail closed
+        leaky_p2 = copy.deepcopy(p2_plan)
+        leaky_p2["rollbackSnapshot"]["nested"] = {"registrationInfo": {"token": "redacted-" + "tok"}}
+        leaky_check = gate_apply.check_plan(leaky_p2, runner_env=env_p2, root=ROOT)
+        self.assertEqual(leaky_check["status"], "refused")
+        self.assertTrue(any("secretsInActionOnly" in r for r in leaky_check["reasons"]))
+
+        # Partial failure keeps token irreversible; attempting tokenRestored=True fails
+        res_p2_partial = gate_apply.apply_approved_plan(
+            plan=p2_plan,
+            approved_hash=p2_check["planHash"],
+            read_flag=lambda: "run",
+            read_live_state=lambda: p2_state,
+            apply_action=lambda _p, _s: {"partialFailure": True, "drainRevertFailed": False},
+            verify_action=lambda _p, _s, _e: True,
+            runner_env=env_p2,
+            root=ROOT,
+        )
+        self.assertEqual(res_p2_partial["status"], "verification-failed")
+        self.assertTrue(res_p2_partial["tokenRotationIrreversible"])
+        self.assertFalse(res_p2_partial["tokenRestored"])
+
+        # 3. P3: proposed freeze, app-only scope refusal, AVD-T18 exclusion
+        p3_plan = {
+            "planId": "plan-20261230-p300",
+            "action": "intune.hardening-revert",
+            "cloud": "commercial",
+            "targetSurface": "intune",
+            "threatId": "AVD-T18",
+            "graphAuthMode": "app-only",
+            "graphScopes": ["DeviceManagementConfiguration.ReadWrite.All"],
+            "ring0SoakHours": 12,
+            "evidence": [{"threadStartedBy": "avd-buddy", "factId": "c11.intune.assignmentFiltersCount"}],
+            "why": {"kind": "fix", "decision": "dec-0079"},
+            "preconditionState": {"targetDigest": "pol-1", "assignmentFilterVerified": False},
+        }
+        p3_check = gate_apply.check_plan(p3_plan, root=ROOT)
+        self.assertEqual(p3_check["status"], "refused")
+        self.assertTrue(any("AVD-T18" in r for r in p3_check["reasons"]))
+        self.assertTrue(any("DeviceManagementConfiguration.ReadWrite.All" in r for r in p3_check["reasons"]))
+
+        # P1 canonical_plan_hash tampering: mutating customRdpPropertyPatch or revertAfterHours changes hash and fails apply
+        for field, mutated_val in (
+            ("customRdpPropertyPatch", {"redirectclipboard": "i:1"}),
+            ("revertAfterHours", 48),
+        ):
+            tampered_p1 = copy.deepcopy(p1_plan)
+            tampered_p1[field] = mutated_val
+            self.assertNotEqual(
+                gate_apply.canonical_plan_hash(tampered_p1, p1_state),
+                p1_check["planHash"],
+                field,
+            )
+            res_tamper = gate_apply.apply_approved_plan(
+                plan=tampered_p1,
+                approved_hash=p1_check["planHash"],
+                read_flag=lambda: "run",
+                read_live_state=lambda: p1_state,
+                apply_action=lambda _p, _s: {"applied": True},
+                verify_action=lambda _p, _s, _e: True,
+                runner_env=env_p1,
+                root=ROOT,
+            )
+            self.assertEqual(res_tamper["status"], "refused", field)
+            self.assertTrue(any("differs from approved hash" in r for r in res_tamper["reasons"]), res_tamper["reasons"])
+
+        # P3 case-insensitive AVD-T18 refusal (" avd-t18 ")
+        p3_ci = copy.deepcopy(p3_plan)
+        p3_ci["threatId"] = " avd-t18 "
+        p3_ci["threatIds"] = [" avd-t18 "]
+        self.assertTrue(any("AVD-T18" in r for r in gate_apply.p3_intune_refusals(p3_ci, p3_ci["preconditionState"])))
+
+        # Dotted 'registrationInfo.token' & non-JWT registrationToken nested inside plan["meta"] fail check_plan
+        for bad_meta in (
+            {"registrationInfo.token": "nonjwt-secret-value"},
+            {"nested": {"registrationToken": "nonjwt-secret-value"}},
+        ):
+            meta_plan = copy.deepcopy(p2_plan)
+            meta_plan["meta"] = bad_meta
+            res_meta = gate_apply.check_plan(meta_plan, runner_env=env_p2, root=ROOT)
+            self.assertEqual(res_meta["status"], "refused", bad_meta)
+            self.assertTrue(any("secretsInActionOnly" in r for r in res_meta["reasons"]), res_meta["reasons"])
 
 
 if __name__ == "__main__":

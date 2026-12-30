@@ -6,20 +6,22 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-REQUIRED_AGENTS = ("coordinator", "hosts", "cost", "intune")
+SPECIALIST_AGENTS = ("hosts", "cost", "intune", "readiness", "users")
+ALLOWED_AGENTS = ("coordinator", *SPECIALIST_AGENTS)
+REQUIRED_AGENTS = ("coordinator", *SPECIALIST_AGENTS)
 MIN_CASES_PER_AGENT = 5
 MIN_SPIKE_EVAL_QUESTIONS = 10
 
 
 def _load_allowlists(root: Path) -> dict[str, dict]:
     allowlists: dict[str, dict] = {}
-    for agent in ("hosts", "cost", "intune"):
+    for agent in SPECIALIST_AGENTS:
         path = root / "governance" / "allowlists" / f"{agent}.yml"
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         allowlists[agent] = data
@@ -89,10 +91,11 @@ def check_evals(root: Path = ROOT) -> list[str]:
         seen_ids.add(cid)
 
         agent = case.get("agent", "")
-        if agent not in REQUIRED_AGENTS:
+        if agent not in ALLOWED_AGENTS:
             findings.append(f"case {cid}: unknown agent {agent!r}")
             continue
-        counts[agent] += 1
+        if agent in counts:
+            counts[agent] += 1
 
         if not str(case.get("question", "")).strip():
             findings.append(f"case {cid}: question must be non-empty")

@@ -49,17 +49,15 @@ if _MCP_SERVER_DIR.is_dir() and str(_MCP_SERVER_DIR) not in sys.path:
 import anthropic
 import httpx
 import jwt
+import mcp_tool_server
+import mission_store
+import openai_compat
+import rag_tools
+import runbook_endpoint
+import specialists
 import uvicorn
+import win365_graph
 import yaml
-from azure.identity import ManagedIdentityCredential as SyncManagedIdentityCredential
-from azure.identity.aio import ManagedIdentityCredential
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
-from starlette.applications import Starlette
-from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
-from starlette.routing import Route
-
 from avd_gateway import flag as flag_mod
 from avd_gateway.ledger import (
     Caps,
@@ -80,12 +78,19 @@ from avd_gateway.operator_assertion import (
 )
 from avd_gateway.prices import DEFAULT_TTL_DAYS, PriceBook, PriceExpiredError
 from avd_gateway.shield import (
+    DEFAULT_F0_DAILY_LIMIT,
     F0MonthlyBudget,
-    MODES as SHIELD_MODES,
-    SCOPE as CONTENT_SAFETY_SCOPE,
     Shield,
+    ShieldAuthError,
     ShieldBudgetExhausted,
+    ShieldQuotaExhausted,
     ShieldRefused,
+)
+from avd_gateway.shield import (
+    MODES as SHIELD_MODES,
+)
+from avd_gateway.shield import (
+    SCOPE as CONTENT_SAFETY_SCOPE,
 )
 from avd_runner.api import load_all
 from avd_runner.runbook import SCOPE_KEYS
@@ -94,14 +99,14 @@ from avd_swarm_mcp.contracts import InputValidationError
 from avd_swarm_mcp.egress import EgressChokepoint
 from avd_swarm_mcp.mission_overview import generate_mission_id, slice_trace_after
 from avd_swarm_mcp.tools import AvdSwarmMcpCore, ToolExecutionError
-
-import mcp_tool_server
-import mission_store
-import openai_compat
-import rag_tools
-import runbook_endpoint
-import specialists
-import win365_graph
+from azure.identity import ManagedIdentityCredential as SyncManagedIdentityCredential
+from azure.identity.aio import ManagedIdentityCredential
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
 
 log = logging.getLogger("avdswarm.spike.api")
 logging.basicConfig(level=logging.INFO)
@@ -170,6 +175,7 @@ MISSIONS_BLOB_CONTAINER = os.environ.get("MISSIONS_BLOB_CONTAINER", "missions").
 AGENTS_IDENTITY_CLIENT_ID = os.environ.get("AGENTS_IDENTITY_CLIENT_ID", "").strip() or UAMI_CLIENT_ID
 F0_MONTHLY_LIMIT = int(os.environ.get("F0_MONTHLY_LIMIT", "5000"))
 F0_SECOPS_RESERVED = int(os.environ.get("F0_SECOPS_RESERVED", "1500"))
+F0_DAILY_LIMIT = int(os.environ.get("F0_DAILY_LIMIT", str(DEFAULT_F0_DAILY_LIMIT)))
 FANOUT_MAX_QUESTION_CHARS = 32_000
 
 MODEL_PROVIDER = os.environ.get("MODEL_PROVIDER", "anthropic")
@@ -220,10 +226,14 @@ GRAPH = CLOUD_ENDPOINTS["graphEndpoint"]
 
 COST_ALLOWED_TOOLS = specialists.allowed_tools_for(ROOT, "cost", os.environ.get("COST_ALLOWED_TOOLS", ""))
 INTUNE_ALLOWED_TOOLS = specialists.allowed_tools_for(ROOT, "intune", os.environ.get("INTUNE_ALLOWED_TOOLS", ""))
+READINESS_ALLOWED_TOOLS = specialists.allowed_tools_for(ROOT, "readiness", os.environ.get("READINESS_ALLOWED_TOOLS", ""))
+USERS_ALLOWED_TOOLS = specialists.allowed_tools_for(ROOT, "users", os.environ.get("USERS_ALLOWED_TOOLS", ""))
 SPECIALIST_ALLOWED_TOOLS = {
     "hosts": HOSTS_ALLOWED_TOOLS,
     "cost": COST_ALLOWED_TOOLS,
     "intune": INTUNE_ALLOWED_TOOLS,
+    "readiness": READINESS_ALLOWED_TOOLS,
+    "users": USERS_ALLOWED_TOOLS,
 }
 RUNBOOKS = load_all(ROOT)
 KQL_QUERIES = runbook_endpoint.catalog_queries(ROOT)
@@ -249,6 +259,8 @@ COORDINATOR_SYSTEM = specialists.COORDINATOR_SYSTEM
 HOSTS_SYSTEM = specialists.HOSTS_SYSTEM
 COST_SYSTEM = specialists.COST_SYSTEM
 INTUNE_SYSTEM = specialists.INTUNE_SYSTEM
+READINESS_SYSTEM = specialists.READINESS_SYSTEM
+USERS_SYSTEM = specialists.USERS_SYSTEM
 HANDOFF_TOOLS = specialists.HANDOFF_TOOLS
 HANDOFF_TOOL = specialists.HANDOFF_TOOL
 
@@ -359,7 +371,11 @@ _ledger: Ledger | None = (
     None if AVD_HOSTED else Ledger(MemoryStore(), LEDGER_CAPS, reservations_store=MemoryEntityStore())
 )
 _f0_budget: F0MonthlyBudget | None = (
-    None if AVD_HOSTED else F0MonthlyBudget(monthly_limit=F0_MONTHLY_LIMIT, secops_reserved=F0_SECOPS_RESERVED)
+    None if AVD_HOSTED else F0MonthlyBudget(
+        monthly_limit=F0_MONTHLY_LIMIT,
+        secops_reserved=F0_SECOPS_RESERVED,
+        daily_limit=F0_DAILY_LIMIT,
+    )
 )
 _flag_reader: Any = None
 _mission_store: Any = None
@@ -449,12 +465,14 @@ def get_f0_budget() -> F0MonthlyBudget:
             _f0_budget = F0MonthlyBudget(
                 monthly_limit=F0_MONTHLY_LIMIT,
                 secops_reserved=F0_SECOPS_RESERVED,
+                daily_limit=F0_DAILY_LIMIT,
                 store=store,
             )
         else:
             _f0_budget = F0MonthlyBudget(
                 monthly_limit=F0_MONTHLY_LIMIT,
                 secops_reserved=F0_SECOPS_RESERVED,
+                daily_limit=F0_DAILY_LIMIT,
             )
     return _f0_budget
 
@@ -871,6 +889,10 @@ async def content_safety_token() -> str:
 async def content_safety_post(url: str, headers: dict, body: dict) -> dict:
     async with httpx.AsyncClient(timeout=10) as http:
         response = await http.post(url, headers=headers, json=body)
+    if response.status_code == 429:
+        raise ShieldQuotaExhausted("Prompt Shields returned HTTP 429 (F0 quota/rate exhausted)")
+    if response.status_code == 403:
+        raise ShieldAuthError("Prompt Shields returned HTTP 403 (authentication/RBAC failure)")
     if response.status_code != 200:
         raise RuntimeError(f"Prompt Shields returned {response.status_code}")
     return response.json()
@@ -1117,73 +1139,73 @@ async def run_specialist(agent: str, question: str, model: str, identity_app_id:
         concierge_facts=concierge_facts_call if (CONCIERGE_URL or CONCIERGE_FACTS_SNAPSHOT or CONCIERGE_FACTS_STORE) else None,
         shield=guard,
     )
-    async with httpx.AsyncClient(
-        headers={"Authorization": f"Bearer {token}"}, timeout=specialists.STEP_TIMEOUT_S
-    ) as http_client:
-        async with streamable_http_client(MCP_URL, http_client=http_client) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                offered, cursor = [], None
-                while True:
-                    page = await session.list_tools(cursor=cursor) if cursor else await session.list_tools()
-                    offered += page.tools
-                    cursor = getattr(page, "next_cursor", None)
-                    if not cursor or not page.tools:
-                        break
-                if on_progress is not None:
-                    on_progress("tool_result", f"listed {len(offered)} MCP tools")
+    async with (
+        httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=specialists.STEP_TIMEOUT_S) as http_client,
+        streamable_http_client(MCP_URL, http_client=http_client) as (read, write),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+        offered, cursor = [], None
+        while True:
+            page = await session.list_tools(cursor=cursor) if cursor else await session.list_tools()
+            offered += page.tools
+            cursor = getattr(page, "next_cursor", None)
+            if not cursor or not page.tools:
+                break
+        if on_progress is not None:
+            on_progress("tool_result", f"listed {len(offered)} MCP tools")
 
-                async def call_mcp_tool(name: str, input_args: dict) -> tuple[str, bool]:
-                    if name in win365_graph.WIN365_READ_TOOLS:
-                        if not identity_app_id:
-                            return json.dumps({"error": "TokenError: AGENT_IDENTITY_APP_ID is required for Win365 Graph reads"}), True
-                        try:
-                            graph_token = await agent_identity_token(
-                                identity_app_id, CLOUD_ENDPOINTS["graphScope"]
-                            )
-                            payload = await win365_graph.execute_win365_read_tool(
-                                name,
-                                input_args,
-                                token=graph_token,
-                                cloud_env=CLOUD_ENVIRONMENT,
-                                graph_endpoint=GRAPH,
-                            )
-                            return json.dumps(payload), False
-                        except (RuntimeError, ValueError, TypeError, LookupError, OSError) as error:
-                            return json.dumps({"error": f"{type(error).__name__}: {error}"}), True
-                    result = await session.call_tool(name, input_args)
-                    content = "\n".join(c.text for c in result.content if getattr(c, "type", "") == "text")
-                    is_error = bool(getattr(result, "is_error", False))
-                    return content, is_error
-
-                async def _ask_specialist(system, tools, messages):
-                    if on_progress is not None:
-                        on_progress("tool_call", f"calling {model} for {agent}")
-                    return await ask_claude(
-                        model,
-                        HOSTS_EFFORT,
-                        system,
-                        tools,
-                        messages,
-                        totals,
-                        max_tokens=max_tokens,
-                        prompt_caching=False,
-                        timeout=specialists.STEP_TIMEOUT_S,
+        async def call_mcp_tool(name: str, input_args: dict) -> tuple[str, bool]:
+            if name in win365_graph.WIN365_READ_TOOLS:
+                if not identity_app_id:
+                    return json.dumps({"error": "TokenError: AGENT_IDENTITY_APP_ID is required for Win365 Graph reads"}), True
+                try:
+                    graph_token = await agent_identity_token(
+                        identity_app_id, CLOUD_ENDPOINTS["graphScope"]
                     )
+                    payload = await win365_graph.execute_win365_read_tool(
+                        name,
+                        input_args,
+                        token=graph_token,
+                        cloud_env=CLOUD_ENVIRONMENT,
+                        graph_endpoint=GRAPH,
+                    )
+                    return json.dumps(payload), False
+                except (RuntimeError, ValueError, TypeError, LookupError, OSError) as error:
+                    return json.dumps({"error": f"{type(error).__name__}: {error}"}), True
+            result = await session.call_tool(name, input_args)
+            content = "\n".join(c.text for c in result.content if getattr(c, "type", "") == "text")
+            is_error = bool(getattr(result, "is_error", False))
+            return content, is_error
 
-                return await specialists.run_specialist_loop(
-                    agent=agent,
-                    question=question,
-                    allowed_tools=allowed_tools,
-                    offered_mcp_tools=offered,
-                    rag=rag,
-                    guard=guard,
-                    ask_fn=_ask_specialist,
-                    call_mcp_tool=call_mcp_tool,
-                    evidence=evidence,
-                    default_scope=SCOPE,
-                    max_steps=MAX_STEPS,
-                )
+        async def _ask_specialist(system, tools, messages):
+            if on_progress is not None:
+                on_progress("tool_call", f"calling {model} for {agent}")
+            return await ask_claude(
+                model,
+                HOSTS_EFFORT,
+                system,
+                tools,
+                messages,
+                totals,
+                max_tokens=max_tokens,
+                prompt_caching=False,
+                timeout=specialists.STEP_TIMEOUT_S,
+            )
+
+        return await specialists.run_specialist_loop(
+            agent=agent,
+            question=question,
+            allowed_tools=allowed_tools,
+            offered_mcp_tools=offered,
+            rag=rag,
+            guard=guard,
+            ask_fn=_ask_specialist,
+            call_mcp_tool=call_mcp_tool,
+            evidence=evidence,
+            default_scope=SCOPE,
+            max_steps=MAX_STEPS,
+        )
 
 
 async def run_hosts(question: str, model: str, identity_app_id: str, totals: dict, evidence: dict,
@@ -1197,6 +1219,7 @@ async def answer(question: str, hosts_model: str, identity_app_id: str) -> dict:
     guard = new_shield()
     started = time.monotonic()
     target_agent: str | None = None
+    question, _ = specialists.strip_raw_capture_payload(question)
     try:
         await guard.scan_prompt(question, "coordinator")
         coordinator = await ask_claude(
@@ -1216,6 +1239,7 @@ async def answer(question: str, hosts_model: str, identity_app_id: str) -> dict:
             text = await run_specialist(target_agent, question, hosts_model, identity_app_id, totals, evidence, guard)
         else:
             text = text_of(coordinator)
+        text, _ = specialists.strip_raw_capture_payload(text)
     finally:
         evidence["shield"] = guard.evidence()
         for event in guard.events:
@@ -1354,6 +1378,22 @@ async def synthesize(request: Request) -> JSONResponse:
     except SpendRefused as error:
         return JSONResponse({"error": str(error)}, status_code=503)
 
+    # Strip raw OS event logs, Ghost Trap contents, unredacted feeds, bidi chars, and tokens before Shield + LLM.
+    question, _ = specialists.strip_raw_capture_payload(question)
+    window = [specialists.strip_raw_capture_payload(item)[0] for item in window]
+    if isinstance(context, dict):
+        clean_ctx, _ = rag_tools.sanitize_raw_capture_payload(context)
+        context = (
+            {
+                str(k): specialists.strip_raw_capture_payload(str(v))[0]
+                for k, v in clean_ctx.items()
+            }
+            if isinstance(clean_ctx, dict)
+            else ""
+        )
+    elif isinstance(context, str) and context:
+        context, _ = specialists.strip_raw_capture_payload(context)
+
     # Scan all synthesis inputs via Prompt Shields enforce + shared F0 budget.
     guard = new_shield()
     try:
@@ -1375,8 +1415,11 @@ async def synthesize(request: Request) -> JSONResponse:
 
     if isinstance(scan_result, dict) and not scan_result.get("allowed", True):
         reason = str(scan_result.get("reason", "shield-blocked"))
-        if "budget" in reason.lower():
+        explicit_status = scan_result.get("statusCode")
+        if explicit_status == 429 or "budget" in reason.lower() or "quota" in reason.lower():
             return JSONResponse({"error": reason}, status_code=429)
+        if explicit_status == 503 or "auth-error" in reason.lower():
+            return JSONResponse({"error": reason}, status_code=503)
         if "max_total_chars" in reason.lower() or "char" in reason.lower():
             return JSONResponse({"error": reason}, status_code=400)
         if "error" in reason.lower() or "unavailable" in reason.lower():
@@ -1435,8 +1478,9 @@ async def synthesize(request: Request) -> JSONResponse:
     except Exception as settle_err:
         log.warning("failed to settle synthesis reservation %s: %s", idem_key, settle_err)
 
+    answer_text, _ = specialists.strip_raw_capture_payload(text_of(response))
     payload = {
-        "answer": text_of(response),
+        "answer": answer_text,
         "tier": tier,
         "stance": stance,
         "model": model_id,
@@ -1485,11 +1529,12 @@ async def ask(request: Request) -> JSONResponse:
     except SpendRefused as error:
         return JSONResponse({"error": str(error)}, status_code=503)
 
+    safe_question, _ = specialists.strip_raw_capture_payload(question.strip())
     operator_hash = _operator_hash_from_request(request)
     model_id = tier_cfg["model_id"]
     provider = tier_cfg["provider"]
     max_tokens = tier_cfg["max_tokens"]
-    input_tokens = estimate_input_tokens(len(question))
+    input_tokens = estimate_input_tokens(len(safe_question))
     try:
         worst_usd = PRICE_BOOK.worst_case_usd(provider, model_id, input_tokens, max_tokens)
         get_ledger().reserve_simultaneous(
@@ -1511,7 +1556,7 @@ async def ask(request: Request) -> JSONResponse:
     asyncio.create_task(
         run_job(
             job_id,
-            question.strip(),
+            safe_question,
             model_id,
             AGENT_IDENTITY_APP_ID,
             reservation_id=idem_key,
@@ -1844,12 +1889,14 @@ async def fanout(request: Request) -> JSONResponse:
         return JSONResponse({"error": "Prompt Shields must be configured with PROMPT_SHIELDS_MODE=enforce"}, status_code=503)
 
     egress = EgressChokepoint(egress_mode="redacted", repo_root=ROOT)
-    redacted_q = egress.scrub_string(question.strip())
+    redacted_q, _ = specialists.strip_raw_capture_payload(egress.scrub_string(question.strip()))
     guard = new_shield()
     try:
         await guard.scan_prompt(redacted_q, "coordinator", raise_on_block=True)
     except ShieldBudgetExhausted as error:
         return JSONResponse({"error": str(error), "attention": ["budget_cap_hit"]}, status_code=429)
+    except ShieldAuthError as error:
+        return JSONResponse({"error": str(error), "shieldAuthError": True}, status_code=503)
     except ShieldRefused as error:
         return JSONResponse({"error": str(error)}, status_code=403)
 
@@ -1939,9 +1986,10 @@ async def ask_status(request: Request) -> JSONResponse:
     # Enforce strict (tid, oid) equality whenever recorded on the job.
     rec_tid = str(job.get("tenantId") or "").strip().lower()
     rec_oid = str(job.get("operatorOid") or "").strip().lower()
-    if rec_tid or rec_oid:
-        if rec_tid != verified.get("tid", "").lower() or rec_oid != verified.get("oid", "").lower():
-            return JSONResponse({"error": "unknown job"}, status_code=404)
+    if (rec_tid or rec_oid) and (
+        rec_tid != verified.get("tid", "").lower() or rec_oid != verified.get("oid", "").lower()
+    ):
+        return JSONResponse({"error": "unknown job"}, status_code=404)
 
     query_params = getattr(request, "query_params", None) or {}
     after_raw = str(query_params.get("after", "")).strip()
@@ -2423,13 +2471,13 @@ async def runbook_tool(name: str, args: dict) -> str:
     if name in win365_graph.WIN365_READ_TOOLS:
         return json.dumps(await execute_win365_tool(name, args))
     token = await agent_identity_token(RUNBOOK_IDENTITY_APP_ID, f"api://{MCP_APP_ID}/.default")
-    async with httpx.AsyncClient(
-        headers={"Authorization": f"Bearer {token}"}, timeout=specialists.STEP_TIMEOUT_S
-    ) as http_client:
-        async with streamable_http_client(MCP_URL, http_client=http_client) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                result = await session.call_tool(name, args)
+    async with (
+        httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=specialists.STEP_TIMEOUT_S) as http_client,
+        streamable_http_client(MCP_URL, http_client=http_client) as (read, write),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+        result = await session.call_tool(name, args)
     if bool(getattr(result, "is_error", False)):
         raise RuntimeError("the tool returned an error")
     return "\n".join(c.text for c in result.content if getattr(c, "type", "") == "text")

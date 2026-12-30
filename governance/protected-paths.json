@@ -1,7 +1,7 @@
 {
   "schema": "avd-swarm-protected-paths-sidecar/v1",
   "sourcePath": "governance/protected-paths.yml",
-  "sourceSha256": "6a22531eb0b9ea62ae27822420da52a01a9a95a2275ca4fb8d7e753264ba5238",
+  "sourceSha256": "a9c8a61764885cf10f52d2f5b0fa7603759124831308ea70a00147cad7cdb231",
   "agents": [
     "avd-swarm-improve[bot]",
     "avd-swarm-scribe[bot]"
@@ -19,6 +19,7 @@
     "GEMINI.md",
     "CODEOWNERS",
     "LICENSE",
+    "docs/identities.md",
     "scripts/check-no-ids.sh",
     "scripts/check_*.py",
     "scripts/public-ids.txt",

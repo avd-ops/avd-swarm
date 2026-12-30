@@ -1,15 +1,18 @@
 {
-  "description": "Vendored contracts, each byte-identical to its source at the pinned commit from avd-assess, which authors the foundation contracts (avd-second-brain decision 0021). Runbooks cite fact IDs from fact-register.json (scripts/check_runbooks.py checks the hashes and IDs); scripts/claim_check.py and gate/avd_gate/evidence.py consume index.json, map.json, cloud-environments.json, and c26-bindings.json offline. To update: copy the files from avd-assess at a new commit, then update the commit and hashes in the same PR.",
+  "description": "Vendored contracts, each byte-identical to its source at the pinned commit from avd-assess, which authors the foundation contracts (avd-second-brain decision 0021). Runbooks cite fact IDs from fact-register.json (scripts/check_runbooks.py checks the hashes and IDs); scripts/claim_check.py and gate/avd_gate/evidence.py consume index.json, map.json, cloud-environments.json, and c26-bindings.json offline; mcp_server/avd_swarm_mcp/ consumes threat-register.json and schemas/threat-*.schema.json offline. To update: copy the files from avd-assess at a new commit, then update the commit and hashes in the same PR.",
   "sources": {
     "avd-assess": {
       "url": "https://github.com/avd-ops/avd-assess",
-      "commit": "56ca0d4a947218eeab4810cdcbcbde55e2d2e821",
+      "commit": "fd2a266df37dff13db95caac294884654d59ddee",
       "files": {
         "fact-register.json": "a43354703e3169a38f34f095a3aa1e005dfa612d85ecdcd22198f6b5f8013668",
         "index.json": "fc04cdd77177ef4c3eda1a65557862957b4c7c58eae4d2055bc108308573a5d5",
         "map.json": "1247fcddf1ae58146db3c6ad5ceedf1556792efcfd90a3067adf8910b8202104",
         "cloud-environments.json": "4d1c7eb82fbe44295da88b2ff0021ce10c0a06cfdd3b10238af77ceab228c34c",
-        "c26-bindings.json": "aa935085aefcc6485b19ccd2bc477cde92fad7439c8d1f62480b38fbb954953b"
+        "c26-bindings.json": "aa935085aefcc6485b19ccd2bc477cde92fad7439c8d1f62480b38fbb954953b",
+        "threat-register.json": "35a56ac348a3341a1cbeb1de73d443655646dac2a0720232196c57dc235ba5eb",
+        "schemas/threat-register.schema.json": "656df4b1ccc815284bbf21513aa241171d54e3b18c6a15df05b552990d941225",
+        "schemas/threat-triage.schema.json": "7a9637c9120da09003fc2fcc6ce2dfeb15bf3e9ecedf8b1fd21f32a7bc455b78"
       }
     }
   }

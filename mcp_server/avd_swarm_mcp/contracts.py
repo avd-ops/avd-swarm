@@ -19,12 +19,14 @@ FORBIDDEN_INPUT_KEYS = frozenset(
         "threadStartedBy",
         "observerVerdict",
         "registrationToken",
+        "registrationInfo.token",
         "token",
         "secret",
         "password",
         "keyVaultSecretValue",
     }
 )
+_FORBIDDEN_INPUT_KEYS_LOWER = frozenset(k.lower() for k in FORBIDDEN_INPUT_KEYS)
 
 # Case-insensitive substrings rejected at every nesting depth in deploy-blueprint parametersJson.
 CAF_SECRET_KEY_SUBSTRINGS: tuple[str, ...] = (
@@ -64,7 +66,12 @@ def reject_forbidden_input_keys(obj: Any, *, path: str = "$") -> None:
         for key, value in obj.items():
             if not isinstance(key, str):
                 raise InputValidationError(f"Non-string key at {path}")
-            if key in FORBIDDEN_INPUT_KEYS:
+            key_lower = key.lower()
+            if (
+                key in FORBIDDEN_INPUT_KEYS
+                or key_lower in _FORBIDDEN_INPUT_KEYS_LOWER
+                or key_lower.endswith(".registrationinfo.token")
+            ):
                 raise InputValidationError(f"Forbidden key {key!r} at {path}.{key} (server-owned or secret field)")
             reject_forbidden_input_keys(value, path=f"{path}.{key}")
     elif isinstance(obj, list):
@@ -531,10 +538,67 @@ def validate_against_schema(
     return errors
 
 
+CONTRACT_SCHEMA_FILES: dict[str, str] = {
+    "threat-register": "threat-register.schema.json",
+    "threat-triage": "threat-triage.schema.json",
+}
+
+_CONTRACT_SCHEMA_ALIASES: dict[str, str] = {
+    "threat-register": "threat-register",
+    "avd-threat-register/v1": "threat-register",
+    "threat-triage": "threat-triage",
+    "avd-threat-triage/v1": "threat-triage",
+}
+
+
+def _normalize_contract_name(name: str) -> str:
+    canonical = _CONTRACT_SCHEMA_ALIASES.get(name)
+    if canonical is None:
+        raise SchemaValidationError(f"Unknown contract schema {name!r}")
+    return canonical
+
+
+def load_contract_schema(repo_root: Path, name: str) -> dict[str, Any]:
+    """Load a vendored standalone contract schema (e.g. `threat-register`, `threat-triage`) from `contracts/schemas/`."""
+    canonical = _normalize_contract_name(name)
+    schema_path = repo_root / "contracts" / "schemas" / CONTRACT_SCHEMA_FILES[canonical]
+    if not schema_path.is_file():
+        raise FileNotFoundError(f"Contract schema missing: {schema_path}")
+    return json.loads(schema_path.read_text(encoding="utf-8"))
+
+
+def validate_threat_register(document: dict[str, Any], repo_root: Path) -> None:
+    """Validate a C38 (`avd-threat-register/v1`) payload against its vendored JSON Schema."""
+    schema = load_contract_schema(repo_root, "threat-register")
+    errors = validate_against_schema(document, schema)
+    if errors:
+        raise SchemaValidationError("; ".join(errors))
+
+
+def validate_threat_triage(document: dict[str, Any], repo_root: Path) -> None:
+    """Validate a C39 (`avd-threat-triage/v1`) payload against its vendored JSON Schema."""
+    schema = load_contract_schema(repo_root, "threat-triage")
+    errors = validate_against_schema(document, schema)
+    if errors:
+        raise SchemaValidationError("; ".join(errors))
+
+
+def load_threat_register(repo_root: Path, *, validate: bool = True) -> dict[str, Any]:
+    """Load and optionally schema-validate the vendored C38 `contracts/threat-register.json`."""
+    register_path = repo_root / "contracts" / "threat-register.json"
+    if not register_path.is_file():
+        raise FileNotFoundError(f"Threat register missing: {register_path}")
+    document = json.loads(register_path.read_text(encoding="utf-8"))
+    if validate:
+        validate_threat_register(document, repo_root)
+    return document
+
+
 class ArtifactSchemaRegistry:
-    """Loads and caches executable JSON Schemas from `contracts/artifacts/`."""
+    """Loads and caches executable JSON Schemas from `contracts/artifacts/` and `contracts/schemas/`."""
 
     def __init__(self, repo_root: Path) -> None:
+        self.repo_root = repo_root
         self.schema_dir = repo_root / "contracts" / "artifacts"
         if not self.schema_dir.is_dir():
             raise FileNotFoundError(f"Schema directory missing: {self.schema_dir}")
@@ -547,6 +611,38 @@ class ArtifactSchemaRegistry:
             title = str(data.get("title") or "")
             if title:
                 self.payload_schemas[title] = data
+
+        self.contract_schema_dir = repo_root / "contracts" / "schemas"
+        self.contract_schemas: dict[str, dict[str, Any]] = {}
+        if self.contract_schema_dir.is_dir():
+            for name, filename in CONTRACT_SCHEMA_FILES.items():
+                path = self.contract_schema_dir / filename
+                if path.is_file():
+                    self.contract_schemas[name] = json.loads(path.read_text(encoding="utf-8"))
+
+    def get_contract_schema(self, name: str) -> dict[str, Any]:
+        """Return a cached standalone contract schema (`threat-register` or `threat-triage`)."""
+        canonical = _normalize_contract_name(name)
+        schema = self.contract_schemas.get(canonical)
+        if schema is None:
+            schema = load_contract_schema(self.repo_root, canonical)
+            self.contract_schemas[canonical] = schema
+        return schema
+
+    def validate_contract(self, name: str, document: dict[str, Any]) -> None:
+        """Validate `document` against the registered standalone contract schema."""
+        schema = self.get_contract_schema(name)
+        errors = validate_against_schema(document, schema)
+        if errors:
+            raise SchemaValidationError("; ".join(errors))
+
+    def validate_threat_register(self, document: dict[str, Any]) -> None:
+        """Validate a C38 (`avd-threat-register/v1`) payload using cached schema."""
+        self.validate_contract("threat-register", document)
+
+    def validate_threat_triage(self, document: dict[str, Any]) -> None:
+        """Validate a C39 (`avd-threat-triage/v1`) payload using cached schema."""
+        self.validate_contract("threat-triage", document)
 
     def validate_envelope(self, envelope: dict[str, Any]) -> None:
         errors = validate_against_schema(envelope, self.envelope_schema)

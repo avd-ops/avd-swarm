@@ -2161,30 +2161,42 @@
 
   // Build a strictly redacted prompt payload for optional BYO-LLM adapters (scrubbing question, C11, C21, C25, probes, and vault context).
   function buildRedactedLlmPrompt(question, context, deterministicReply) {
-    const rawQ = String(question || '').trim();
+    const safeQRes = stripRawCaptureText(String(question || '').trim());
+    const rawQ = safeQRes.text;
     const ctx = context || {};
-    const det = deterministicReply || answerChat(rawQ, ctx);
+    const safeCtxC11 = ctx.c11 ? sanitizeRawCapture(ctx.c11, { rejectRaw: false }).payload : null;
+    const safeCtxC21 = ctx.c21 ? sanitizeRawCapture(ctx.c21, { rejectRaw: false }).payload : null;
+    const safeCtxC25 = ctx.c25 ? sanitizeRawCapture(ctx.c25, { rejectRaw: false }).payload : null;
+    const safeProbes = Array.isArray(ctx.probeStates) ? sanitizeRawCapture(ctx.probeStates, { rejectRaw: false }).payload : [];
+    const safeVaultNotes = Array.isArray(ctx.vaultNotes) ? sanitizeRawCapture(ctx.vaultNotes, { rejectRaw: false }).payload : [];
+    const det = deterministicReply || answerChat(rawQ, Object.assign({}, ctx, {
+      c11: safeCtxC11,
+      c21: safeCtxC21,
+      c25: safeCtxC25,
+      probeStates: safeProbes,
+      vaultNotes: safeVaultNotes
+    }));
     const pb = PLAYBOOKS.find(function (p) { return p.id === det.playbookId; }) || PLAYBOOKS[0];
 
-    const c11FactsObj = (ctx.c11 && ctx.c11.facts) || ctx.c11 || {};
-    const c21Rows = ctx.c21 ? (Array.isArray(ctx.c21.checks) ? ctx.c21.checks : (Array.isArray(ctx.c21.results) ? ctx.c21.results : [])) : [];
+    const c11FactsObj = (safeCtxC11 && safeCtxC11.facts) || safeCtxC11 || {};
+    const c21Rows = safeCtxC21 ? (Array.isArray(safeCtxC21.checks) ? safeCtxC21.checks : (Array.isArray(safeCtxC21.results) ? safeCtxC21.results : [])) : [];
     const c21List = c21Rows.filter(function (c) { return c && c.outcome !== 'pass'; }).map(function (c) {
       return (c.id || c.check) + '=' + (c.outcome || c.status || 'unknown');
     });
-    const c25Text = ctx.c25 ? JSON.stringify({
-      id: ctx.c25.id,
-      verdict: ctx.c25.verdict && ctx.c25.verdict.experienceGate,
-      environment: ctx.c25.environment,
-      metrics: ctx.c25.metrics
+    const c25Text = safeCtxC25 ? JSON.stringify({
+      id: safeCtxC25.id,
+      verdict: safeCtxC25.verdict && safeCtxC25.verdict.experienceGate,
+      environment: safeCtxC25.environment,
+      metrics: safeCtxC25.metrics
     }) : 'none';
-    const probesList = (Array.isArray(ctx.probeStates) ? ctx.probeStates : []).map(function (p) {
+    const probesList = (Array.isArray(safeProbes) ? safeProbes : []).map(function (p) {
       return (p.probeId || 'probe') + ':' + p.status + (p.summary ? ' (' + p.summary + ')' : '');
     });
-    const vaultList = (Array.isArray(ctx.vaultNotes) ? ctx.vaultNotes : []).slice(0, 8).map(function (n) {
+    const vaultList = (Array.isArray(safeVaultNotes) ? safeVaultNotes : []).slice(0, 8).map(function (n) {
       return (n.path || 'note') + (n.date ? ' [' + n.date + ']' : '') + ': ' + (n.title || '') + (n.summary ? ' — ' + n.summary : '');
     });
 
-    const rawContextText = [
+    const rawContextText = stripRawCaptureText([
       'Operator question: ' + rawQ,
       'Deterministic playbook match: ' + pb.id + ' (' + pb.remediation.plane + ' plane) — ' + pb.title,
       'Deterministic bottom line: ' + det.bottomLine,
@@ -2197,7 +2209,7 @@
       'Vault notes: ' + (vaultList.length ? vaultList.join(' | ') : 'none'),
       '<<<END_UNTRUSTED_DATA>>>',
       'Citations: ' + ((det.citations && det.citations.length) ? det.citations.join(' | ') : 'none')
-    ].join('\n');
+    ].join('\n')).text;
 
     const redactedQ = redactMod.redact(rawQ, { level: 'public' });
     const redactedBundle = redactMod.redact(rawContextText, { level: 'public' });
@@ -2516,6 +2528,664 @@
     };
   }
 
+  // Read-only C39 (avd-threat-triage/v1) deterministic triage & raw-capture firewall.
+  const THREAT_TRIAGE_SCHEMA = 'avd-threat-triage/v1';
+  const THREAT_TRIAGE_VERSION = '1.0.0';
+  const MAX_WAIVER_MS = 180 * 86400 * 1000;
+  const SECRET_TOP_SECRET_MESSAGE = 'not publicly documented — verify with Microsoft account team';
+  const VALID_AZURE_CLOUDS = ['commercial', 'azure-usgov', 'azure-dod'];
+  const VALID_GRAPH_CLOUDS = ['commercial', 'm365-gcch', 'm365-dod', 'none'];
+  const SECRET_CLOUD_ALIASES = ['ussec', 'usnat', 'secret', 'topsecret', 'top secret', 'top-secret', 'top_secret', 'azure-secret', 'azure-topsecret', 'not_supported'];
+  const NORMALIZED_SECRET_ALIASES = SECRET_CLOUD_ALIASES.map(function (s) { return s.replace(/[\s_-]+/g, ''); });
+
+  const INVISIBLE_BIDI_RE = /[\u00ad\u034f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff\ufff9-\ufffb]|\udb40[\udc00-\udc7f]/g;
+  const REG_TOKEN_KV_RE = /(registrationinfo\.token|registrationtoken|registration_token)\s*([:=])\s*(?:"[^"]*"|'[^']*'|[^\s,;}\]"']+)/gi;
+  const REG_JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g;
+
+  const RAW_EVENT_ID_RE = /(?:<Event\b[^>]*xmlns=|\b(?:EventID|EventId|event_id)\s*[:=]\s*['"]?(?:4688|4104|4663)\b|\b(?:4688|4104|4663)\b[^\n]{0,120}\b(?:NewProcessName|ParentProcessName|ScriptBlockText|CommandLine|SubjectUserName|ObjectName|AccessMask|SecurityEvent)\b|\b(?:NewProcessName|ParentProcessName|ScriptBlockText)\s*[:=])/i;
+  const GHOST_TRAP_TEXT_RE = /(?:avd-security-canary\s*=\s*['"]?true|['"]?ghostTrap['"]?\s*:\s*true|ghost[-_ ]trap\s+(?:content|lure|file|payload|contents)|canary\s+file\s+contents)/i;
+  const RAW_FEED_TEXT_RE = /(?:<(?:rss|feed)\b[^>]*>[\s\S]*<(?:item|entry|description)\b|<cvrfdoc\b|['"]DocumentTitle['"]\s*:|['"]catalogVersion['"]\s*:[\s\S]{0,400}['"]vulnerabilities['"]\s*:)/i;
+  const RAW_EVENT_KEYS = new Set(['eventid', 'event_id', 'scriptblocktext', 'newprocessname', 'parentprocessname', 'commandline', 'raweventlog', 'raweventlogs', 'rawguestevents', 'guesteventlog', 'securityeventxml']);
+  const GHOST_TRAP_KEYS = new Set(['ghosttrap', 'canary', 'avd-security-canary', 'ghosttrapcontent', 'ghosttrapcontents']);
+  const RAW_FEED_KEYS = new Set(['rawfeedbody', 'unredactedfeed', 'cvrfraw', 'kevraw', 'rssbody']);
+  const REG_TOKEN_KEYS = new Set(['registrationtoken', 'registrationinfo.token', 'registration_token']);
+
+  function parseStrictUtc(value) {
+    if (typeof value !== 'string') return null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,7}))?Z$/.exec(value.trim());
+    if (!m) return null;
+    const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]), h = Number(m[4]), mi = Number(m[5]), s = Number(m[6]);
+    const frac = m[7] ? Number((m[7] + '000').slice(0, 3)) : 0;
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 59) return null;
+    const ms = Date.UTC(y, mo - 1, d, h, mi, s, frac);
+    const dt = new Date(ms);
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+    return dt;
+  }
+
+  function resolveNowDate(nowUtc) {
+    if (!nowUtc) return new Date();
+    if (nowUtc instanceof Date) return nowUtc;
+    const dt = parseStrictUtc(String(nowUtc));
+    if (!dt) throw new Error('Invalid UTC timestamp: ' + nowUtc);
+    return dt;
+  }
+
+  function stripRawCaptureText(text) {
+    if (typeof text !== 'string' || !text) {
+      return { text: text == null ? '' : String(text), blocked: false, reasons: [] };
+    }
+    const reasons = [];
+    const noBidi = text.replace(INVISIBLE_BIDI_RE, '');
+    if (noBidi !== text) reasons.push('invisible_bidi_chars');
+    const norm = noBidi.normalize('NFKC');
+    if (GHOST_TRAP_TEXT_RE.test(norm)) {
+      if (reasons.indexOf('ghost_trap_content') < 0) reasons.push('ghost_trap_content');
+      return { text: '[withheld: ghost-trap content blocked by raw-capture firewall]', blocked: true, reasons: reasons };
+    }
+    if (RAW_EVENT_ID_RE.test(norm)) {
+      if (reasons.indexOf('raw_guest_event_log') < 0) reasons.push('raw_guest_event_log');
+      return { text: '[withheld: raw guest event log (4688/4104/4663) blocked by raw-capture firewall]', blocked: true, reasons: reasons };
+    }
+    if (RAW_FEED_TEXT_RE.test(norm)) {
+      if (reasons.indexOf('unredacted_external_feed') < 0) reasons.push('unredacted_external_feed');
+      return { text: '[withheld: unredacted external feed body blocked by raw-capture firewall]', blocked: true, reasons: reasons };
+    }
+    let redacted = norm.replace(REG_TOKEN_KV_RE, function (_m, k, sep) {
+      return k + sep + ' <redacted-registration-token>';
+    });
+    redacted = redacted.replace(REG_JWT_RE, '<redacted-registration-token>');
+    if (redacted !== norm && reasons.indexOf('registration_token_redacted') < 0) {
+      reasons.push('registration_token_redacted');
+    }
+    return { text: redacted, blocked: reasons.length > 0, reasons: reasons };
+  }
+
+  function isParsedFeedObj(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    const keys = Object.keys(obj);
+    const lower = {};
+    for (let i = 0; i < keys.length; i++) lower[keys[i].trim().toLowerCase()] = obj[keys[i]];
+    if (Object.prototype.hasOwnProperty.call(lower, 'catalogversion') && Array.isArray(lower.vulnerabilities)) return true;
+    if (Array.isArray(lower.vulnerabilities) && lower.vulnerabilities.some(function (v) {
+      return v && typeof v === 'object' && (Object.prototype.hasOwnProperty.call(v, 'cveID') || Object.prototype.hasOwnProperty.call(v, 'shortDescription') || Object.prototype.hasOwnProperty.call(v, 'cve'));
+    })) return true;
+    if (Object.prototype.hasOwnProperty.call(lower, 'cveid') && (Object.prototype.hasOwnProperty.call(lower, 'shortdescription') || Object.prototype.hasOwnProperty.call(lower, 'requiredaction') || Object.prototype.hasOwnProperty.call(lower, 'vendorproject'))) return true;
+    if (Object.prototype.hasOwnProperty.call(lower, 'documenttitle') && (Object.prototype.hasOwnProperty.call(lower, 'vulnerability') || Object.prototype.hasOwnProperty.call(lower, 'producttree'))) return true;
+    if (lower.document && typeof lower.document === 'object' && Array.isArray(lower.vulnerabilities)) return true;
+    return Object.prototype.hasOwnProperty.call(lower, 'cve') && (Object.prototype.hasOwnProperty.call(lower, 'notes') || Object.prototype.hasOwnProperty.call(lower, 'threats') || Object.prototype.hasOwnProperty.call(lower, 'remediations'));
+  }
+
+  function isGhostTrapObj(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    if (obj.ghostTrap === true || obj.canary === true) return true;
+    const keys = Object.keys(obj);
+    for (let i = 0; i < keys.length; i++) {
+      const kl = keys[i].trim().toLowerCase();
+      const v = obj[keys[i]];
+      if (GHOST_TRAP_KEYS.has(kl) && v !== null && v !== undefined && String(v).trim().toLowerCase() !== '' && String(v).trim().toLowerCase() !== 'false' && String(v).trim() !== '0') {
+        return true;
+      }
+    }
+    if (obj.tags && typeof obj.tags === 'object' && !Array.isArray(obj.tags)) {
+      const tKeys = Object.keys(obj.tags);
+      for (let i = 0; i < tKeys.length; i++) {
+        if (tKeys[i].trim().toLowerCase() === 'avd-security-canary' && String(obj.tags[tKeys[i]]).trim().toLowerCase() === 'true') return true;
+      }
+    } else if (Array.isArray(obj.tags)) {
+      for (let i = 0; i < obj.tags.length; i++) {
+        if (typeof obj.tags[i] === 'string' && obj.tags[i].trim().toLowerCase().replace(/\s+/g, '') === 'avd-security-canary=true') return true;
+      }
+    }
+    const rawLabel = String(obj.label || obj.tag || '').trim().toLowerCase().replace(/\s+/g, '');
+    return rawLabel === 'avd-security-canary=true';
+  }
+
+  function isRawEventRecord(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    const keys = Object.keys(obj);
+    const lower = {};
+    for (let i = 0; i < keys.length; i++) lower[keys[i].trim().toLowerCase()] = obj[keys[i]];
+    for (let i = 0; i < keys.length; i++) {
+      const kl = keys[i].trim().toLowerCase();
+      if (RAW_EVENT_KEYS.has(kl)) {
+        const evId = lower.eventid !== undefined ? lower.eventid : lower.event_id;
+        if (evId !== undefined && ['4688', '4104', '4663'].indexOf(String(evId).trim()) >= 0) return true;
+        if (lower.scriptblocktext !== undefined || lower.newprocessname !== undefined || lower.raweventlog !== undefined || lower.raweventlogs !== undefined || lower.rawguestevents !== undefined || lower.guesteventlog !== undefined || lower.securityeventxml !== undefined) return true;
+      }
+    }
+    return false;
+  }
+
+  function sanitizeRawCapture(payload, opts) {
+    const rejectRaw = Boolean(opts && opts.rejectRaw);
+    const reasons = [];
+    function walk(val, parentKey) {
+      if (typeof val === 'string') {
+        const res = stripRawCaptureText(val);
+        if (res.blocked) {
+          res.reasons.forEach(function (r) { if (reasons.indexOf(r) < 0) reasons.push(r); });
+          if (rejectRaw && res.reasons.some(function (r) { return r === 'ghost_trap_content' || r === 'raw_guest_event_log' || r === 'unredacted_external_feed'; })) {
+            throw new Error('Blocked by raw-capture firewall: ' + res.reasons.join(', '));
+          }
+        }
+        return res.text;
+      }
+      if (Array.isArray(val)) {
+        const out = [];
+        for (let i = 0; i < val.length; i++) {
+          const sub = walk(val[i], parentKey);
+          if (sub !== undefined) out.push(sub);
+        }
+        return out;
+      }
+      if (val && typeof val === 'object') {
+        if (isGhostTrapObj(val)) {
+          if (reasons.indexOf('ghost_trap_content') < 0) reasons.push('ghost_trap_content');
+          if (rejectRaw) throw new Error('Blocked Ghost Trap payload by raw-capture firewall');
+          return undefined;
+        }
+        if (isRawEventRecord(val)) {
+          if (reasons.indexOf('raw_guest_event_log') < 0) reasons.push('raw_guest_event_log');
+          if (rejectRaw) throw new Error('Blocked raw guest OS event log by raw-capture firewall');
+          return undefined;
+        }
+        if (isParsedFeedObj(val)) {
+          if (reasons.indexOf('unredacted_external_feed') < 0) reasons.push('unredacted_external_feed');
+          if (rejectRaw) throw new Error('Blocked unredacted external feed body by raw-capture firewall');
+          return undefined;
+        }
+        const outObj = {};
+        const keys = Object.keys(val);
+        for (let i = 0; i < keys.length; i++) {
+          const rawK = keys[i];
+          const cleanK = rawK.replace(INVISIBLE_BIDI_RE, '');
+          if (cleanK !== rawK && reasons.indexOf('invisible_bidi_chars') < 0) reasons.push('invisible_bidi_chars');
+          const kl = cleanK.trim().toLowerCase();
+          if (RAW_FEED_KEYS.has(kl)) {
+            if (reasons.indexOf('unredacted_external_feed') < 0) reasons.push('unredacted_external_feed');
+            if (rejectRaw) throw new Error('Blocked unredacted external feed body by raw-capture firewall');
+            outObj[cleanK] = '[withheld: unredacted external feed body blocked by raw-capture firewall]';
+          } else if (REG_TOKEN_KEYS.has(kl) || (parentKey === 'registrationinfo' && kl === 'token')) {
+            if (val[rawK] !== null && val[rawK] !== undefined && val[rawK] !== '') {
+              if (reasons.indexOf('registration_token_redacted') < 0) reasons.push('registration_token_redacted');
+              outObj[cleanK] = '<redacted-registration-token>';
+            } else {
+              outObj[cleanK] = val[rawK];
+            }
+          } else {
+            const sub = walk(val[rawK], kl);
+            if (sub !== undefined) outObj[cleanK] = sub;
+          }
+        }
+        return outObj;
+      }
+      return val;
+    }
+    const sanitized = walk(payload, '');
+    return { payload: sanitized, blocked: reasons.length > 0, reasons: reasons };
+  }
+
+  function c38ParityKey(plane) {
+    if (plane === 'azure-dod' || plane === 'm365-dod') return 'dod';
+    return plane;
+  }
+
+  function resolveTriageEnvironment(opts) {
+    const o = opts || {};
+    const rawCloud = String(o.cloud || '').trim().toLowerCase();
+    const rawAz = String(o.azureCloud || '').trim().toLowerCase();
+    const rawGraph = String(o.graphCloud || '').trim().toLowerCase();
+    const normCloud = rawCloud.replace(/[\s_-]+/g, '');
+    const normAz = rawAz.replace(/[\s_-]+/g, '');
+    const normGraph = rawGraph.replace(/[\s_-]+/g, '');
+
+    if (
+      NORMALIZED_SECRET_ALIASES.indexOf(normCloud) >= 0 ||
+      NORMALIZED_SECRET_ALIASES.indexOf(normAz) >= 0 ||
+      NORMALIZED_SECRET_ALIASES.indexOf(normGraph) >= 0
+    ) {
+      return {
+        azureCloud: 'not_supported',
+        graphCloud: 'not_supported',
+        supported: false,
+        secretTopSecret: true,
+        graphFailClosed: true,
+        blockedReason: SECRET_TOP_SECRET_MESSAGE
+      };
+    }
+
+    let resolvedAz;
+    if (rawAz) {
+      if (VALID_AZURE_CLOUDS.indexOf(rawAz) < 0) throw new Error('Unsupported azureCloud: ' + o.azureCloud);
+      resolvedAz = rawAz;
+    } else if (!rawCloud || rawCloud === 'commercial') {
+      resolvedAz = 'commercial';
+    } else if (rawCloud === 'usgov' || rawCloud === 'azure-usgov') {
+      resolvedAz = 'azure-usgov';
+    } else if (rawCloud === 'dod' || rawCloud === 'azure-dod') {
+      resolvedAz = 'azure-dod';
+    } else {
+      throw new Error('Unsupported cloud: ' + o.cloud);
+    }
+
+    let resolvedGraph;
+    let graphFailClosed;
+    if (!rawGraph || rawGraph === 'none') {
+      resolvedGraph = 'none';
+      graphFailClosed = true;
+    } else if (VALID_GRAPH_CLOUDS.indexOf(rawGraph) >= 0) {
+      resolvedGraph = rawGraph;
+      graphFailClosed = false;
+    } else {
+      throw new Error('Unsupported graphCloud: ' + o.graphCloud);
+    }
+
+    return {
+      azureCloud: resolvedAz,
+      graphCloud: resolvedGraph,
+      supported: true,
+      secretTopSecret: false,
+      graphFailClosed: graphFailClosed,
+      blockedReason: null
+    };
+  }
+
+  function computeEvidenceFreshness(proofEntry, nowUtc) {
+    if (!proofEntry || typeof proofEntry !== 'object' || proofEntry.status !== 'lab_verified') return 'none';
+    const verifiedDt = parseStrictUtc(proofEntry.verifiedUtc);
+    const days = proofEntry.reverifyAfterDays;
+    if (!verifiedDt || typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > 365) return 'none';
+    const nowDt = resolveNowDate(nowUtc);
+    if (nowDt.getTime() < verifiedDt.getTime()) return 'none';
+    const expiresMs = verifiedDt.getTime() + days * 86400 * 1000;
+    return nowDt.getTime() <= expiresMs ? 'current' : 'expired';
+  }
+
+  function convertCloudParityToC26(parityState, proofEntry, nowUtc) {
+    const freshness = computeEvidenceFreshness(proofEntry, nowUtc);
+    if (parityState === 'N/A') return { c26Value: null, evidenceFreshness: freshness };
+    if (parityState === 'Unsupported') return { c26Value: false, evidenceFreshness: freshness };
+    if (parityState === 'Verified') {
+      if (proofEntry && proofEntry.status === 'lab_verified' && freshness === 'current') {
+        return { c26Value: true, evidenceFreshness: 'current' };
+      }
+      return { c26Value: 'unknown', evidenceFreshness: freshness };
+    }
+    return { c26Value: 'unknown', evidenceFreshness: freshness };
+  }
+
+  function evaluateWaivers(waivers, register, nowUtc) {
+    const nowMs = resolveNowDate(nowUtc).getTime();
+    const waivableMap = {};
+    const threats = (register && Array.isArray(register.threats)) ? register.threats : [];
+    threats.forEach(function (t) {
+      const tid = String((t && t.id) || '');
+      ((t && t.controls) || []).forEach(function (c) {
+        const cid = String((c && c.controlId) || '');
+        if (tid && cid) waivableMap[cid + '|' + tid] = Boolean(c.waivable);
+      });
+    });
+
+    const byPair = {};
+    const duplicates = {};
+    const list = Array.isArray(waivers) ? waivers : [];
+    list.forEach(function (item) {
+      if (!item || typeof item !== 'object') return;
+      const cid = String(item.controlId || '').trim();
+      const tid = String(item.threatId || '').trim();
+      if (!/^[A-Za-z0-9._-]{1,64}$/.test(cid) || !/^AVD-T\d{2}$/.test(tid)) return;
+      const pairKey = cid + '|' + tid;
+      if (Object.prototype.hasOwnProperty.call(byPair, pairKey)) {
+        duplicates[pairKey] = true;
+        byPair[pairKey].waiverStatus = 'invalid';
+        return;
+      }
+      const issuedRaw = String(item.issuedUtc || '');
+      const expiresRaw = String(item.expiresUtc || '');
+      const issuedDt = parseStrictUtc(issuedRaw);
+      const expiresDt = parseStrictUtc(expiresRaw);
+
+      let status = 'active';
+      if (!Object.prototype.hasOwnProperty.call(waivableMap, pairKey) || !waivableMap[pairKey]) {
+        status = 'invalid';
+      } else if (!issuedDt || !expiresDt) {
+        status = 'invalid';
+      } else if (issuedDt.getTime() > expiresDt.getTime() || (expiresDt.getTime() - issuedDt.getTime()) > MAX_WAIVER_MS) {
+        status = 'invalid';
+      } else if (nowMs < issuedDt.getTime()) {
+        status = 'invalid';
+      } else if (nowMs > expiresDt.getTime()) {
+        status = 'expired';
+      }
+
+      // Strictly omit approvedBy and free-text reason from C39 output.
+      byPair[pairKey] = {
+        controlId: cid,
+        threatId: tid,
+        issuedUtc: issuedRaw,
+        expiresUtc: expiresRaw,
+        waiverStatus: status
+      };
+    });
+
+    Object.keys(duplicates).forEach(function (dk) {
+      if (byPair[dk]) byPair[dk].waiverStatus = 'invalid';
+    });
+
+    const entries = Object.values(byPair);
+    return {
+      byPair: byPair,
+      counts: {
+        activeWaiverCount: entries.filter(function (v) { return v.waiverStatus === 'active'; }).length,
+        expiredWaiverCount: entries.filter(function (v) { return v.waiverStatus === 'expired'; }).length,
+        invalidWaiverCount: entries.filter(function (v) { return v.waiverStatus === 'invalid'; }).length
+      }
+    };
+  }
+
+  function summarizeWaiversPublic(waivers, register, nowUtc) {
+    return evaluateWaivers(waivers, register, nowUtc).counts;
+  }
+
+  function controlUsesGraphPlane(control, threat) {
+    const target = String((control && control.targetRef) || '').trim().toLowerCase();
+    if (target.startsWith('planes/entra/') || target.startsWith('planes/intune/')) return true;
+    if (/^(planes\/security\/|hostpool\.|registrationinfo\.|securityprofile\.|fslogix\.|storagepublicnetworkaccess|allowsharedkeyaccess|recoveryservicesvault\.|contracts\/|tests\/|scripts\/)/.test(target)) {
+      return false;
+    }
+    const paths = (threat && threat.assess && Array.isArray(threat.assess.c11Paths)) ? threat.assess.c11Paths : [];
+    return paths.length > 0 && paths.every(function (p) {
+      const lp = String(p || '').toLowerCase();
+      return lp.startsWith('/entra/') || lp.startsWith('/intune/');
+    });
+  }
+
+  const NEGATIVE_COUNTER_SEGMENTS = [
+    'intuneconfigerrors', 'intunenoncompliant', 'nottrustedlaunch', 'edrmissing',
+    'managedidentitybroadrbac', 'automationlocalauthenabled', 'hostpublicrdp',
+    'defaultoutboundaccess', 'directuserassignments'
+  ];
+  const DISABLED_IS_BAD_SEGMENTS = [
+    'entrasso', 'caavdrequiresmfa', 'caavdrequirescompliantdevice',
+    'caavdsigninfrequencyconfigured', 'caavdbreakglassexcluded', 'trustedlaunch',
+    'wdacorapplockerenforced', 'intunebaselineapplied', 'sessionhosteastwestdenied',
+    'sessionhostegressrestricted', 'multisessionfilterpresent', 'multisessionupdateringassigned',
+    'localadmindisabled', 'kerberosstorageprincipalsready', 'immutablevaults',
+    'flowlogsenabledsubnets'
+  ];
+
+  function flattenC11(c11) {
+    if (!c11 || typeof c11 !== 'object') return {};
+    const flat = {};
+    if (c11.facts && typeof c11.facts === 'object' && !Array.isArray(c11.facts)) {
+      Object.keys(c11.facts).forEach(function (k) { flat[String(k)] = c11.facts[k]; });
+    }
+    if (c11.paths && typeof c11.paths === 'object' && !Array.isArray(c11.paths)) {
+      Object.keys(c11.paths).forEach(function (k) { flat[String(k)] = c11.paths[k]; });
+    }
+    function walk(node, prefix) {
+      if (Array.isArray(node)) {
+        node.forEach(function (item) {
+          if (item && typeof item === 'object') {
+            const itemId = item.name || item.id;
+            const seg = itemId ? String(itemId) : '*';
+            walk(item, prefix + '/' + seg);
+          }
+        });
+      } else if (node && typeof node === 'object') {
+        Object.keys(node).forEach(function (k) {
+          const nxt = prefix ? (prefix + '/' + k) : ('/' + k);
+          const v = node[k];
+          if (v && typeof v === 'object') walk(v, nxt);
+          else if (!Object.prototype.hasOwnProperty.call(flat, nxt)) flat[nxt] = v;
+        });
+      }
+    }
+    Object.keys(c11).forEach(function (topK) {
+      if (['facts', 'paths', 'schema', 'version', 'generatedUtc', 'estate', 'sourceSnapshot'].indexOf(topK) >= 0) return;
+      walk(c11[topK], '/' + topK);
+    });
+    return flat;
+  }
+
+  function pathMatchesPattern(pattern, concrete) {
+    const patParts = String(pattern || '').replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+    const conParts = String(concrete || '').replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+    if (patParts.length !== conParts.length) return false;
+    for (let i = 0; i < patParts.length; i++) {
+      if (patParts[i] !== '*' && patParts[i] !== conParts[i]) return false;
+    }
+    return true;
+  }
+
+  function c11ValueIndicatesGap(key, val) {
+    const low = String(key || '').toLowerCase();
+    for (let i = 0; i < NEGATIVE_COUNTER_SEGMENTS.length; i++) {
+      if (low.indexOf(NEGATIVE_COUNTER_SEGMENTS[i]) >= 0) {
+        if (typeof val === 'boolean') return val;
+        if (typeof val === 'number') return val > 0;
+        if (Array.isArray(val)) return val.length > 0;
+        if (typeof val === 'string') return ['true', 'enabled', 'present', 'yes'].indexOf(val.trim().toLowerCase()) >= 0;
+      }
+    }
+    if (low.indexOf('sharedkeyaccess') >= 0) {
+      if (typeof val === 'boolean') return val;
+      if (typeof val === 'string') return ['true', 'enabled'].indexOf(val.trim().toLowerCase()) >= 0;
+    }
+    if (low.indexOf('publicnetworkaccess') >= 0 && typeof val === 'string') {
+      return val.trim().toLowerCase() === 'enabled';
+    }
+    for (let j = 0; j < DISABLED_IS_BAD_SEGMENTS.length; j++) {
+      if (low.indexOf(DISABLED_IS_BAD_SEGMENTS[j]) >= 0) {
+        if (typeof val === 'boolean') return !val;
+        if (typeof val === 'number') return val === 0;
+        if (typeof val === 'string') return ['false', 'disabled', 'none', 'off', '0'].indexOf(val.trim().toLowerCase()) >= 0;
+      }
+    }
+    if (low.indexOf('capolicies') >= 0 && typeof val === 'number') return val === 0;
+    return null;
+  }
+
+  function triageThreats(opts) {
+    const o = opts || {};
+    const register = o.register;
+    if (!register || register.schema !== 'avd-threat-register/v1') {
+      throw new Error('triageThreats requires a valid C38 threat-register object');
+    }
+    const nowDt = resolveNowDate(o.nowUtc);
+    const generatedUtc = nowDt.toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const c38Sha = /^[0-9a-f]{64}$/.test(String(o.c38Sha256 || ''))
+      ? String(o.c38Sha256)
+      : '0'.repeat(64);
+
+    const env = resolveTriageEnvironment({
+      cloud: o.cloud,
+      azureCloud: o.azureCloud,
+      graphCloud: o.graphCloud
+    });
+    if (!env.supported) {
+      if (o.failOnUnsupportedCloud !== false) {
+        throw new Error(env.blockedReason || SECRET_TOP_SECRET_MESSAGE);
+      }
+      return {
+        schema: THREAT_TRIAGE_SCHEMA,
+        version: THREAT_TRIAGE_VERSION,
+        generatedUtc: generatedUtc,
+        c38Version: String(register.version || '1.0.0'),
+        c38Sha256: c38Sha,
+        unsupported: true,
+        blockedReason: env.blockedReason || SECRET_TOP_SECRET_MESSAGE,
+        environment: { azureCloud: env.azureCloud, graphCloud: env.graphCloud },
+        sourceSnapshots: { collectionStatus: 'unsupported' },
+        findings: []
+      };
+    }
+
+    const safeC11 = o.c11 ? sanitizeRawCapture(o.c11, { rejectRaw: false }).payload : null;
+    const safeC34 = o.c34 ? sanitizeRawCapture(o.c34, { rejectRaw: false }).payload : null;
+
+    const c34Map = {};
+    if (safeC34) {
+      if (safeC34.checks && !Array.isArray(safeC34.checks) && typeof safeC34.checks === 'object') {
+        Object.keys(safeC34.checks).forEach(function (k) { c34Map[k] = String(safeC34.checks[k]).toLowerCase(); });
+      } else {
+        const rows = Array.isArray(safeC34) ? safeC34 : (safeC34.checks || safeC34.results || []);
+        rows.forEach(function (r) {
+          if (!r || typeof r !== 'object') return;
+          const cid = r.id || r.checkId || r.check;
+          const val = r.outcome || r.status;
+          if (cid && val !== undefined) c34Map[String(cid)] = String(val).toLowerCase();
+        });
+      }
+    }
+    const c11Flat = flattenC11(safeC11);
+
+    const waiverEval = evaluateWaivers(o.securityWaivers, register, nowDt);
+    const activeThreats = (register.threats || []).filter(function (t) { return t && t.status !== 'retired'; });
+    let selected = activeThreats;
+    if (Array.isArray(o.threatIds) && o.threatIds.length > 0) {
+      const wanted = o.threatIds.map(function (x) { return String(x).trim().toUpperCase(); });
+      selected = activeThreats.filter(function (t) { return wanted.indexOf(String(t.id || '').toUpperCase()) >= 0; });
+    } else if (o.query && String(o.query).trim()) {
+      const q = String(o.query).trim().toLowerCase();
+      selected = activeThreats.filter(function (t) {
+        if (String(t.id || '').toLowerCase() === q) return true;
+        if (String(t.title || '').toLowerCase().indexOf(q) >= 0) return true;
+        return (t.evidenceLinks || []).some(function (l) {
+          return (String(l.id || '') + ' ' + String(l.summary || '') + ' ' + String(l.url || '')).toLowerCase().indexOf(q) >= 0;
+        });
+      });
+    }
+
+    const snapStatus = o.collectionStatus || ((!safeC11 && !safeC34) ? 'not_collected' : ((Object.keys(c34Map).length > 0 || Object.keys(c11Flat).length > 0) ? 'collected_nonempty' : 'collected_empty'));
+    const sourceSnapshots = { collectionStatus: snapStatus };
+    if (o.c11Ref) sourceSnapshots.c11Ref = String(o.c11Ref).slice(0, 240);
+    if (o.c34Ref) sourceSnapshots.c34Ref = String(o.c34Ref).slice(0, 240);
+    if (o.collectedUtc && parseStrictUtc(o.collectedUtc)) sourceSnapshots.collectedUtc = o.collectedUtc;
+
+    const findings = [];
+    const seen = {};
+    selected.forEach(function (threat) {
+      const tid = String(threat.id || '');
+      (threat.controls || []).forEach(function (control) {
+        const cid = String(control.controlId || '');
+        const findingId = (tid + ':' + cid).slice(0, 64);
+        if (seen[findingId]) return;
+        seen[findingId] = true;
+
+        const applicability = String(control.applicability || 'all');
+        const waiverRec = waiverEval.byPair[cid + '|' + tid];
+        const waiverStatus = waiverRec ? waiverRec.waiverStatus : 'none';
+        const isGraph = controlUsesGraphPlane(control, threat);
+        let status = 'insufficient_evidence';
+        let freshness = 'none';
+        let blockedReason = null;
+
+        if (applicability === 'prod-only' && o.isLab) {
+          status = 'not_applicable';
+        } else if (applicability === 'pooled-only' && (o.workloadProfile === 'avd-personal' || o.workloadProfile === 'personal' || o.workloadProfile === 'win365')) {
+          status = 'not_applicable';
+        } else if (applicability === 'hub-peered-only' && o.hubPeered === false) {
+          status = 'not_applicable';
+        } else if (isGraph && env.graphFailClosed) {
+          status = 'blocked';
+          blockedReason = 'graphCloud omitted or none; Graph/Entra/Intune checks fail closed to unknown';
+        } else {
+          const plane = isGraph ? env.graphCloud : env.azureCloud;
+          const parityKey = c38ParityKey(plane);
+          const parityState = (threat.cloudParity && threat.cloudParity[parityKey]) || 'Unknown';
+          const proofEntry = threat.proofByCloud && threat.proofByCloud[parityKey];
+          const conv = convertCloudParityToC26(parityState, proofEntry, nowDt);
+          freshness = conv.evidenceFreshness;
+
+          if (conv.c26Value === null) {
+            status = 'not_applicable';
+          } else if (conv.c26Value === false) {
+            status = 'blocked';
+            blockedReason = 'Control unsupported in ' + plane + ' per C38 cloudParity';
+          } else {
+            let sawAffected = false;
+            let sawMitigated = false;
+            if (c34Map[cid]) {
+              if (['fail', 'gap', 'affected', 'warn'].indexOf(c34Map[cid]) >= 0) sawAffected = true;
+              else if (['pass', 'mitigated', 'ok'].indexOf(c34Map[cid]) >= 0) sawMitigated = true;
+            }
+            ((threat.assess && threat.assess.c34CheckIds) || []).forEach(function (chk) {
+              const v = c34Map[chk];
+              if (['fail', 'gap', 'affected', 'warn'].indexOf(v) >= 0) sawAffected = true;
+              else if (['pass', 'mitigated', 'ok'].indexOf(v) >= 0) sawMitigated = true;
+            });
+            if (!sawAffected && Object.keys(c11Flat).length > 0) {
+              const c11FlatKeys = Object.keys(c11Flat);
+              ((threat.assess && threat.assess.c11Paths) || []).forEach(function (pat) {
+                for (let idx = 0; idx < c11FlatKeys.length; idx++) {
+                  const ck = c11FlatKeys[idx];
+                  if (ck === pat || pathMatchesPattern(pat, ck)) {
+                    const verdict = c11ValueIndicatesGap(ck, c11Flat[ck]);
+                    if (verdict === true) sawAffected = true;
+                    else if (verdict === false) sawMitigated = true;
+                  }
+                }
+              });
+            }
+            const estateState = sawAffected ? 'affected' : (sawMitigated ? 'mitigated' : 'insufficient_evidence');
+            if (waiverStatus === 'expired') status = 'expired_waiver';
+            else if (waiverStatus === 'invalid') {
+              status = 'blocked';
+              blockedReason = 'Invalid or non-waivable security waiver rejected';
+            } else if (waiverStatus === 'active' && (estateState === 'affected' || estateState === 'insufficient_evidence')) {
+              status = 'waived';
+            } else if (estateState === 'mitigated') {
+              status = 'mitigated';
+            } else if (estateState === 'affected') {
+              status = 'affected';
+            } else {
+              status = 'insufficient_evidence';
+              blockedReason = 'No matching C11 or C34 evidence in supplied snapshot';
+            }
+          }
+        }
+
+        let recTier = 'none';
+        if (['mitigated', 'not_applicable', 'waived'].indexOf(status) < 0) {
+          const contain = threat.contain || {};
+          if (contain.l2Playbook === 'P1') recTier = 'L2-P1';
+          else if (contain.l2Playbook === 'P2') recTier = 'L2-P2';
+          else if (contain.l2Playbook === 'P3') recTier = 'L2-P3';
+          else if (contain.l1) recTier = 'L1';
+          else if (contain.l3Checklist === 'human-release-pin-hold' || tid === 'AVD-T18') recTier = 'human-pin-hold';
+          else if (String(contain.l3Checklist || '').startsWith('P4-')) recTier = 'L3-P4';
+        }
+
+        const entry = {
+          findingId: findingId,
+          threatId: tid,
+          controlId: cid,
+          status: status,
+          evidenceFreshness: freshness,
+          waiverStatus: waiverStatus,
+          recommendedTier: recTier
+        };
+        if (status === 'blocked' || status === 'insufficient_evidence') {
+          entry.blockedReason = String(blockedReason || 'Fail-closed triage state').slice(0, 240);
+        }
+        findings.push(entry);
+      });
+    });
+
+    return {
+      schema: THREAT_TRIAGE_SCHEMA,
+      version: THREAT_TRIAGE_VERSION,
+      generatedUtc: generatedUtc,
+      c38Version: String(register.version || '1.0.0'),
+      c38Sha256: c38Sha,
+      environment: { azureCloud: env.azureCloud, graphCloud: env.graphCloud },
+      sourceSnapshots: sourceSnapshots,
+      findings: findings
+    };
+  }
+
   return {
     STATE_MARKER: STATE_MARKER,
     ASSISTANT_MODES: ASSISTANT_MODES,
@@ -2527,6 +3197,8 @@
     UPSTREAM_PINS: UPSTREAM_PINS,
     SECOND_BRAIN_RULES: SECOND_BRAIN_RULES,
     SWARM_ACTIONS: SWARM_ACTIONS,
+    THREAT_TRIAGE_SCHEMA: THREAT_TRIAGE_SCHEMA,
+    SECRET_TOP_SECRET_MESSAGE: SECRET_TOP_SECRET_MESSAGE,
     readFact: readFact,
     evaluateBenchmark: evaluateBenchmark,
     evaluateMeasuredUsage: evaluateMeasuredUsage,
@@ -2550,6 +3222,14 @@
     buildRedactedLlmPrompt: buildRedactedLlmPrompt,
     inferEnvironmentName: inferEnvironmentName,
     generateEstateBrief: generateEstateBrief,
-    fileInboxNote: fileInboxNote
+    fileInboxNote: fileInboxNote,
+    stripRawCaptureText: stripRawCaptureText,
+    sanitizeRawCapture: sanitizeRawCapture,
+    resolveTriageEnvironment: resolveTriageEnvironment,
+    computeEvidenceFreshness: computeEvidenceFreshness,
+    convertCloudParityToC26: convertCloudParityToC26,
+    evaluateWaivers: evaluateWaivers,
+    summarizeWaiversPublic: summarizeWaiversPublic,
+    triageThreats: triageThreats
   };
 });

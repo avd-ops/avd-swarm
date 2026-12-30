@@ -92,19 +92,31 @@ _TOKEN_PREFIX_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?:ghp_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|sk-ant-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{16})(?![A-Za-z0-9_-])"
 )
 _SAS_RE = re.compile(r"(?i)(^|[\s?&;])(sig|se|sv|sp|sr|st|skoid|sktid|skt|ske)=([^&\s;\"']+)")
+_REG_TOKEN_KV_KEYS = r"registrationInfo\.token|registrationToken|registration_token"
+_ALWAYS_BARRED_DICT_KEYS = frozenset({"registrationtoken", "registration_token", "registrationinfo.token"})
 _URL_QUERY_SECRET_RE = re.compile(
-    r"(?i)([?&])(token|code|api-key|secret|access_token|x-functions-key)=([^&\s;\"']+)"
+    rf"(?i)([?&])({_REG_TOKEN_KV_KEYS}|token|code|api-key|secret|access_token|x-functions-key)=([^&\s;\"']+)"
 )
 _SECRET_KV_KEYS = (
+    f"{_REG_TOKEN_KV_KEYS}|"
     "DefaultEndpointsProtocol|AccountKey|SharedAccessSignature|SharedAccessKeyName|SharedAccessKey"
     "|ClientSecret|client_secret|ApiKey|api_key|SasToken|sas_token|PrivateKey|private_key"
     "|RunAsPassword|Password|Pwd|Secret|AccessToken|access_token|Token"
 )
 _CONN_STR_RE = re.compile(
-    rf"""(?i)\b({_SECRET_KV_KEYS})\s*=\s*(?:"[^"]*"|'[^']*'|[^;&\s"']+)"""
+    rf"""(?i)\b({_SECRET_KV_KEYS})\s*=\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^;&\s"']+)"""
 )
 _COLON_SECRET_RE = re.compile(
-    rf"""(?i)(?<![A-Za-z0-9_-])(["']?)({_SECRET_KV_KEYS})\1\s*:\s*(?:"[^"]*"|'[^']*'|[^\s,;}}\]"']+)"""
+    rf"""(?i)(?<![A-Za-z0-9_-])(["']?)({_SECRET_KV_KEYS})\1\s*:\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}}\]"']+)"""
+)
+_REG_TOKEN_CONN_RE = re.compile(
+    rf"""(?i)\b({_REG_TOKEN_KV_KEYS})\s*=\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^;&\s"']+)"""
+)
+_REG_TOKEN_COLON_RE = re.compile(
+    rf"""(?i)(?<![A-Za-z0-9_-])(["']?)({_REG_TOKEN_KV_KEYS})\1\s*:\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}}\]"']+)"""
+)
+_REG_INFO_NESTED_TOKEN_RE = re.compile(
+    r"""(?is)((["']?)registrationInfo\2\s*:\s*\{[^{}]*?)(["']?)token\3\s*:\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}\]"']+)"""
 )
 _SUB_ID_RE = re.compile(r"(?i)(/subscriptions/)([0-9a-f-]{8,36}|[A-Za-z0-9_-]{8,})")
 _STORAGE_KEY_RE = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{86}==(?![A-Za-z0-9+/=])")
@@ -382,10 +394,28 @@ class EgressChokepoint:
         out = _FQDN_RE.sub(_replace_fqdn, out)
         return out
 
+    def _scrub_always_barred(self, norm: str) -> str:
+        """Redact secrets strictly barred across ALL egress modes (including `raw-local`)."""
+        out = _REG_TOKEN_RE.sub("<redacted-jwt>", norm)
+        out = _REG_TOKEN_CONN_RE.sub(lambda m: f"{m.group(1)}=<redacted>", out)
+        out = _REG_TOKEN_COLON_RE.sub(
+            lambda m: f"{m.group(1)}{m.group(2)}{m.group(1)}: {m.group(1)}<redacted>{m.group(1)}"
+            if m.group(1)
+            else f"{m.group(2)}: <redacted>",
+            out,
+        )
+        out = _REG_INFO_NESTED_TOKEN_RE.sub(
+            lambda m: f"{m.group(1)}{m.group(3)}token{m.group(3)}: {m.group(3)}<redacted>{m.group(3)}"
+            if m.group(3)
+            else f"{m.group(1)}token: <redacted>",
+            out,
+        )
+        return out
+
     def scrub_string(self, text: str) -> str:
         norm = normalize_untrusted_text(text)
         if self.egress_mode == "raw-local":
-            return norm
+            return self._scrub_always_barred(norm)
         return self._scrub_redacted(norm)
 
     def _scrub_and_truncate_internal(
@@ -398,7 +428,7 @@ class EgressChokepoint:
     ) -> tuple[str, bool]:
         norm = normalize_untrusted_text(text)
         if self.egress_mode == "raw-local" and not force_redact:
-            scrubbed = norm
+            scrubbed = self._scrub_always_barred(norm)
         else:
             scrubbed = self._scrub_redacted(norm, known_hostnames=known_hostnames)
         return truncate_utf8_bytes(scrubbed, max_bytes=max_bytes)
@@ -480,7 +510,13 @@ class EgressChokepoint:
             "_untrusted": True,
         }
 
-    def filter_and_scrub(self, value: Any, *, allow_keys: set[str] | None = None) -> Any:
+    def filter_and_scrub(
+        self,
+        value: Any,
+        *,
+        allow_keys: set[str] | None = None,
+        _in_reg_info: bool = False,
+    ) -> Any:
         """Recursively scrub strings and optionally enforce `llmEgress: allowed` field allowlists on dicts."""
         if isinstance(value, str):
             return self.scrub_string(value)
@@ -494,7 +530,19 @@ class EgressChokepoint:
                     continue
                 if k == "llmEgress":
                     continue
-                cleaned = self.filter_and_scrub(v, allow_keys=None)
+                k_lower = k.lower() if isinstance(k, str) else ""
+                if (
+                    k_lower in _ALWAYS_BARRED_DICT_KEYS
+                    or k_lower.endswith(".registrationinfo.token")
+                    or (_in_reg_info and k_lower == "token")
+                ):
+                    out[k] = "<redacted>"
+                    continue
+                cleaned = self.filter_and_scrub(
+                    v,
+                    allow_keys=None,
+                    _in_reg_info=(k_lower == "registrationinfo"),
+                )
                 if cleaned is not None:
                     out[k] = cleaned
             return out
@@ -503,7 +551,7 @@ class EgressChokepoint:
             for item in value:
                 if is_ghost_trap_record(item):
                     continue
-                cleaned = self.filter_and_scrub(item, allow_keys=allow_keys)
+                cleaned = self.filter_and_scrub(item, allow_keys=allow_keys, _in_reg_info=_in_reg_info)
                 if cleaned is not None:
                     cleaned_list.append(cleaned)
             return cleaned_list

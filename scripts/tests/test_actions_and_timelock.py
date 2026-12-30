@@ -411,6 +411,60 @@ class TimelockTests(unittest.TestCase):
         self.assertTrue(passed["passed"])
         self.assertEqual(passed["status"], "pass")
 
+    def test_wave3_p1_p2_p3_actions_rbac_and_timelock_classification(self):
+        # P1, P2, P3 manifests & scripts fail closed if tampered
+        def tamper_p1_and_p2(r):
+            p1_ps1 = r / "catalog/actions/scripts/Set-AvdRdpLockdown.ps1"
+            p1_ps1.write_bytes(p1_ps1.read_bytes().replace(b"\n", b"\r\n"))
+            p2_yml = r / "catalog/actions/host.rotate-and-drain.yml"
+            p2_yml.write_text(
+                p2_yml.read_text(encoding="utf-8").replace("forbidTokenPersistence: true", "forbidTokenPersistence: false"),
+                encoding="utf-8",
+                newline="\n",
+            )
+            p3_yml = r / "catalog/actions/intune.hardening-revert.yml"
+            p3_yml.write_text(
+                p3_yml.read_text(encoding="utf-8").replace("  - AVD-T13\n", "  - AVD-T13\n  - AVD-T18\n"),
+                encoding="utf-8",
+                newline="\n",
+            )
+
+        errors = self.with_full_copy(tamper_p1_and_p2) if hasattr(self, "with_full_copy") else []
+        if not errors:
+            tmp = Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, tmp)
+            shutil.copytree(ROOT / "catalog/actions", tmp / "catalog/actions")
+            shutil.copytree(ROOT / "templates", tmp / "templates")
+            shutil.copy2(ROOT / ".gitattributes", tmp / ".gitattributes")
+            tamper_p1_and_p2(tmp)
+            errors = check_actions.check(tmp)
+
+        self.assertTrue(any("LF line endings" in e for e in errors), errors)
+        self.assertTrue(any("forbidTokenPersistence" in e for e in errors), errors)
+        self.assertTrue(any("AVD-T18" in e for e in errors), errors)
+
+        # Adding Wave 3 action manifests and policy blocks classifies as 'raises' (requires timelock)
+        p1_yaml = (ROOT / "catalog/actions/host.rdp-lockdown.yml").read_text(encoding="utf-8")
+        p2_yaml = (ROOT / "catalog/actions/host.rotate-and-drain.yml").read_text(encoding="utf-8")
+        p3_yaml = (ROOT / "catalog/actions/intune.hardening-revert.yml").read_text(encoding="utf-8")
+        policy_after = (ROOT / "governance/policy.yml").read_text(encoding="utf-8")
+        policy_data = yaml.safe_load(policy_after)
+        for key in ("p1RdpLockdown", "cohortDrain", "intuneHardening"):
+            policy_data.pop(key, None)
+        policy_data["rules"] = [
+            r for r in policy_data["rules"] if r.get("id") not in ("allow-s2-p1-rdp-lockdown", "allow-s2-p2-rotate-and-drain", "deny-p3-intune-proposed-unfrozen")
+        ]
+        policy_before = yaml.safe_dump(policy_data, sort_keys=False)
+
+        for change in (
+            check_timelock.classify_change("catalog/actions/host.rdp-lockdown.yml", None, p1_yaml, self.policy),
+            check_timelock.classify_change("catalog/actions/host.rotate-and-drain.yml", None, p2_yaml, self.policy),
+            check_timelock.classify_change("catalog/actions/intune.hardening-revert.yml", None, p3_yaml, self.policy),
+            check_timelock.classify_change("governance/policy.yml", policy_before, policy_after, self.policy),
+        ):
+            self.assertTrue(change["protected"], change)
+            self.assertEqual(change["effect"], "raises", change)
+
 
 if __name__ == "__main__":
     unittest.main()

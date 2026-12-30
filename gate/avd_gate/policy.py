@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import fnmatch
+import math
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +52,44 @@ REQUIRED_TOP_KEYS = (
     "budgetGate",
     "window",
 )
-OPTIONAL_TOP_KEYS = ("arcRunCommand",)
+OPTIONAL_TOP_KEYS = ("arcRunCommand", "p1RdpLockdown", "cohortDrain", "intuneHardening")
+_P1_POLICY_KEYS = frozenset(
+    {
+        "standing",
+        "environment",
+        "identity",
+        "maxPoolsPerRun",
+        "allowedPatchKeys",
+        "requireIfMatchEtag",
+        "postWriteDiffRevert",
+    }
+)
+_COHORT_DRAIN_POLICY_KEYS = frozenset(
+    {
+        "standing",
+        "environment",
+        "identity",
+        "maxDrainedFraction",
+        "maxDrainHours",
+        "minAvailableHosts",
+        "requireDataLossGuard",
+        "forbidTokenPersistence",
+    }
+)
+_INTUNE_POLICY_KEYS = frozenset(
+    {
+        "standing",
+        "status",
+        "environment",
+        "identity",
+        "allowedThreatIds",
+        "forbiddenThreatIds",
+        "forbidAppOnlyScopes",
+        "requireHumanDelegatedOrVerifiedProof",
+        "requireAssignmentFilterVerification",
+        "minRing0SoakHours",
+    }
+)
 _ARC_POLICY_KEYS = frozenset(
     {
         "standing",
@@ -254,6 +292,89 @@ def validate_policy_schema(policy: object, catalog_actions: set[str] | None = No
             if arc_cfg.get("requiredAgentStatus") != "Connected":
                 errors.append("policy.yml: arcRunCommand.requiredAgentStatus must be 'Connected'")
 
+    if "p1RdpLockdown" in policy:
+        p1_cfg = policy.get("p1RdpLockdown")
+        if not isinstance(p1_cfg, dict):
+            errors.append("policy.yml: p1RdpLockdown must be a mapping")
+        else:
+            unknown_p1 = set(p1_cfg) - _P1_POLICY_KEYS
+            if unknown_p1:
+                errors.append(f"policy.yml: p1RdpLockdown has unknown key(s): {', '.join(sorted(unknown_p1))}")
+            if p1_cfg.get("standing") != "guarded":
+                errors.append("policy.yml: p1RdpLockdown.standing must be 'guarded'")
+            if p1_cfg.get("environment") != "approve-p1":
+                errors.append("policy.yml: p1RdpLockdown.environment must be 'approve-p1'")
+            if p1_cfg.get("identity") != "approve-p1-rdp-lockdown":
+                errors.append("policy.yml: p1RdpLockdown.identity must be 'approve-p1-rdp-lockdown'")
+            max_pools = p1_cfg.get("maxPoolsPerRun")
+            if isinstance(max_pools, bool) or not isinstance(max_pools, int) or not (1 <= max_pools <= 3):
+                errors.append("policy.yml: p1RdpLockdown.maxPoolsPerRun must be an integer in 1..3")
+            if p1_cfg.get("allowedPatchKeys") != ["customRdpProperty"]:
+                errors.append("policy.yml: p1RdpLockdown.allowedPatchKeys must be ['customRdpProperty']")
+            if p1_cfg.get("requireIfMatchEtag") is not True:
+                errors.append("policy.yml: p1RdpLockdown.requireIfMatchEtag must be true")
+            if p1_cfg.get("postWriteDiffRevert") is not True:
+                errors.append("policy.yml: p1RdpLockdown.postWriteDiffRevert must be true")
+
+    if "cohortDrain" in policy:
+        cd_cfg = policy.get("cohortDrain")
+        if not isinstance(cd_cfg, dict):
+            errors.append("policy.yml: cohortDrain must be a mapping")
+        else:
+            unknown_cd = set(cd_cfg) - _COHORT_DRAIN_POLICY_KEYS
+            if unknown_cd:
+                errors.append(f"policy.yml: cohortDrain has unknown key(s): {', '.join(sorted(unknown_cd))}")
+            if cd_cfg.get("standing") != "guarded":
+                errors.append("policy.yml: cohortDrain.standing must be 'guarded'")
+            if cd_cfg.get("environment") != "approve-p2":
+                errors.append("policy.yml: cohortDrain.environment must be 'approve-p2'")
+            if cd_cfg.get("identity") != "approve-p2-host-rotate-drain":
+                errors.append("policy.yml: cohortDrain.identity must be 'approve-p2-host-rotate-drain'")
+            frac = cd_cfg.get("maxDrainedFraction")
+            if isinstance(frac, bool) or not isinstance(frac, (int, float)) or not (0 < float(frac) <= 0.25):
+                errors.append("policy.yml: cohortDrain.maxDrainedFraction must be in (0, 0.25]")
+            drain_hours = cd_cfg.get("maxDrainHours")
+            if isinstance(drain_hours, bool) or not isinstance(drain_hours, int) or not (1 <= drain_hours <= 24):
+                errors.append("policy.yml: cohortDrain.maxDrainHours must be an integer in 1..24")
+            min_avail = cd_cfg.get("minAvailableHosts")
+            if isinstance(min_avail, bool) or not isinstance(min_avail, int) or min_avail < 1:
+                errors.append("policy.yml: cohortDrain.minAvailableHosts must be an integer >= 1")
+            if cd_cfg.get("requireDataLossGuard") is not True:
+                errors.append("policy.yml: cohortDrain.requireDataLossGuard must be true")
+            if cd_cfg.get("forbidTokenPersistence") is not True:
+                errors.append("policy.yml: cohortDrain.forbidTokenPersistence must be true")
+
+    if "intuneHardening" in policy:
+        in_cfg = policy.get("intuneHardening")
+        if not isinstance(in_cfg, dict):
+            errors.append("policy.yml: intuneHardening must be a mapping")
+        else:
+            unknown_in = set(in_cfg) - _INTUNE_POLICY_KEYS
+            if unknown_in:
+                errors.append(f"policy.yml: intuneHardening has unknown key(s): {', '.join(sorted(unknown_in))}")
+            if in_cfg.get("standing") != "guarded":
+                errors.append("policy.yml: intuneHardening.standing must be 'guarded'")
+            if in_cfg.get("status") != "proposed":
+                errors.append("policy.yml: intuneHardening.status must be 'proposed'")
+            if in_cfg.get("identity") != "approve-p3-intune-proposed":
+                errors.append("policy.yml: intuneHardening.identity must be 'approve-p3-intune-proposed'")
+            allowed_threats = in_cfg.get("allowedThreatIds") or []
+            forbidden_threats = in_cfg.get("forbiddenThreatIds") or []
+            if "AVD-T18" in allowed_threats or "AVD-T18" not in forbidden_threats:
+                errors.append("policy.yml: intuneHardening must forbid AVD-T18 and never allow it")
+            forbid_scopes = in_cfg.get("forbidAppOnlyScopes") or []
+            if "DeviceManagementConfiguration.ReadWrite.All" not in forbid_scopes:
+                errors.append(
+                    "policy.yml: intuneHardening.forbidAppOnlyScopes must include 'DeviceManagementConfiguration.ReadWrite.All'"
+                )
+            if in_cfg.get("requireHumanDelegatedOrVerifiedProof") is not True:
+                errors.append("policy.yml: intuneHardening.requireHumanDelegatedOrVerifiedProof must be true")
+            if in_cfg.get("requireAssignmentFilterVerification") is not True:
+                errors.append("policy.yml: intuneHardening.requireAssignmentFilterVerification must be true")
+            soak = in_cfg.get("minRing0SoakHours")
+            if isinstance(soak, bool) or not isinstance(soak, int) or soak < 24:
+                errors.append("policy.yml: intuneHardening.minRing0SoakHours must be >= 24")
+
     return errors
 
 
@@ -322,20 +443,81 @@ def rule_scope_and_blast_radius(plan: dict[str, Any], state: dict[str, Any], pol
     max_hosts_pool = int(blast_cfg.get("maxHostsPerPool", 1))
     max_hosts_plan = int(blast_cfg.get("maxHostsPerPlan", 1))
     max_users_group = int(blast_cfg.get("maxUsersPerGroupChange", 5))
+    action = str(plan.get("action") or "").strip()
 
-    hosts_in_plan = state.get("hostsInPlan", plan.get("hostsInPlan", 1))
-    if isinstance(hosts_in_plan, bool) or not isinstance(hosts_in_plan, int) or hosts_in_plan < 1:
-        out.append("policy.rule2 (blastRadius): hostsInPlan must be a positive integer")
-    elif hosts_in_plan > max_hosts_plan:
-        out.append(f"policy.rule2 (blastRadius): hostsInPlan ({hosts_in_plan}) exceeds maxHostsPerPlan ({max_hosts_plan})")
+    if action == "host.rdp-lockdown":
+        p1_cfg = policy.get("p1RdpLockdown") if isinstance(policy.get("p1RdpLockdown"), dict) else {}
+        max_pools = int(p1_cfg.get("maxPoolsPerRun", 3))
+        if max_pools > 3:
+            out.append("policy.rule2 (p1RdpLockdown): maxPoolsPerRun must be <= 3")
+        raw_pools = plan.get("hostPoolNames")
+        default_pools = len(raw_pools) if isinstance(raw_pools, list) and raw_pools else 1
+        pools_in_plan = state.get("poolsInPlan", plan.get("poolsInPlan", default_pools))
+        if isinstance(pools_in_plan, bool) or not isinstance(pools_in_plan, int) or pools_in_plan < 1:
+            out.append("policy.rule2 (p1RdpLockdown): poolsInPlan must be a positive integer")
+        elif pools_in_plan > min(max_pools, 3):
+            out.append(
+                f"policy.rule2 (p1RdpLockdown): poolsInPlan ({pools_in_plan}) exceeds maxPoolsPerRun ({min(max_pools, 3)})"
+            )
+    elif action == "host.rotate-and-drain":
+        cd_cfg = policy.get("cohortDrain") if isinstance(policy.get("cohortDrain"), dict) else {}
+        max_frac = float(cd_cfg.get("maxDrainedFraction", 0.25))
+        req_frac = state.get("maxDrainedFraction", plan.get("maxDrainedFraction", max_frac))
+        if isinstance(req_frac, bool) or not isinstance(req_frac, (int, float)) or not (0 < float(req_frac) <= min(max_frac, 0.25)):
+            out.append("policy.rule2 (cohortDrain): maxDrainedFraction must be in (0, 0.25]")
+            effective_frac = min(max_frac, 0.25)
+        else:
+            effective_frac = float(req_frac)
 
-    hosts_on_pool = state.get("hostsTargetedOnPool", plan.get("hostsTargetedOnPool", 1))
-    if isinstance(hosts_on_pool, bool) or not isinstance(hosts_on_pool, int) or hosts_on_pool < 1:
-        out.append("policy.rule2 (blastRadius): hostsTargetedOnPool must be a positive integer")
-    elif hosts_on_pool > max_hosts_pool:
-        out.append(
-            f"policy.rule2 (blastRadius): hostsTargetedOnPool ({hosts_on_pool}) exceeds maxHostsPerPool ({max_hosts_pool})"
-        )
+        healthy_active = state.get("healthyActiveHosts", plan.get("healthyActiveHosts"))
+        min_avail = state.get("minAvailableHosts", plan.get("minAvailableHosts", cd_cfg.get("minAvailableHosts", 1)))
+        override = bool(plan.get("allowSingleHostDrainOverride") is True or state.get("allowSingleHostDrainOverride") is True)
+        if isinstance(healthy_active, bool) or not isinstance(healthy_active, int) or healthy_active < 1:
+            out.append("policy.rule2 (cohortDrain): healthyActiveHosts must be a positive integer")
+        elif isinstance(min_avail, bool) or not isinstance(min_avail, int) or min_avail < 1:
+            out.append("policy.rule2 (cohortDrain): minAvailableHosts must be an integer >= 1")
+        else:
+            max_drain = math.floor(healthy_active * effective_frac)
+            if max_drain < 1:
+                if override and (healthy_active - 1) >= min_avail:
+                    allowed_drain = 1
+                else:
+                    out.append(
+                        f"policy.rule2 (cohortDrain): insufficient_capacity "
+                        f"(floor({healthy_active} * {effective_frac}) == 0; requires explicit single-host override honoring minAvailableHosts={min_avail})"
+                    )
+                    allowed_drain = 0
+            else:
+                allowed_drain = min(max_drain, max(0, healthy_active - min_avail))
+                if allowed_drain < 1:
+                    out.append(
+                        f"policy.rule2 (cohortDrain): insufficient_capacity "
+                        f"(healthyActiveHosts={healthy_active}, minAvailableHosts={min_avail})"
+                    )
+            if allowed_drain >= 1:
+                hosts_in_plan = state.get("hostsInPlan", plan.get("hostsInPlan", 1))
+                hosts_on_pool = state.get("hostsTargetedOnPool", plan.get("hostsTargetedOnPool", hosts_in_plan))
+                for label, count in (("hostsInPlan", hosts_in_plan), ("hostsTargetedOnPool", hosts_on_pool)):
+                    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+                        out.append(f"policy.rule2 (cohortDrain): {label} must be a positive integer")
+                    elif count > allowed_drain:
+                        out.append(
+                            f"policy.rule2 (cohortDrain): {label} ({count}) exceeds allowed cohort drain limit ({allowed_drain})"
+                        )
+    else:
+        hosts_in_plan = state.get("hostsInPlan", plan.get("hostsInPlan", 1))
+        if isinstance(hosts_in_plan, bool) or not isinstance(hosts_in_plan, int) or hosts_in_plan < 1:
+            out.append("policy.rule2 (blastRadius): hostsInPlan must be a positive integer")
+        elif hosts_in_plan > max_hosts_plan:
+            out.append(f"policy.rule2 (blastRadius): hostsInPlan ({hosts_in_plan}) exceeds maxHostsPerPlan ({max_hosts_plan})")
+
+        hosts_on_pool = state.get("hostsTargetedOnPool", plan.get("hostsTargetedOnPool", 1))
+        if isinstance(hosts_on_pool, bool) or not isinstance(hosts_on_pool, int) or hosts_on_pool < 1:
+            out.append("policy.rule2 (blastRadius): hostsTargetedOnPool must be a positive integer")
+        elif hosts_on_pool > max_hosts_pool:
+            out.append(
+                f"policy.rule2 (blastRadius): hostsTargetedOnPool ({hosts_on_pool}) exceeds maxHostsPerPool ({max_hosts_pool})"
+            )
 
     users_changed = state.get("usersChangedCount", plan.get("usersChangedCount", 0))
     if isinstance(users_changed, bool) or not isinstance(users_changed, int) or users_changed < 0:
@@ -457,7 +639,16 @@ def classify_policy_change(
     if schema_errs:
         return "raises", schema_errs
 
-    for fixed_key in ("engine", "defaultDecision", "limits", "window", "arcRunCommand"):
+    for fixed_key in (
+        "engine",
+        "defaultDecision",
+        "limits",
+        "window",
+        "arcRunCommand",
+        "p1RdpLockdown",
+        "cohortDrain",
+        "intuneHardening",
+    ):
         if before.get(fixed_key) != after.get(fixed_key):
             return "raises", [f"{path}:{fixed_key}: changed"]
 
