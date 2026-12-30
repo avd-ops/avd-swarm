@@ -30,6 +30,7 @@ COPY mcp_server/avd_swarm_mcp/egress.py /app/mcp_server/avd_swarm_mcp/egress.py
 COPY mcp_server/avd_swarm_mcp/kill_switch.py /app/mcp_server/avd_swarm_mcp/kill_switch.py
 COPY mcp_server/avd_swarm_mcp/mcp_apps.py /app/mcp_server/avd_swarm_mcp/mcp_apps.py
 COPY mcp_server/avd_swarm_mcp/mission_overview.py /app/mcp_server/avd_swarm_mcp/mission_overview.py
+COPY mcp_server/avd_swarm_mcp/threat_triage.py /app/mcp_server/avd_swarm_mcp/threat_triage.py
 COPY mcp_server/avd_swarm_mcp/tools.py /app/mcp_server/avd_swarm_mcp/tools.py
 COPY mcp_server/avd_swarm_mcp/workload_placement.py /app/mcp_server/avd_swarm_mcp/workload_placement.py
 COPY mcp_server/avd_swarm_mcp/vendor/ /app/mcp_server/avd_swarm_mcp/vendor/

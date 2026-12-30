@@ -727,6 +727,19 @@ class FirewallShieldAndInjectionTests(unittest.TestCase):
                 sys.modules["main"] = saved_main
             test_agent_api_startup._restore_stubs(saved)
 
+    def test_agent_api_dockerfile_copies_threat_triage_contracts_and_egress(self) -> None:
+        dockerfile_lines = {
+            line.strip()
+            for line in (ROOT / "spikes" / "s1a" / "agent_api" / "Dockerfile").read_text(encoding="utf-8").splitlines()
+        }
+        for required_copy in (
+            "COPY contracts/ /app/contracts/",
+            "COPY mcp_server/avd_swarm_mcp/contracts.py /app/mcp_server/avd_swarm_mcp/contracts.py",
+            "COPY mcp_server/avd_swarm_mcp/egress.py /app/mcp_server/avd_swarm_mcp/egress.py",
+            "COPY mcp_server/avd_swarm_mcp/threat_triage.py /app/mcp_server/avd_swarm_mcp/threat_triage.py",
+        ):
+            self.assertIn(required_copy, dockerfile_lines)
+
 
 if __name__ == "__main__":
     unittest.main()
