@@ -105,9 +105,10 @@ jobs:
           else
             mapfile -t ids < <(python3 -m avd_runner select --schedule "$CRON"); started=schedule
           fi
+          mkdir -p "$RUNNER_TEMP/findings"
           for id in "${ids[@]}"; do
             [ -n "$id" ] || continue
-            out="$RUNNER_TEMP/$id.json"; md="$RUNNER_TEMP/$id.md"; body="$RUNNER_TEMP/$id.body.md"
+            out="$RUNNER_TEMP/findings/$id.json"; md="$RUNNER_TEMP/$id.md"; body="$RUNNER_TEMP/$id.body.md"
             python3 -m avd_runner run --id "$id" --started-by "$started" --out "$out"
             title=$(python3 -m avd_runner title --id "$id")
             number=$(gh issue list --label runbook --state open --search "\"$title\" in:title" --json number,title \
@@ -133,3 +134,19 @@ jobs:
             [ -n "$number" ] || continue
             gh issue close "$number" --comment "This runbook isn't in the repo any more, so nothing will run it clear." > /dev/null
           done
+      - name: Generate quota-bounded morning brief
+        if: success() && steps.flag.outputs.go == 'true' && vars.AVD_MONITORING_TRIAGE != '0'
+        env:
+          PYTHONPATH: runner
+          CRON: ${{ github.event.schedule }}
+          MANUAL_RUNBOOK: ${{ inputs.runbook }}
+          AVD_MONITORING_TRIAGE: ${{ vars.AVD_MONITORING_TRIAGE || '1' }}
+        run: |
+          if [ -z "$MANUAL_RUNBOOK" ] && [ "$CRON" = "45 6 * * 1-5" ]; then
+            shopt -s nullglob
+            finding_files=("$RUNNER_TEMP/findings"/*.json)
+            brief_json="$RUNNER_TEMP/morning-brief.json"
+            brief_md="$RUNNER_TEMP/morning-brief.md"
+            python3 -m avd_runner brief --findings "${finding_files[@]}" --out "$brief_json" --summary "$brief_md" --state-file "$RUNNER_TEMP/brief-quota.json"
+            { cat "$brief_md"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          fi

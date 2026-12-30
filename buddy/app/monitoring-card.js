@@ -9,6 +9,7 @@
   const MAX_METRIC_MS = 86400000;
   const CTRL_BIDI_RE = /[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
   const SAFE_HANDLE_RE = /^(?:user|host|pool|corr)_[0-9a-f]{12}$/;
+  const SAFE_QUERY_ID_RE = /^[a-z0-9][a-z0-9-]{2,79}$/;
   const STICKY_UNATTENDED_SOURCES = new Set(["schedule", "alert"]);
 
   function sanitizeText(value) {
@@ -38,14 +39,29 @@
     const prevProv = out.provenance && typeof out.provenance === "object" ? out.provenance : null;
     const candidates = [
       out.threadStartedBy,
-      typeof out.provenance === "string" ? out.provenance : (prevProv && (prevProv.threadStartedBy || prevProv.source)),
+      typeof out.provenance === "string" ? out.provenance : null,
+      prevProv ? prevProv.threadStartedBy : null,
+      prevProv ? prevProv.source : null,
       out.source
     ].filter((v) => typeof v === "string").map((v) => v.trim().toLowerCase());
-    const stickySrc = candidates.find((c) => STICKY_UNATTENDED_SOURCES.has(c));
+    let stickySrc = candidates.find((c) => STICKY_UNATTENDED_SOURCES.has(c)) || null;
+    const schemaStr = typeof out.schema === "string" ? out.schema.trim().toLowerCase() : "";
+    if (!stickySrc) {
+      if (schemaStr === "avd-morning-brief/v1") {
+        stickySrc = "schedule";
+      } else if (typeof out.alertRule === "string" && out.alertRule.trim()) {
+        stickySrc = "alert";
+      } else if (schemaStr === "avd-session-timeline-card/v1" && prevProv && prevProv.sticky === true) {
+        stickySrc = "schedule";
+      } else if (prevProv && prevProv.sticky === true) {
+        stickySrc = "alert";
+      }
+    }
     if (stickySrc) {
       out.threadStartedBy = stickySrc;
       out.runMode = "read-only";
       out.findingOnly = true;
+      delete out.plan;
       if (prevProv) {
         out.provenance = Object.assign({}, prevProv, {
           source: stickySrc,
@@ -66,7 +82,7 @@
     const text = String(rawText || "");
     const lower = text.toLowerCase();
     let stickySrc = null;
-    if (lower.includes("started by schedule") || /"(?:provenance|threadstartedby|source)"\s*:\s*"schedule"/i.test(text)) {
+    if (lower.includes("started by schedule") || lower.includes("avd-morning-brief/v1") || /"(?:provenance|threadstartedby|source)"\s*:\s*"schedule"/i.test(text)) {
       stickySrc = "schedule";
     } else if (lower.includes("started by alert") || /"(?:provenance|threadstartedby|source)"\s*:\s*"alert"/i.test(text)) {
       stickySrc = "alert";
@@ -76,7 +92,10 @@
       try {
         const obj = JSON.parse(text);
         if (obj && typeof obj === "object") {
-          const locked = preserveStickyProvenance(obj);
+          let locked = preserveStickyProvenance(obj);
+          if (!STICKY_UNATTENDED_SOURCES.has(locked.threadStartedBy) && stickySrc) {
+            locked = preserveStickyProvenance(Object.assign({}, obj, { threadStartedBy: stickySrc }));
+          }
           if (STICKY_UNATTENDED_SOURCES.has(locked.threadStartedBy)) {
             stickySrc = locked.threadStartedBy;
             parsedSticky = locked;
@@ -285,6 +304,94 @@
     return wrap;
   }
 
+  function renderScheduledBriefCard(container, rawBrief) {
+    if (!container || typeof container.replaceChildren !== "function") return null;
+    container.replaceChildren();
+    if (!rawBrief || typeof rawBrief !== "object") {
+      container.appendChild(el("p", "wb-art-sub", "No scheduled morning brief available."));
+      return null;
+    }
+
+    const briefObj = preserveStickyProvenance(Object.assign({ threadStartedBy: "schedule" }, rawBrief));
+    const wrap = el("section", "wb-trace-list");
+    wrap.setAttribute("aria-label", "Quota-bounded scheduled morning brief");
+
+    const head = el("div", "wb-trace-head");
+    const outcome = sanitizeText(briefObj.overallOutcome || "unknown");
+    const bProv = briefObj.provenance && typeof briefObj.provenance === "object" ? briefObj.provenance : {};
+    const bSrc = sanitizeText(bProv.source || bProv.threadStartedBy || "schedule");
+    head.appendChild(el("span", "wb-claim-badge wb-claim--citation_verified", "Scheduled Brief"));
+    head.appendChild(el("span", badgeClass(outcome), "Outcome: " + outcome));
+    head.appendChild(el("span", "wb-claim-badge wb-claim--citation_verified", "Sticky: " + bSrc + " (read-only, finding-only)"));
+    wrap.appendChild(head);
+
+    const quota = briefObj.quota && typeof briefObj.quota === "object" ? briefObj.quota : {};
+    const maxDaily = finiteClamp(Number(quota.maxDailyBriefs ?? 1), 1, 10, 1);
+    const sentToday = finiteClamp(Number(quota.briefsSentToday ?? 0), 0, 100, 0);
+    const llmUsed = finiteClamp(Number(quota.llmTokensUsed ?? 0), 0, 1000000, 0);
+    wrap.appendChild(el(
+      "p",
+      "wb-art-meta",
+      "Brief: " + sanitizeText(briefObj.briefId || "brief") +
+        " · Date: " + sanitizeText(briefObj.dateUtc || "") +
+        " · Quota: " + String(sentToday) + "/" + String(maxDaily) + "/day" +
+        " · LLM tokens: " + String(llmUsed)
+    ));
+
+    const runbooks = Array.isArray(briefObj.runbooks) ? briefObj.runbooks.slice(0, 24) : [];
+    wrap.appendChild(el("h4", "wb-art-h", "Runbook checks (" + String(runbooks.length) + ")"));
+    if (runbooks.length === 0) {
+      wrap.appendChild(el("p", "wb-art-sub", "No runbook findings recorded in this brief."));
+    } else {
+      const rbList = el("ul", "wb-art-list");
+      for (const rb of runbooks) {
+        if (!rb || typeof rb !== "object") continue;
+        const li = el("li", "wb-art-row wb-art-stack");
+        const top = el("div", "wb-trace-head");
+        const rbOut = sanitizeText(rb.outcome || "unknown");
+        top.appendChild(el("strong", "", sanitizeText(rb.runbook || "runbook")));
+        top.appendChild(el("span", badgeClass(rbOut), rbOut));
+        li.appendChild(top);
+        li.appendChild(el(
+          "span",
+          "wb-art-sub",
+          "Readiness: " + sanitizeText(rb.readinessTier || "unknown") +
+            " · Baseline: " + sanitizeText(rb.baselineStatus || "not-applicable") +
+            " · C25: " + sanitizeText(rb.c25Status || "not-applicable") +
+            (rb.truncated ? " · truncated" : "")
+        ));
+        rbList.appendChild(li);
+      }
+      wrap.appendChild(rbList);
+    }
+
+    const followUps = Array.isArray(briefObj.followUpCatalogQueries)
+      ? briefObj.followUpCatalogQueries.slice(0, 16)
+      : [];
+    const safeFollowUps = followUps
+      .map((q) => sanitizeText(q))
+      .filter((q) => SAFE_QUERY_ID_RE.test(q));
+    wrap.appendChild(el("h4", "wb-art-h", "Read-only follow-up catalog queries (" + String(safeFollowUps.length) + ")"));
+    if (safeFollowUps.length === 0) {
+      wrap.appendChild(el("p", "wb-art-sub", "No follow-up catalog queries."));
+    } else {
+      const qList = el("ul", "wb-art-list");
+      for (const qid of safeFollowUps) {
+        qList.appendChild(el("li", "wb-art-row", qid + " (read-only)"));
+      }
+      wrap.appendChild(qList);
+    }
+
+    if (briefObj.timelineCard && typeof briefObj.timelineCard === "object") {
+      const tlSlot = el("div", "wb-trace-list");
+      wrap.appendChild(tlSlot);
+      renderSessionTimelineCard(tlSlot, briefObj.timelineCard);
+    }
+
+    container.appendChild(wrap);
+    return wrap;
+  }
+
   function wirePasteGuard() {
     if (typeof document === "undefined") return;
     const composerInput = document.getElementById("composer-input");
@@ -310,6 +417,7 @@
     preserveStickyProvenance: preserveStickyProvenance,
     sanitizePastedFindingText: sanitizePastedFindingText,
     renderSessionTimelineCard: renderSessionTimelineCard,
+    renderScheduledBriefCard: renderScheduledBriefCard,
     wirePasteGuard: wirePasteGuard
   };
 

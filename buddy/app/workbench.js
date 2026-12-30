@@ -1,7 +1,6 @@
 /* AVD Workbench Phase 1 3-pane controller (docs/workbench-spec.md).
    Personal project, not for production, provided as is; not affiliated with the author's employer or Microsoft.
-   Zero innerHTML (Trusted Types native compliance); https:-only links; zero in-app approve buttons;
-   handles Tier 1 #token= fragment exchange, CSRF token sharing, Ctrl+K dialog, Artifact tabs, and @-mentions. */
+   Zero innerHTML; https:-only links; zero in-app approve buttons. */
 
 (function (global) {
   "use strict";
@@ -1029,14 +1028,23 @@
     }
     root.appendChild(list);
 
-    if (p.timelineCard) {
+    if (p.timelineCard || p.scheduledBrief) {
       const s = el("div", "wb-trace-list"); s.id = "wb-monitoring-timeline-slot"; root.appendChild(s);
-      const draw = (m) => { if (m && s.isConnected) m.renderSessionTimelineCard(s, p.timelineCard); };
+      const draw = (m) => {
+        if (!m || !s.isConnected) return;
+        s.replaceChildren();
+        if (p.scheduledBrief && m.renderScheduledBriefCard) {
+          const b = el("div"); s.appendChild(b); m.renderScheduledBriefCard(b, p.scheduledBrief);
+        }
+        if (p.timelineCard && !(p.scheduledBrief && p.scheduledBrief.timelineCard)) {
+          const t = el("div"); s.appendChild(t); m.renderSessionTimelineCard(t, p.timelineCard);
+        }
+      };
       if (global.AvdMonitoringCard) draw(global.AvdMonitoringCard);
       else (_mcP = _mcP || new Promise((r) => {
         const elS = typeof document !== "undefined" && document.head && document.createElement("script");
         if (!elS) return r(null);
-        elS.src = "monitoring-card.js?v=1"; elS.defer = true;
+        elS.src = "monitoring-card.js?v=2"; elS.defer = true;
         elS.addEventListener("load", () => r(global.AvdMonitoringCard || null), { once: true });
         elS.addEventListener("error", () => { _mcP = null; r(null); }, { once: true });
         document.head.appendChild(elS);

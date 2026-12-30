@@ -131,10 +131,114 @@ def summary(finding: dict) -> str:
             lines += ["", f"Investigation: {status}."]
     elif finding.get("status") == "monitoring-triage-disabled":
         lines += ["", "Status: monitoring-triage-disabled."]
+    followups = finding.get("followUpCatalogQueries")
+    if isinstance(followups, list) and followups:
+        safe_qids = [_safe_sink_field(qid) for qid in followups if str(qid).strip()]
+        if safe_qids:
+            lines += ["", "Follow-up catalog queries (read-only): " + ", ".join(safe_qids)]
     rendered = "\n".join(lines)
     check_text = rendered.replace(runbook_id, "runbook-id") if _RUNBOOK_ID_RE.fullmatch(raw_rb) else rendered
     if scan_sink_text(check_text):
         rendered = _scrub_sink_multiline(check_text).replace("runbook-id", runbook_id)
+    return rendered
+
+
+def _safe_md_cell(value: object) -> str:
+    return _safe_sink_field(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def _safe_int(value: object, default: int = 0) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(value: object, default: float = 0.0) -> float:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        parsed = float(value)
+        return parsed if parsed == parsed and abs(parsed) != float("inf") else default
+    except (TypeError, ValueError):
+        return default
+
+
+def summarize_for_brief(finding: dict) -> dict:
+    """Extracts an R17-scrubbed runbook summary row for avd-morning-brief/v1."""
+    raw_rb = str(finding.get("runbook") or "")
+    runbook_id = raw_rb if _RUNBOOK_ID_RE.fullmatch(raw_rb) else _safe_sink_field(raw_rb)
+    outcome = _safe_sink_field(finding.get("outcome") or "could-not-run")
+    triage_outcome = _safe_sink_field(finding.get("triageOutcome") or outcome)
+    readiness_tier = _safe_sink_field(finding.get("readinessTier") or "full")
+    baseline_status = _safe_sink_field(finding.get("baselineStatus") or "not-applicable")
+    c25_status = _safe_sink_field(finding.get("c25Status") or "not-applicable")
+    return {
+        "runbook": runbook_id,
+        "outcome": outcome,
+        "triageOutcome": triage_outcome,
+        "readinessTier": readiness_tier,
+        "baselineStatus": baseline_status,
+        "c25Status": c25_status,
+        "truncated": finding.get("truncated") is True,
+    }
+
+
+def brief_summary(brief: dict) -> str:
+    """R17-clean Markdown summary for an avd-morning-brief/v1 payload."""
+    date_utc = _safe_md_cell(brief.get("dateUtc") or "")
+    overall = _safe_md_cell(brief.get("overallOutcome") or "could-not-run")
+    prov = brief.get("provenance") if isinstance(brief.get("provenance"), dict) else {}
+    started_by = _safe_md_cell(prov.get("threadStartedBy") or "schedule")
+    run_mode = _safe_md_cell(prov.get("runMode") or "read-only")
+    quota = brief.get("quota") if isinstance(brief.get("quota"), dict) else {}
+    sent = _safe_int(quota.get("briefsSentToday", 0), 0)
+    max_briefs = _safe_int(quota.get("maxDailyBriefs", 1), 1)
+    tokens_used = _safe_int(quota.get("llmTokensUsed", 0), 0)
+    max_usd = _safe_float(quota.get("maxBriefTokensUsd", 0.50), 0.50)
+
+    lines = [
+        f"**Morning Brief** ({date_utc}): `{overall}` (provenance: {started_by}, {run_mode})",
+        f"Briefs today: {sent}/{max_briefs} | LLM tokens: {tokens_used} (cap ${max_usd:.2f})",
+    ]
+    status_val = brief.get("status")
+    if isinstance(status_val, str) and status_val and status_val != "generated":
+        lines.append(f"Status: {_safe_md_cell(status_val)}")
+    runbooks = brief.get("runbooks") if isinstance(brief.get("runbooks"), list) else []
+    if runbooks:
+        lines += [
+            "",
+            "| Runbook | Outcome | Triage | Readiness | Baseline | C25 | Truncated |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for row in runbooks:
+            if not isinstance(row, dict):
+                continue
+            raw_rb = str(row.get("runbook") or "")
+            rb_id = raw_rb if _RUNBOOK_ID_RE.fullmatch(raw_rb) else _safe_md_cell(raw_rb)
+            lines.append(
+                f"| {rb_id} | {_safe_md_cell(row.get('outcome'))} | "
+                f"{_safe_md_cell(row.get('triageOutcome'))} | {_safe_md_cell(row.get('readinessTier'))} | "
+                f"{_safe_md_cell(row.get('baselineStatus'))} | {_safe_md_cell(row.get('c25Status'))} | "
+                f"{row.get('truncated') is True} |"
+            )
+    followups = brief.get("followUpCatalogQueries") if isinstance(brief.get("followUpCatalogQueries"), list) else []
+    if followups:
+        lines += ["", "Follow-up catalog queries (read-only): " + ", ".join(_safe_md_cell(q) for q in followups)]
+    rendered = "\n".join(lines)
+    check_text = rendered
+    for row in runbooks:
+        if isinstance(row, dict):
+            raw_rb = str(row.get("runbook") or "")
+            if _RUNBOOK_ID_RE.fullmatch(raw_rb):
+                check_text = check_text.replace(raw_rb, "runbook-id")
+    if scan_sink_text(check_text):
+        scrubbed = _scrub_sink_multiline(check_text)
+        if scan_sink_text(scrubbed):
+            return "**Morning Brief** (`redacted`): summary withheld by R17 sink check."
+        rendered = scrubbed
     return rendered
 
 

@@ -9,9 +9,10 @@ import math
 import re
 import urllib.parse
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 
-from .egress import TYPED_HANDLE_RE, normalize_untrusted_text
+from .egress import normalize_untrusted_text
 from .mission_overview import REF_ID_RE
 
 MCP_APP_CSP = (
@@ -48,6 +49,79 @@ _MISSION_CLAIM_BADGES: tuple[str, ...] = (
 _MISSION_THREAD_ORDER: tuple[str, ...] = ("blocked", "active", "verifying", "done")
 
 MAX_CARD_METRIC_MS = 86_400_000.0
+_CARD_SCHEMA_ID = "avd-session-timeline-card/v1"
+_CARD_ID_RE = re.compile(r"\A[a-zA-Z0-9._:-]{1,64}\Z")
+_CARD_UTC_RE = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?Z\Z")
+_CARD_OPAQUE_HANDLE_RE = re.compile(r"\A(?:user|host|pool|corr)_[0-9a-f]{12}\Z")
+_CARD_POOL_HANDLE_RE = re.compile(r"\Apool_[0-9a-f]{12}\Z")
+_CARD_HOST_HANDLE_RE = re.compile(r"\Ahost_[0-9a-f]{12}\Z")
+_CARD_CORR_HANDLE_RE = re.compile(r"\Acorr_[0-9a-f]{12}\Z")
+_CARD_SLUG_ID_RE = re.compile(r"\A[a-z0-9._-]{1,48}\Z")
+_CARD_METRIC_ID_RE = re.compile(r"\A[a-zA-Z0-9._-]{1,48}\Z")
+
+_CARD_ALLOWED_TOP_KEYS = frozenset(
+    {
+        "$schema",
+        "schema",
+        "cardId",
+        "generatedAtUtc",
+        "zeroLlmFallback",
+        "provenance",
+        "readinessTier",
+        "triageOutcome",
+        "baselineStatus",
+        "c25Status",
+        "truncated",
+        "subject",
+        "sparklines",
+        "c25Comparison",
+        "waterfall",
+        "warnings",
+    }
+)
+_CARD_REQUIRED_TOP_KEYS = (
+    "schema",
+    "cardId",
+    "generatedAtUtc",
+    "zeroLlmFallback",
+    "provenance",
+    "readinessTier",
+    "triageOutcome",
+    "baselineStatus",
+    "c25Status",
+    "truncated",
+    "subject",
+    "sparklines",
+    "c25Comparison",
+    "waterfall",
+)
+_CARD_PROVENANCE_ALLOWED_KEYS = frozenset({"source", "threadStartedBy", "runMode", "findingOnly", "sticky"})
+_CARD_PROVENANCE_REQUIRED_KEYS = ("source", "threadStartedBy", "runMode", "findingOnly")
+_CARD_SUBJECT_ALLOWED_KEYS = frozenset(
+    {"kind", "handle", "poolHandle", "hostHandle", "correlationHandle", "rehydratable"}
+)
+_CARD_SUBJECT_REQUIRED_KEYS = ("kind", "handle")
+_CARD_SPARKLINE_ALLOWED_KEYS = frozenset({"id", "label", "unit", "binMinutes", "points", "anomalyIndices"})
+_CARD_SPARKLINE_REQUIRED_KEYS = ("id", "label", "unit", "points")
+_CARD_C25_ALLOWED_KEYS = frozenset(
+    {"metric", "label", "unit", "observedP50", "observedP95", "c25P50", "c25P95", "maturity", "status"}
+)
+_CARD_C25_REQUIRED_KEYS = ("metric", "unit", "observedP50", "observedP95", "status")
+_CARD_WATERFALL_ALLOWED_KEYS = frozenset({"phase", "checkpointName", "startMs", "durationMs", "status"})
+_CARD_WATERFALL_REQUIRED_KEYS = ("phase", "startMs", "durationMs", "status")
+
+_CARD_UNITS = frozenset({"ms", "pct", "count", "iops", "mb", "sec"})
+_CARD_PROV_SOURCES = frozenset({"schedule", "alert", "interactive", "offline-fallback"})
+_CARD_PROV_STARTED_BY = frozenset({"schedule", "alert", "avd-buddy", "manual"})
+_CARD_READINESS_TIERS = frozenset({"full", "wvd-only", "unavailable"})
+_CARD_TRIAGE_OUTCOMES = frozenset({"clear", "degraded", "fail", "unknown", "could-not-run"})
+_CARD_BASELINE_STATUSES = frozenset({"matched", "anomaly", "insufficient", "not-applicable"})
+_CARD_C25_CARD_STATUSES = frozenset({"within-envelope", "exceeded", "uncomparable", "insufficient", "not-applicable"})
+_CARD_C25_ROW_STATUSES = frozenset({"within-envelope", "exceeded", "uncomparable", "insufficient"})
+_CARD_C25_MATURITIES = frozenset({"pilot", "measured", "replicated", "uncomparable"})
+_CARD_SUBJECT_KINDS = frozenset({"user", "host", "pool", "session"})
+_CARD_WATERFALL_STATUSES = frozenset({"ok", "slow", "error", "unknown"})
+
 _FORBIDDEN_FRAGMENT_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"<\s*(?:script|foreignobject|iframe|object|embed|style|link|meta|base|a)\b", re.IGNORECASE),
     re.compile(r"\bon[a-z]+\s*=", re.IGNORECASE),
@@ -108,100 +182,244 @@ def validate_visual_card_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Validate and sanitize an `avd-session-timeline-card/v1` payload for zero-XSS/CSP-safe rendering."""
     if not isinstance(payload, Mapping):
         raise TypeError("Visual card payload must be a mapping")
-    if payload.get("schema") != "avd-session-timeline-card/v1":
-        raise ValueError(f"Unsupported visual card schema: {payload.get('schema')!r}")
+
+    extra_top = set(payload.keys()) - _CARD_ALLOWED_TOP_KEYS
+    if extra_top:
+        raise ValueError(f"Unexpected visual card properties: {sorted(extra_top)!r}")
+    for req_key in _CARD_REQUIRED_TOP_KEYS:
+        if req_key not in payload:
+            raise ValueError(f"Missing required visual card property: {req_key!r}")
+
+    def _clean_str(
+        val: Any,
+        *,
+        field: str,
+        min_len: int | None = None,
+        max_len: int | None = 4096,
+        pattern: re.Pattern[str] | None = None,
+        enum: frozenset[str] | None = None,
+    ) -> str:
+        if not isinstance(val, str):
+            raise TypeError(f"Visual card {field} must be a string")
+        if max_len is not None and len(val) > max_len:
+            raise ValueError(f"Visual card {field} length > {max_len}")
+        cleaned = sanitize_svg_or_html_fragment(val)
+        if min_len is not None and len(cleaned) < min_len:
+            raise ValueError(f"Visual card {field} length < {min_len}")
+        if pattern is not None and not pattern.fullmatch(cleaned):
+            raise ValueError(f"Visual card {field} failed pattern validation")
+        if enum is not None and cleaned not in enum:
+            raise ValueError(f"Visual card {field} not in allowed enum")
+        return cleaned
+
+    def _require_bool(val: Any, *, field: str) -> bool:
+        if not isinstance(val, bool):
+            raise TypeError(f"Visual card {field} must be a boolean")
+        return val
+
+    def _require_int(val: Any, *, field: str, minimum: int, maximum: int) -> int:
+        if isinstance(val, bool) or not isinstance(val, int):
+            raise TypeError(f"Visual card {field} must be an integer")
+        if val < minimum or val > maximum:
+            raise ValueError(f"Visual card {field} out of range [{minimum}, {maximum}]")
+        return val
+
+    schema_val = _clean_str(payload.get("schema"), field="schema", max_len=128)
+    if schema_val != _CARD_SCHEMA_ID:
+        raise ValueError("Unsupported visual card schema")
+
+    card_id = _clean_str(payload.get("cardId"), field="cardId", max_len=128, pattern=_CARD_ID_RE)
+    generated_at = _clean_str(
+        payload.get("generatedAtUtc"),
+        field="generatedAtUtc",
+        max_len=32,
+        pattern=_CARD_UTC_RE,
+    )
+    try:
+        datetime.fromisoformat(generated_at)
+    except ValueError as exc:
+        raise ValueError("Visual card generatedAtUtc is not a valid ISO-8601 timestamp") from exc
+    zero_llm = _require_bool(payload.get("zeroLlmFallback"), field="zeroLlmFallback")
+    truncated = _require_bool(payload.get("truncated"), field="truncated")
 
     provenance = payload.get("provenance")
-    if not isinstance(provenance, Mapping) or provenance.get("runMode") != "read-only":
-        raise ValueError("Visual card provenance.runMode must be 'read-only'")
+    if not isinstance(provenance, Mapping):
+        raise TypeError("Visual card provenance must be a mapping")
+    extra_prov = set(provenance.keys()) - _CARD_PROVENANCE_ALLOWED_KEYS
+    if extra_prov:
+        raise ValueError(f"Unexpected visual card provenance properties: {sorted(extra_prov)!r}")
+    for req_key in _CARD_PROVENANCE_REQUIRED_KEYS:
+        if req_key not in provenance:
+            raise ValueError(f"Missing required provenance property: {req_key!r}")
+    prov_run_mode = _clean_str(provenance.get("runMode"), field="provenance/runMode")
+    if prov_run_mode != "read-only":
+        raise ValueError("Visual card provenance runMode must be 'read-only'")
+    provenance_out: dict[str, Any] = {
+        "source": _clean_str(provenance.get("source"), field="provenance/source", enum=_CARD_PROV_SOURCES),
+        "threadStartedBy": _clean_str(
+            provenance.get("threadStartedBy"),
+            field="provenance/threadStartedBy",
+            enum=_CARD_PROV_STARTED_BY,
+        ),
+        "runMode": prov_run_mode,
+        "findingOnly": _require_bool(provenance.get("findingOnly"), field="provenance/findingOnly"),
+    }
+    if "sticky" in provenance:
+        provenance_out["sticky"] = _require_bool(provenance.get("sticky"), field="provenance/sticky")
 
     subject = payload.get("subject")
-    if not isinstance(subject, Mapping) or not TYPED_HANDLE_RE.fullmatch(str(subject.get("handle") or "")):
-        raise ValueError("Visual card subject.handle must be an opaque pseudonymized handle")
-
-    def _clean_text(val: Any) -> str:
-        return sanitize_svg_or_html_fragment(val)
-
-    provenance_out = {
-        **provenance,
-        "source": _clean_text(provenance.get("source")),
-        "threadStartedBy": _clean_text(provenance.get("threadStartedBy")),
-        "runMode": _clean_text(provenance.get("runMode")),
+    if not isinstance(subject, Mapping):
+        raise TypeError("Visual card subject must be a mapping")
+    extra_subj = set(subject.keys()) - _CARD_SUBJECT_ALLOWED_KEYS
+    if extra_subj:
+        raise ValueError(f"Unexpected visual card subject properties: {sorted(extra_subj)!r}")
+    for req_key in _CARD_SUBJECT_REQUIRED_KEYS:
+        if req_key not in subject:
+            raise ValueError(f"Missing required subject property: {req_key!r}")
+    subject_out: dict[str, Any] = {
+        "kind": _clean_str(subject.get("kind"), field="subject/kind", enum=_CARD_SUBJECT_KINDS),
+        "handle": _clean_str(subject.get("handle"), field="subject/handle", pattern=_CARD_OPAQUE_HANDLE_RE),
     }
-    subject_out = {
-        **subject,
-        "kind": _clean_text(subject.get("kind")),
-        "handle": _clean_text(subject.get("handle")),
-    }
-    for opt_handle in ("poolHandle", "hostHandle", "correlationHandle"):
-        if subject.get(opt_handle) is not None:
-            subject_out[opt_handle] = _clean_text(subject.get(opt_handle))
+    for opt_handle, opt_re in (
+        ("poolHandle", _CARD_POOL_HANDLE_RE),
+        ("hostHandle", _CARD_HOST_HANDLE_RE),
+        ("correlationHandle", _CARD_CORR_HANDLE_RE),
+    ):
+        if opt_handle in subject:
+            subject_out[opt_handle] = _clean_str(
+                subject.get(opt_handle),
+                field=f"subject/{opt_handle}",
+                pattern=opt_re,
+            )
+    if "rehydratable" in subject:
+        subject_out["rehydratable"] = _require_bool(subject.get("rehydratable"), field="subject/rehydratable")
 
+    raw_sparklines = payload.get("sparklines")
+    if not isinstance(raw_sparklines, list) or len(raw_sparklines) > 8:
+        raise ValueError("Visual card sparklines must be a list of at most 8 items")
     sparklines_out: list[dict[str, Any]] = []
-    for sp in payload.get("sparklines") or []:
+    for sp in raw_sparklines:
         if not isinstance(sp, Mapping):
             raise TypeError("Sparkline entry must be a mapping")
-        pts = [clamp_finite_number(x) for x in (sp.get("points") or [])]
-        if not pts:
-            raise ValueError("Sparkline points must not be empty")
-        sparklines_out.append({
-            **sp,
-            "id": _clean_text(sp.get("id")),
-            "label": _clean_text(sp.get("label")),
-            "unit": _clean_text(sp.get("unit")),
+        extra_sp = set(sp.keys()) - _CARD_SPARKLINE_ALLOWED_KEYS
+        if extra_sp:
+            raise ValueError(f"Unexpected sparkline properties: {sorted(extra_sp)!r}")
+        for req_key in _CARD_SPARKLINE_REQUIRED_KEYS:
+            if req_key not in sp:
+                raise ValueError(f"Missing required sparkline property: {req_key!r}")
+        raw_pts = sp.get("points")
+        if not isinstance(raw_pts, list) or not (1 <= len(raw_pts) <= 64):
+            raise ValueError("Sparkline points must be a list of 1..64 numbers")
+        pts = [clamp_finite_number(x) for x in raw_pts]
+        sp_out: dict[str, Any] = {
+            "id": _clean_str(sp.get("id"), field="sparkline/id", pattern=_CARD_SLUG_ID_RE),
+            "label": _clean_str(sp.get("label"), field="sparkline/label", min_len=1, max_len=80),
+            "unit": _clean_str(sp.get("unit"), field="sparkline/unit", enum=_CARD_UNITS),
             "points": pts,
-        })
+        }
+        if "binMinutes" in sp:
+            sp_out["binMinutes"] = _require_int(sp.get("binMinutes"), field="sparkline/binMinutes", minimum=1, maximum=1440)
+        if "anomalyIndices" in sp:
+            raw_anom = sp.get("anomalyIndices")
+            if not isinstance(raw_anom, list) or len(raw_anom) > 64:
+                raise ValueError("Sparkline anomalyIndices must be a list of at most 64 integers")
+            dedup_anom: list[int] = []
+            max_idx = len(pts) - 1
+            for idx in raw_anom:
+                clean_idx = _require_int(idx, field="sparkline/anomalyIndices[]", minimum=0, maximum=max_idx)
+                if clean_idx not in dedup_anom:
+                    dedup_anom.append(clean_idx)
+            sp_out["anomalyIndices"] = dedup_anom
+        sparklines_out.append(sp_out)
 
+    raw_c25 = payload.get("c25Comparison")
+    if not isinstance(raw_c25, list) or len(raw_c25) > 12:
+        raise ValueError("Visual card c25Comparison must be a list of at most 12 items")
     c25_out: list[dict[str, Any]] = []
-    for row in payload.get("c25Comparison") or []:
+    for row in raw_c25:
         if not isinstance(row, Mapping):
             raise TypeError("C25 comparison row must be a mapping")
-        cleaned_row = dict(row)
-        cleaned_row["metric"] = _clean_text(row.get("metric"))
-        if row.get("label") is not None:
-            cleaned_row["label"] = _clean_text(row.get("label"))
-        cleaned_row["unit"] = _clean_text(row.get("unit"))
-        cleaned_row["status"] = _clean_text(row.get("status"))
-        if row.get("maturity") is not None:
-            cleaned_row["maturity"] = _clean_text(row.get("maturity"))
-        cleaned_row["observedP50"] = clamp_finite_number(row.get("observedP50"))
-        cleaned_row["observedP95"] = clamp_finite_number(row.get("observedP95"))
-        if row.get("c25P50") is not None:
-            cleaned_row["c25P50"] = clamp_finite_number(row.get("c25P50"))
-        if row.get("c25P95") is not None:
-            cleaned_row["c25P95"] = clamp_finite_number(row.get("c25P95"))
+        extra_row = set(row.keys()) - _CARD_C25_ALLOWED_KEYS
+        if extra_row:
+            raise ValueError(f"Unexpected c25Comparison properties: {sorted(extra_row)!r}")
+        for req_key in _CARD_C25_REQUIRED_KEYS:
+            if req_key not in row:
+                raise ValueError(f"Missing required c25Comparison property: {req_key!r}")
+        cleaned_row: dict[str, Any] = {
+            "metric": _clean_str(row.get("metric"), field="c25/metric", pattern=_CARD_METRIC_ID_RE),
+            "unit": _clean_str(row.get("unit"), field="c25/unit", enum=_CARD_UNITS),
+            "observedP50": clamp_finite_number(row.get("observedP50")),
+            "observedP95": clamp_finite_number(row.get("observedP95")),
+            "status": _clean_str(row.get("status"), field="c25/status", enum=_CARD_C25_ROW_STATUSES),
+        }
+        if "label" in row:
+            cleaned_row["label"] = _clean_str(row.get("label"), field="c25/label", min_len=1, max_len=80)
+        if "c25P50" in row:
+            cleaned_row["c25P50"] = None if row.get("c25P50") is None else clamp_finite_number(row.get("c25P50"))
+        if "c25P95" in row:
+            cleaned_row["c25P95"] = None if row.get("c25P95") is None else clamp_finite_number(row.get("c25P95"))
+        if "maturity" in row:
+            cleaned_row["maturity"] = _clean_str(
+                row.get("maturity"),
+                field="c25/maturity",
+                enum=_CARD_C25_MATURITIES,
+            )
         c25_out.append(cleaned_row)
 
+    raw_waterfall = payload.get("waterfall")
+    if not isinstance(raw_waterfall, list) or len(raw_waterfall) > 24:
+        raise ValueError("Visual card waterfall must be a list of at most 24 items")
     waterfall_out: list[dict[str, Any]] = []
-    for phase in payload.get("waterfall") or []:
+    for phase in raw_waterfall:
         if not isinstance(phase, Mapping):
             raise TypeError("Waterfall phase must be a mapping")
-        cleaned_phase = dict(phase)
-        cleaned_phase["phase"] = _clean_text(phase.get("phase"))
-        if phase.get("checkpointName") is not None:
-            cleaned_phase["checkpointName"] = _clean_text(phase.get("checkpointName"))
-        cleaned_phase["status"] = _clean_text(phase.get("status"))
-        cleaned_phase["startMs"] = clamp_finite_number(phase.get("startMs"))
-        cleaned_phase["durationMs"] = clamp_finite_number(phase.get("durationMs"))
+        extra_ph = set(phase.keys()) - _CARD_WATERFALL_ALLOWED_KEYS
+        if extra_ph:
+            raise ValueError(f"Unexpected waterfall properties: {sorted(extra_ph)!r}")
+        for req_key in _CARD_WATERFALL_REQUIRED_KEYS:
+            if req_key not in phase:
+                raise ValueError(f"Missing required waterfall property: {req_key!r}")
+        cleaned_phase: dict[str, Any] = {
+            "phase": _clean_str(phase.get("phase"), field="waterfall/phase", min_len=1, max_len=64),
+            "startMs": clamp_finite_number(phase.get("startMs")),
+            "durationMs": clamp_finite_number(phase.get("durationMs")),
+            "status": _clean_str(phase.get("status"), field="waterfall/status", enum=_CARD_WATERFALL_STATUSES),
+        }
+        if "checkpointName" in phase:
+            cleaned_phase["checkpointName"] = _clean_str(
+                phase.get("checkpointName"),
+                field="waterfall/checkpointName",
+                min_len=1,
+                max_len=64,
+            )
         waterfall_out.append(cleaned_phase)
 
-    warnings_out = [_clean_text(w) for w in (payload.get("warnings") or [])]
-
-    out = dict(payload)
-    out["schema"] = _clean_text(payload.get("schema"))
-    out["cardId"] = _clean_text(payload.get("cardId"))
-    if payload.get("generatedAtUtc") is not None:
-        out["generatedAtUtc"] = _clean_text(payload.get("generatedAtUtc"))
-    out["provenance"] = provenance_out
-    out["subject"] = subject_out
-    for status_key in ("readinessTier", "triageOutcome", "baselineStatus", "c25Status"):
-        if payload.get(status_key) is not None:
-            out[status_key] = _clean_text(payload.get(status_key))
-    out["sparklines"] = sparklines_out
-    out["c25Comparison"] = c25_out
-    out["waterfall"] = waterfall_out
+    out: dict[str, Any] = {
+        "schema": schema_val,
+        "cardId": card_id,
+        "generatedAtUtc": generated_at,
+        "zeroLlmFallback": zero_llm,
+        "provenance": provenance_out,
+        "readinessTier": _clean_str(payload.get("readinessTier"), field="readinessTier", enum=_CARD_READINESS_TIERS),
+        "triageOutcome": _clean_str(payload.get("triageOutcome"), field="triageOutcome", enum=_CARD_TRIAGE_OUTCOMES),
+        "baselineStatus": _clean_str(payload.get("baselineStatus"), field="baselineStatus", enum=_CARD_BASELINE_STATUSES),
+        "c25Status": _clean_str(payload.get("c25Status"), field="c25Status", enum=_CARD_C25_CARD_STATUSES),
+        "truncated": truncated,
+        "subject": subject_out,
+        "sparklines": sparklines_out,
+        "c25Comparison": c25_out,
+        "waterfall": waterfall_out,
+    }
+    if "$schema" in payload:
+        out["$schema"] = _clean_str(payload.get("$schema"), field="$schema")
     if "warnings" in payload:
-        out["warnings"] = warnings_out
+        raw_warnings = payload.get("warnings")
+        if not isinstance(raw_warnings, list) or len(raw_warnings) > 8:
+            raise ValueError("Visual card warnings must be a list of at most 8 strings")
+        out["warnings"] = [
+            _clean_str(w, field="warnings[]", min_len=1, max_len=160)
+            for w in raw_warnings
+        ]
     return out
 
 
@@ -692,6 +910,201 @@ def _render_placement_html(schema_ver: str, payload: dict[str, Any]) -> str:
     )
 
 
+def _fmt_card_number(val: float) -> str:
+    rounded = round(float(val), 2)
+    if rounded == int(rounded):
+        return str(int(rounded))
+    return f"{rounded:.2f}".rstrip("0").rstrip(".")
+
+
+def _quantize_step_25(ratio: float) -> int:
+    clamped = clamp_finite_number(ratio, minimum=0.0, maximum=1.0)
+    return max(25, min(100, int(round(clamped * 4.0) * 25)))
+
+
+def _esc(val: object) -> str:
+    return html.escape(str(val), quote=True)
+
+
+def render_session_timeline_html(card: Mapping[str, Any]) -> str:
+    """Render semantic zero-JS HTML for a validated `avd-session-timeline-card/v1` payload (SPEC §3.5)."""
+    sanitized = validate_visual_card_payload(card)
+    prov = sanitized["provenance"]
+    subj = sanitized["subject"]
+
+    subj_parts = [f"{_esc(subj['kind'])}: <code>{_esc(subj['handle'])}</code>"]
+    for opt_key in ("poolHandle", "hostHandle", "correlationHandle"):
+        if opt_key in subj:
+            subj_parts.append(f"{_esc(opt_key)}=<code>{_esc(subj[opt_key])}</code>")
+    subj_html = ", ".join(subj_parts)
+
+    truncated_banner = (
+        '<p role="status"><strong>Truncated telemetry:</strong> '
+        "Clear verdict and full RCA are blocked until un-truncated coverage returns.</p>"
+        if sanitized["truncated"]
+        else ""
+    )
+
+    warnings = sanitized.get("warnings") or []
+    warnings_html = (
+        "<h3>Warnings</h3><ul>" + "".join(f"<li>{_esc(w)}</li>" for w in warnings) + "</ul>"
+        if warnings
+        else ""
+    )
+
+    spark_blocks: list[str] = []
+    for sp in sanitized["sparklines"]:
+        pts: list[float] = sp["points"]
+        actual_max = max(pts) if pts else 0.0
+        scale_max = actual_max if actual_max > 0.0 else 1.0
+        prog_max_str = _fmt_card_number(max(scale_max, 0.01))
+        min_pt = min(pts) if pts else 0.0
+        last_pt = pts[-1] if pts else 0.0
+        anomalies = set(sp.get("anomalyIndices") or [])
+        unit = _esc(sp["unit"])
+        sp_label = _esc(sp["label"])
+        bars_html = "".join(
+            f'<li class="mc-bar mc-w-{_quantize_step_25(pt / scale_max)}'
+            f'{" mc-bar-anomaly" if idx in anomalies else ""}">'
+            f"{_fmt_card_number(pt)} {unit}</li>"
+            for idx, pt in enumerate(pts)
+        )
+        max_str = _fmt_card_number(actual_max)
+        last_str = _fmt_card_number(last_pt)
+        prog_val_str = _fmt_card_number(max(0.0, last_pt))
+        spark_blocks.append(
+            f'<section aria-label="Sparkline {sp_label}">'
+            f"<h4>{sp_label}</h4>"
+            f"<p>Latest: {last_str} {unit} (min {_fmt_card_number(min_pt)}, max {max_str} {unit})</p>"
+            f'<progress max="{prog_max_str}" value="{prog_val_str}">{last_str} {unit}</progress>'
+            f'<ul class="mc-sparkline">{bars_html}</ul>'
+            "</section>"
+        )
+    sparklines_html = (
+        "".join(spark_blocks)
+        if spark_blocks
+        else "<p>No sparkline series recorded.</p>"
+    )
+
+    c25_items: list[str] = []
+    for row in sanitized["c25Comparison"]:
+        label = _esc(row.get("label") or row["metric"])
+        unit = _esc(row["unit"])
+        obs_p50 = _fmt_card_number(row["observedP50"])
+        obs_p95 = _fmt_card_number(row["observedP95"])
+        c25_p50 = _fmt_card_number(row["c25P50"]) if row.get("c25P50") is not None else "n/a"
+        c25_p95 = _fmt_card_number(row["c25P95"]) if row.get("c25P95") is not None else "n/a"
+        maturity = _esc(row.get("maturity") or "uncomparable")
+        status = _esc(row["status"])
+        scale_max = max(row["observedP95"], row.get("c25P95") or 0.0, 0.01)
+        scale_str = _fmt_card_number(scale_max)
+        step = _quantize_step_25(row["observedP95"] / scale_max)
+        c25_items.append(
+            "<li>"
+            f"<strong>{label}</strong> ({status}, {maturity}): "
+            f"observed p50/p95 {obs_p50}/{obs_p95} {unit}, "
+            f"C25 p50/p95 {c25_p50}/{c25_p95} {unit} "
+            f'<progress max="{scale_str}" value="{_fmt_card_number(max(0.0, row["observedP95"]))}">{obs_p95} {unit}</progress> '
+            f'<span class="mc-bar mc-w-{step}">{status}</span>'
+            "</li>"
+        )
+    c25_html = (
+        f"<ul>{''.join(c25_items)}</ul>"
+        if c25_items
+        else "<p>No C25 envelope comparisons recorded.</p>"
+    )
+
+    waterfall = sanitized["waterfall"]
+    total_span = max([ph["startMs"] + ph["durationMs"] for ph in waterfall] + [1.0])
+    total_span_str = _fmt_card_number(total_span)
+    waterfall_items: list[str] = []
+    for ph in waterfall:
+        phase_name = _esc(ph["phase"])
+        cp_part = f" [{_esc(ph['checkpointName'])}]" if "checkpointName" in ph else ""
+        start_str = _fmt_card_number(ph["startMs"])
+        dur_str = _fmt_card_number(ph["durationMs"])
+        ph_status = _esc(ph["status"])
+        step = _quantize_step_25(ph["durationMs"] / total_span)
+        waterfall_items.append(
+            "<li>"
+            f"<strong>{phase_name}</strong>{cp_part}: "
+            f"{dur_str} ms (+{start_str} ms, {ph_status}) "
+            f'<progress max="{total_span_str}" value="{dur_str}">{dur_str} ms</progress> '
+            f'<span class="mc-bar mc-w-{step}">{ph_status}</span>'
+            "</li>"
+        )
+    waterfall_html = (
+        f"<ul>{''.join(waterfall_items)}</ul>"
+        if waterfall_items
+        else "<p>No logon waterfall phases recorded.</p>"
+    )
+
+    prov_sticky = "true" if prov.get("sticky") else "false"
+    zero_llm_str = "true" if sanitized["zeroLlmFallback"] else "false"
+    finding_only_str = "true" if prov["findingOnly"] else "false"
+    truncated_str = "true" if sanitized["truncated"] else "false"
+
+    return (
+        '<section aria-label="Session timeline card">'
+        "<h2>Session Timeline Card</h2>"
+        f"{truncated_banner}"
+        "<dl>"
+        f"<dt>schema</dt><dd><code>{_esc(sanitized['schema'])}</code></dd>"
+        f"<dt>cardId</dt><dd><code>{_esc(sanitized['cardId'])}</code></dd>"
+        f"<dt>generatedAtUtc</dt><dd>{_esc(sanitized['generatedAtUtc'])}</dd>"
+        f"<dt>zeroLlmFallback</dt><dd>{zero_llm_str}</dd>"
+        f"<dt>provenance</dt><dd>{_esc(prov['source'])} (threadStartedBy={_esc(prov['threadStartedBy'])}, "
+        f"runMode={_esc(prov['runMode'])}, findingOnly={finding_only_str}, sticky={prov_sticky})</dd>"
+        f"<dt>readinessTier</dt><dd>{_esc(sanitized['readinessTier'])}</dd>"
+        f"<dt>triageOutcome</dt><dd>{_esc(sanitized['triageOutcome'])}</dd>"
+        f"<dt>baselineStatus</dt><dd>{_esc(sanitized['baselineStatus'])}</dd>"
+        f"<dt>c25Status</dt><dd>{_esc(sanitized['c25Status'])}</dd>"
+        f"<dt>truncated</dt><dd>{truncated_str}</dd>"
+        f"<dt>subject</dt><dd>{subj_html}</dd>"
+        "</dl>"
+        f"{warnings_html}"
+        f'<section aria-label="Telemetry sparklines"><h3>Telemetry Sparklines</h3>{sparklines_html}</section>'
+        f'<section aria-label="C25 envelope comparison"><h3>p50/p95 vs. C25 Envelope</h3>{c25_html}</section>'
+        f'<section aria-label="Logon waterfall"><h3>Logon Waterfall</h3>{waterfall_html}</section>'
+        "</section>"
+    )
+
+
+def render_session_timeline_mcp_app(card: Mapping[str, Any]) -> dict[str, Any]:
+    """Render a standalone zero-JS `ext-apps` MCP App resource for `avd-session-timeline-card/v1`."""
+    timeline_html = render_session_timeline_html(card)
+    doc_html = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        "<title>AVD Workbench session timeline</title></head>"
+        "<body><main>"
+        "<h1>AVD Session Timeline</h1>"
+        "<p>Schema: <code>avd-session-timeline-card/v1</code> (read-only, zero approve buttons)</p>"
+        "<p><strong>Desktop retention notice:</strong> Desktop MCP hosts may persist tool and "
+        "resource outputs locally on disk outside browser <code>no-store</code> controls.</p>"
+        f"{timeline_html}"
+        "</main></body></html>"
+    )
+    return {
+        "uri": "ui://avd-workbench/evidence",
+        "mimeType": MCP_APP_MIME_TYPE,
+        "text": doc_html,
+        "_meta": {
+            "ui": {
+                "csp": {
+                    "connectDomains": [],
+                    "resourceDomains": [],
+                }
+            },
+            "io.avd-ops/readOnly": {
+                "untrusted": True,
+                "hasApproveButton": False,
+                "fullPlanHash64": None,
+                "approvalRoute": None,
+            },
+        },
+    }
+
+
 def render_mcp_app_resource(artifact_kind: str, envelope: dict[str, Any]) -> dict[str, Any]:
     """Build an `ext-apps` 2026-01-26 `ui://avd-workbench/<artifact>` descriptor with zero JS or approve buttons."""
     kind = str(artifact_kind or "").strip().lower()
@@ -729,13 +1142,23 @@ def render_mcp_app_resource(artifact_kind: str, envelope: dict[str, Any]) -> dic
             if safe_route_html
             else ""
         )
+        timeline_block = ""
+        if kind == "evidence" and "timelineCard" in payload and payload.get("timelineCard") is not None:
+            timeline_card = payload["timelineCard"]
+            if not isinstance(timeline_card, Mapping):
+                raise ValueError("Evidence timelineCard must be a mapping")
+            timeline_block = (
+                "<p><strong>Desktop retention notice:</strong> Desktop MCP hosts may persist tool and "
+                "resource outputs locally on disk outside browser <code>no-store</code> controls.</p>"
+                + render_session_timeline_html(timeline_card)
+            )
         body = (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f"<title>AVD Workbench {safe_kind}</title></head>"
             "<body><main>"
             f"<h1>{_sanitize_mcp_text(kind.title())}</h1>"
             f"<p>Schema: <code>{schema_ver}</code> (read-only, zero approve buttons)</p>"
-            f"{hash_block}{route_block}"
+            f"{hash_block}{route_block}{timeline_block}"
             "</main></body></html>"
         )
     return {

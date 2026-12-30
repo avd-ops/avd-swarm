@@ -65,6 +65,7 @@ urgencyTiers:
   actionable:
     events:
       - plan.gated
+      - monitoring.alert
     channels:
       - web_push
       - teams
@@ -81,6 +82,7 @@ urgencyTiers:
       - plan.rejected
       - plan.expired
       - router.heartbeat
+      - monitoring.brief
     channels:
       - teams
       - email
@@ -174,3 +176,9 @@ chatopsApproval:
     - slack
   approveEnvironmentName: approve
   deploymentReviewApi: "https://api.github.com/repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments"
+
+proactiveBrief:
+  enabled: true
+  maxPerDay: 1
+  requireReadOnly: true
+  stickyProvenance: schedule

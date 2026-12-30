@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -44,7 +45,7 @@ for _p in (ROOT / "gateway", ROOT / "mcp_server", ROOT / "scripts"):
 from avd_gateway import flag as flags  # noqa: E402
 from avd_swarm_mcp.kql_validator import is_monitoring_triage_enabled  # noqa: E402
 
-from . import foundry_reaper, foundry_watchdog, report  # noqa: E402
+from . import foundry_reaper, foundry_watchdog, morning_brief, report  # noqa: E402
 from .api import load_all  # noqa: E402
 from .execute import STARTED_BY, is_monitoring_runbook  # noqa: E402
 from .readiness import STICKY_PROVENANCE_SOURCES, stamp_sticky_provenance  # noqa: E402
@@ -217,6 +218,19 @@ def main(argv: list[str] | None = None) -> int:
     fd = sub.add_parser("foundry-diff")
     fd.add_argument("--live", default=None)
     fd.add_argument("--routines-enabled", action="store_true")
+    b = sub.add_parser("brief")
+    b.add_argument("--findings", nargs="*", default=[])
+    b.add_argument("--out", default=None)
+    b.add_argument("--summary", default=None)
+    b.add_argument("--date", default=None)
+    b.add_argument("--max-daily-briefs", type=int, default=None)
+    b.add_argument("--max-brief-tokens-usd", type=float, default=None)
+    b.add_argument("--state-file", default=None)
+    b.add_argument("--subscription", default=None)
+    b.add_argument("--resource-group", default=None)
+    b.add_argument("--tag", default=TAG_DEFAULT)
+    b.add_argument("--cloud", default=os.environ.get("CLOUD_ENVIRONMENT", "commercial"))
+    b.add_argument("--switch-position", default=None)
     args = parser.parse_args(argv)
 
     if args.command == "reap-sessions":
@@ -317,6 +331,69 @@ def main(argv: list[str] | None = None) -> int:
         )
         print({0: f"switch: {detail}", REFUSED: f"skipped: {detail}"}.get(code, f"::error::{detail}"))
         return code
+    if args.command == "brief":
+        import yaml
+
+        max_daily = (
+            args.max_daily_briefs
+            if args.max_daily_briefs is not None
+            else int(os.environ.get("AVD_BRIEF_MAX_DAILY", str(morning_brief.DEFAULT_MAX_DAILY_BRIEFS)))
+        )
+        max_usd = (
+            args.max_brief_tokens_usd
+            if args.max_brief_tokens_usd is not None
+            else float(os.environ.get("AVD_BRIEF_MAX_TOKENS_USD", str(morning_brief.DEFAULT_MAX_BRIEF_TOKENS_USD)))
+        )
+        if max_daily < 1 or max_daily > morning_brief.MAX_DAILY_BRIEFS_HARD_CAP:
+            print(f"::error::--max-daily-briefs must be in 1..{morning_brief.MAX_DAILY_BRIEFS_HARD_CAP}", file=sys.stderr)
+            return 2
+        if not math.isfinite(max_usd) or max_usd < 0.0 or max_usd > morning_brief.MAX_BRIEF_TOKENS_USD_HARD_CAP:
+            print(f"::error::--max-brief-tokens-usd must be finite in [0.0, {morning_brief.MAX_BRIEF_TOKENS_USD_HARD_CAP}]", file=sys.stderr)
+            return 2
+        if bool(args.subscription) != bool(args.resource_group):
+            print("::error::--subscription and --resource-group must be provided together", file=sys.stderr)
+            return 2
+
+        eff_switch: object = morning_brief._UNSET
+        arm_exit_code = 0
+        if args.subscription and args.resource_group:
+            config = yaml.safe_load((ROOT / "governance/gateway.yml").read_text(encoding="utf-8"))
+            arm_exit_code, detail = flag_position(
+                args.subscription,
+                args.resource_group,
+                args.tag,
+                list(flags.refusals(config)),
+                cloud=args.cloud,
+            )
+            eff_switch = detail if arm_exit_code == 0 else ("unreadable" if arm_exit_code == UNREADABLE else "halt-agents")
+            if arm_exit_code != 0:
+                print(f"::error::morning-brief refused (kill-switch={eff_switch})", file=sys.stderr)
+                return arm_exit_code
+        elif args.switch_position is not None:
+            eff_switch = args.switch_position
+        elif "AVD_KILL_SWITCH_POSITION" in os.environ:
+            eff_switch = os.environ["AVD_KILL_SWITCH_POSITION"]
+
+        loaded_findings = [json.loads(Path(p).read_text(encoding="utf-8")) for p in args.findings]
+        quota_store = morning_brief.FileBriefQuotaStore(Path(args.state_file)) if args.state_file else None
+        brief_payload = morning_brief.generate_and_validate_brief(
+            loaded_findings,
+            root=ROOT,
+            quota_store=quota_store,
+            max_daily_briefs=max_daily,
+            max_brief_tokens_usd=max_usd,
+            switch_position=eff_switch,
+            date_utc=args.date,
+        )
+        if args.out:
+            Path(args.out).write_text(json.dumps(brief_payload, indent=2) + "\n", encoding="utf-8")
+        if args.summary:
+            Path(args.summary).write_text(report.brief_summary(brief_payload) + "\n", encoding="utf-8")
+        if args.out:
+            print(f"morning-brief: {brief_payload.get('overallOutcome', 'unknown')} ({brief_payload.get('status', 'generated')})")
+        else:
+            print(json.dumps(brief_payload, indent=2))
+        return 0
     if args.command == "alert-job":
         from .alert import main as alert_main
         return alert_main()
