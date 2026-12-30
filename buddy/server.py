@@ -45,14 +45,20 @@ for _p in (ROOT, ROOT / "scripts", ROOT / "mcp_server", ROOT / "gate"):
         sys.path.insert(0, str(_p))
 
 import build_buddy_icons
+import scan_issue_leaks
 import voice_check
 from avd_gate import oversight as gate_oversight
 from avd_swarm_mcp import contracts as mcp_contracts
+from avd_swarm_mcp import kill_switch as mcp_kill_switch
 from avd_swarm_mcp import mission_overview, workload_placement
 from avd_swarm_mcp import tools as mcp_tools
-from avd_swarm_mcp.egress import apply_f4_guard, exclude_ghost_traps
+from avd_swarm_mcp.egress import (
+    apply_f4_guard,
+    exclude_ghost_traps,
+    normalize_untrusted_text,
+)
 
-from buddy import assistant_router, transcript_store
+from buddy import assistant_router, rehydration, transcript_store
 from buddy.build_artifacts import (
     CSP_HEADER,
     DEPLOY_CSP_HEADER,
@@ -210,9 +216,14 @@ def parse_client_principal(
     expected_iss: str = "",
     expected_tid: str = "",
     require_uuid_identity: bool = False,
+    require_delegated_scp: bool = False,
     now_ts: float | None = None,
-) -> dict[str, str] | None:
-    """Extracts and validates the verified operator identity from Container Apps Easy Auth headers."""
+) -> dict[str, Any] | None:
+    """Extracts and validates the verified operator identity from Container Apps Easy Auth headers.
+
+    Rejects app-only tokens (`idtyp == "app"`, or `roles` present without delegated `scp`, or empty
+    `scp` claims) while preserving compatibility with legacy human Easy Auth test fixtures.
+    """
     lowered = {str(k).lower(): v for k, v in headers.items()}
     encoded = str(lowered.get("x-ms-client-principal") or "").strip()
     if not encoded:
@@ -252,6 +263,16 @@ def parse_client_principal(
                 elif val is not None:
                     role_tokens.extend(str(val).split())
 
+    idtyp = str(claims.get("idtyp") or "").strip().lower()
+    if idtyp == "app":
+        return None
+    if scp_present and not scp_tokens:
+        return None
+    if roles_present and not scp_tokens:
+        return None
+    if require_delegated_scp and not scp_tokens:
+        return None
+
     oid = str(
         claims.get("http://schemas.microsoft.com/identity/claims/objectidentifier")
         or claims.get("oid")
@@ -266,9 +287,8 @@ def parse_client_principal(
         or ""
     ).strip()
 
-    if require_uuid_identity:
-        if not (_UUID_CANONICAL_RE.match(tid) and _UUID_CANONICAL_RE.match(oid)):
-            return None
+    if require_uuid_identity and not (_UUID_CANONICAL_RE.match(tid) and _UUID_CANONICAL_RE.match(oid)):
+        return None
 
     now = time.time() if now_ts is None else float(now_ts)
     exp_val = _parse_finite_timestamp(claims.get("exp"))
@@ -303,7 +323,14 @@ def parse_client_principal(
         or claims.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name")
         or oid
     ).strip()
-    principal_out: dict[str, str] = {"tid": tid, "oid": oid, "name": name or oid}
+    principal_out: dict[str, Any] = {
+        "tid": tid,
+        "oid": oid,
+        "name": name or oid,
+        "isPerson": bool(scp_present and scp_tokens and idtyp != "app"),
+    }
+    if idtyp:
+        principal_out["idtyp"] = idtyp
     if scp_present:
         principal_out["scp"] = " ".join(dict.fromkeys(scp_tokens))
     if roles_present:
@@ -392,6 +419,8 @@ class BuddyState:
         expected_iss: str = "",
         expected_tid: str = "",
         adaptive_stances: bool | None = None,
+        rehydration_ttl_seconds: int = rehydration.DEFAULT_TTL_SECONDS,
+        rehydration_now_fn: Callable[[], float] | None = None,
     ) -> None:
         self._lock = threading.RLock()
         self.require_easy_auth = require_easy_auth
@@ -470,6 +499,10 @@ class BuddyState:
         self._status_cache_ts: float | None = None
         self.status_cache_ttl_s = STATUS_CACHE_TTL_S
         self.transcript_store = transcript_store.TranscriptStore()
+        self.rehydration_store = rehydration.VolatileRehydrationStore(
+            ttl_seconds=rehydration_ttl_seconds,
+            now_fn=rehydration_now_fn,
+        )
         self.replies_since_aside = 99
         self.history: list[dict[str, str]] = [
             {"id": "thread-idle-hosts", "title": "Weekend idle hosts in Sales pool", "updatedAt": "Today, 09:14", "presetKey": "idle-hosts"},
@@ -1483,7 +1516,7 @@ class BuddyState:
         return mode, final_aside, clean_answer, verdict_findings
 
     def _record_history_item(self, turn_id: str, question: str) -> None:
-        summary = " ".join(question.strip().split())
+        summary = transcript_store.redact_text(" ".join(question.strip().split()))
         if len(summary) > 52:
             summary = summary[:49].rstrip() + "..."
         with self._lock:
@@ -1497,6 +1530,284 @@ class BuddyState:
                 },
             )
             del self.history[20:]
+
+    @staticmethod
+    def _detect_sticky_unattended_provenance(
+        question: str,
+        context: Any = "",
+        *,
+        sticky_provenance: Any = None,
+        sticky_finding_only: Any = False,
+    ) -> str | None:
+        """Detect pasted `schedule` or `alert` evidence so provenance cannot be laundered to `avd-buddy`.
+
+        `sticky_provenance` / `sticky_finding_only` are unidirectional escalation-only hints: `"alert"`
+        and `"schedule"` (or `sticky_finding_only is True`) escalate; values like `"avd-buddy"` or
+        `False` never downgrade unattended provenance detected in `question` or `context`.
+        """
+        if isinstance(sticky_provenance, str):
+            sp_low = sticky_provenance.strip().lower()
+            if sp_low in ("alert", "schedule"):
+                return sp_low
+
+        def _origin_token(val: Any) -> str | None:
+            if not isinstance(val, str):
+                return None
+            low = val.strip().lower()
+            return low if low in ("alert", "schedule") else None
+
+        def _inspect_mapping(node: Any, depth: int = 0) -> str | None:
+            if depth > 8:
+                return None
+            if isinstance(node, Mapping):
+                for key in ("stickyProvenance", "threadStartedBy", "source"):
+                    hit = _origin_token(node.get(key))
+                    if hit:
+                        return hit
+                prov_val = node.get("provenance")
+                hit_prov = _origin_token(prov_val)
+                if hit_prov:
+                    return hit_prov
+                if isinstance(prov_val, Mapping):
+                    nested_hit = _inspect_mapping(prov_val, depth + 1)
+                    if nested_hit:
+                        return nested_hit
+                if node.get("findingOnly") is True:
+                    serialized = json.dumps(node, default=str).lower()
+                    return "schedule" if "schedule" in serialized else "alert"
+                for v in node.values():
+                    if isinstance(v, (Mapping, list)):
+                        nested_hit = _inspect_mapping(v, depth + 1)
+                        if nested_hit:
+                            return nested_hit
+            elif isinstance(node, list):
+                for item in node:
+                    nested_hit = _inspect_mapping(item, depth + 1)
+                    if nested_hit:
+                        return nested_hit
+            return None
+
+        if isinstance(context, Mapping):
+            hit = _inspect_mapping(context)
+            if hit:
+                return hit
+            context_str = json.dumps(context, default=str)
+        else:
+            context_str = str(context or "")
+            stripped_ctx = context_str.strip()
+            if stripped_ctx.startswith(("{", "[")):
+                try:
+                    parsed_ctx = json.loads(stripped_ctx)
+                except ValueError:
+                    parsed_ctx = None
+                if parsed_ctx is not None:
+                    hit = _inspect_mapping(parsed_ctx)
+                    if hit:
+                        return hit
+
+        combined = normalize_untrusted_text(f"{question or ''}\n{context_str}")
+        if not combined.strip():
+            return None
+
+        m = re.search(
+            r"""(?:stickyProvenance|threadStartedBy|provenance|source)\s*["']?\s*[:=]\s*["']?(alert|schedule)\b""",
+            combined,
+            re.IGNORECASE,
+        )
+        if m:
+            return m.group(1).lower()
+
+        m_nested = re.search(
+            r"""provenance\s*["']?\s*[:=]\s*\{[^{}]*?(?:source|threadStartedBy)\s*["']?\s*[:=]\s*["']?(alert|schedule)\b""",
+            combined,
+            re.IGNORECASE,
+        )
+        if m_nested:
+            return m_nested.group(1).lower()
+
+        m_prose = re.search(r"""\(\s*started\s+by\s+(alert|schedule)\s*\)|\bstarted\s+by\s+(alert|schedule)\b""", combined, re.IGNORECASE)
+        if m_prose:
+            return (m_prose.group(1) or m_prose.group(2)).lower()
+
+        if re.search(r"""findingOnly\s*["']?\s*[:=]\s*true\b""", combined, re.IGNORECASE):
+            if re.search(r"\bschedule\b", combined, re.IGNORECASE):
+                return "schedule"
+            return "alert"
+        if sticky_finding_only is True:
+            return "alert"
+        return None
+
+    def build_monitoring_timeline_card(
+        self,
+        *,
+        query_string: str = "",
+        operator_claim: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Build a deterministic, zero-LLM `avd-session-timeline-card/v1` payload."""
+        pairs = urllib.parse.parse_qsl(query_string or "", keep_blank_values=True)
+        allowed_params = frozenset(
+            {
+                "missionId",
+                "userHandle",
+                "hostHandle",
+                "poolHandle",
+                "correlationHandle",
+                "readinessTier",
+                "fallbackReason",
+                "truncated",
+                "threadStartedBy",
+            }
+        )
+        params: dict[str, str] = {}
+        for raw_k, raw_v in pairs:
+            clean_k = normalize_untrusted_text(raw_k).strip()
+            clean_v = normalize_untrusted_text(raw_v).strip()
+            if clean_k not in allowed_params or len(clean_v) > 128 or clean_k in params:
+                raise mcp_contracts.InputValidationError(f"Invalid timeline query parameter {raw_k!r}")
+            params[clean_k] = clean_v
+
+        mission_id = params.get("missionId") or "msn-demo000000000000000000000001"
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,127}", mission_id):
+            raise mcp_contracts.InputValidationError("Invalid missionId")
+
+        readiness_tier = params.get("readinessTier") or "full"
+        if readiness_tier not in ("full", "wvd-only", "unavailable"):
+            raise mcp_contracts.InputValidationError("Invalid readinessTier")
+
+        truncated = False
+        if "truncated" in params:
+            raw_trunc = params["truncated"].lower()
+            if raw_trunc not in ("true", "false", "1", "0"):
+                raise mcp_contracts.InputValidationError("Invalid truncated flag")
+            truncated = raw_trunc in ("true", "1")
+
+        valid_fallback_reasons = ("none", "llm-disabled", "prompt-shields-fail-closed", "budget-capped", "offline")
+        if "fallbackReason" in params:
+            fallback_reason = params["fallbackReason"]
+            if fallback_reason not in valid_fallback_reasons:
+                raise mcp_contracts.InputValidationError("Invalid fallbackReason")
+        elif self.switch_position == "halt-agents":
+            fallback_reason = "llm-disabled"
+        elif self.token_cap_usd <= 0 or self.token_spend_usd >= self.token_cap_usd:
+            fallback_reason = "budget-capped"
+        elif self.sim_mode:
+            fallback_reason = "offline"
+        else:
+            fallback_reason = "llm-disabled"
+
+        thread_started_by = params.get("threadStartedBy") or "avd-buddy"
+        if thread_started_by not in ("avd-buddy", "schedule", "manual", "alert"):
+            raise mcp_contracts.InputValidationError("Invalid threadStartedBy")
+        finding_only = thread_started_by in ("schedule", "manual", "alert")
+        sticky_prov = thread_started_by in ("schedule", "alert")
+        prov_source = (
+            thread_started_by
+            if sticky_prov
+            else ("offline-fallback" if fallback_reason != "none" else "interactive")
+        )
+
+        triage_outcome = (
+            "unknown"
+            if (truncated or readiness_tier == "unavailable")
+            else ("degraded" if readiness_tier == "wvd-only" else "clear")
+        )
+        baseline_status = "matched" if (readiness_tier == "full" and not truncated) else "insufficient"
+        c25_status = "within-envelope" if (readiness_tier == "full" and not truncated) else "insufficient"
+
+        egress = self.mcp_core.egress
+        user_handle = egress.pseudonymize_typed("user", params.get("userHandle") or "demo-user@contoso.com")
+        host_handle = egress.pseudonymize_typed("host", params.get("hostHandle") or "sh-pooled-01")
+        pool_handle = egress.pseudonymize_typed("pool", params.get("poolHandle") or "hp-pooled-01")
+        corr_handle = egress.pseudonymize_typed(
+            "corr", params.get("correlationHandle") or "00000000-0000-0000-0000-000000000000"
+        )
+
+        card_id = mission_id[:64]
+        if not re.fullmatch(r"[a-zA-Z0-9._:-]{1,64}", card_id):
+            card_id = "card-timeline-local"
+
+        card: dict[str, Any] = {
+            "schema": "avd-session-timeline-card/v1",
+            "cardId": card_id,
+            "generatedAtUtc": self._utc_now_iso(),
+            "zeroLlmFallback": True,
+            "provenance": {
+                "source": prov_source,
+                "threadStartedBy": thread_started_by,
+                "runMode": "read-only",
+                "findingOnly": finding_only,
+                "sticky": sticky_prov,
+            },
+            "readinessTier": readiness_tier,
+            "triageOutcome": triage_outcome,
+            "baselineStatus": baseline_status,
+            "c25Status": c25_status,
+            "truncated": truncated,
+            "subject": {
+                "kind": "session",
+                "handle": user_handle,
+                "poolHandle": pool_handle,
+                "hostHandle": host_handle,
+                "correlationHandle": corr_handle,
+                "rehydratable": bool((operator_claim or {}).get("isPerson") is True),
+            },
+            "sparklines": [
+                {
+                    "id": "logon-p95-ms",
+                    "label": "Logon total p95",
+                    "unit": "ms",
+                    "binMinutes": 60,
+                    "points": [3100, 3250, 3180, 3400, 3600],
+                    "anomalyIndices": [],
+                },
+                {
+                    "id": "rtt-p95-ms",
+                    "label": "Gateway RTT p95",
+                    "unit": "ms",
+                    "binMinutes": 60,
+                    "points": [24, 26, 25, 29, 27],
+                    "anomalyIndices": [],
+                },
+            ],
+            "c25Comparison": [
+                {
+                    "metric": "logon_total_ms",
+                    "label": "Logon total p50/p95",
+                    "unit": "ms",
+                    "observedP50": 3250,
+                    "observedP95": 3600,
+                    "c25P50": 3400 if readiness_tier == "full" else None,
+                    "c25P95": 4200 if readiness_tier == "full" else None,
+                    "maturity": "replicated" if readiness_tier == "full" else "uncomparable",
+                    "status": c25_status,
+                }
+            ],
+            "waterfall": [
+                {"phase": "client_connect", "checkpointName": "ClientConnect", "startMs": 0, "durationMs": 180, "status": "ok"},
+                {"phase": "gateway_auth", "checkpointName": "GatewayAuth", "startMs": 180, "durationMs": 420, "status": "ok"},
+                {"phase": "host_assigned", "checkpointName": "HostAssigned", "startMs": 600, "durationMs": 310, "status": "ok"},
+                {
+                    "phase": "fslogix_attach",
+                    "checkpointName": "FSLogixAttach",
+                    "startMs": 910,
+                    "durationMs": 1450 if readiness_tier == "full" else 0,
+                    "status": "ok" if readiness_tier == "full" else "unknown",
+                },
+                {"phase": "shell_ready", "checkpointName": "ShellReady", "startMs": 2360, "durationMs": 980, "status": "ok"},
+                {"phase": "shortpath_negotiation", "checkpointName": "ShortpathNegotiation", "startMs": 3340, "durationMs": 260, "status": "ok"},
+            ],
+            "warnings": [f"fallback-reason:{fallback_reason}"],
+        }
+        if "session-timeline-card" in mcp_contracts.CONTRACT_SCHEMA_FILES:
+            self.mcp_core.schemas.validate_contract("session-timeline-card", card)
+        leak_findings = scan_issue_leaks.scan_sink_text(
+            json.dumps(card, sort_keys=True),
+            allowed_guids=scan_issue_leaks.load_public_ids(ROOT),
+        )
+        if leak_findings:
+            raise RuntimeError(f"timeline card sink leak check failed: {leak_findings!r}")
+        _ = operator_claim
+        return card
 
     def _server_events(self) -> set[str]:
         """Server-derived events that client screen state can add to, never remove (F2)."""
@@ -1522,6 +1833,8 @@ class BuddyState:
         idempotency_key: str = "",
         synthesize: bool = False,
         explicit_mode: bool = False,
+        sticky_provenance: str | None = None,
+        sticky_finding_only: bool = False,
     ) -> dict[str, Any]:
         op_hash = self.operator_hash_for(operator_claim)
         with self._lock:
@@ -1593,6 +1906,13 @@ class BuddyState:
                 kind="closeout",
                 summary="Stage 0 scope gate declined request at 0 tokens.",
             )
+            self._enforce_sticky_unattended_provenance(
+                turn_obj,
+                question=question,
+                context=context,
+                sticky_provenance=sticky_provenance,
+                sticky_finding_only=sticky_finding_only,
+            )
             self._store_turn(turn_id, turn_obj)
             self._store_idempotency(op_hash, idempotency_key, turn_id)
             self._save_mission_for_turn(turn_obj, operator_claim)
@@ -1610,6 +1930,8 @@ class BuddyState:
                 active_artifact=active_artifact,
                 deep_confirm=deep_confirm,
                 context=context,
+                sticky_provenance=sticky_provenance,
+                sticky_finding_only=sticky_finding_only,
             )
             self._store_idempotency(op_hash, idempotency_key, turn_obj["id"])
             return turn_obj
@@ -1628,6 +1950,8 @@ class BuddyState:
                 active_artifact=active_artifact,
                 deep_confirm=deep_confirm,
                 context=context,
+                sticky_provenance=sticky_provenance,
+                sticky_finding_only=sticky_finding_only,
             )
             self._store_idempotency(op_hash, idempotency_key, turn_obj["id"])
             return turn_obj
@@ -1764,6 +2088,13 @@ class BuddyState:
                 kind="closeout",
                 summary="Completed synchronous Stage 3 synthesis.",
             )
+            self._enforce_sticky_unattended_provenance(
+                turn_obj,
+                question=question,
+                context=context,
+                sticky_provenance=sticky_provenance,
+                sticky_finding_only=sticky_finding_only,
+            )
             self._store_turn(turn_id, turn_obj)
             self._store_idempotency(op_hash, idempotency_key, turn_id)
             self.transcript_store.append_turn(turn_obj, operator_hash=op_hash)
@@ -1823,6 +2154,13 @@ class BuddyState:
                 kind="closeout",
                 summary=f"Agent API unreachable or returned status {status}.",
             )
+            self._enforce_sticky_unattended_provenance(
+                turn_obj,
+                question=question,
+                context=context,
+                sticky_provenance=sticky_provenance,
+                sticky_finding_only=sticky_finding_only,
+            )
             self._store_turn(turn_id, turn_obj)
             self._store_idempotency(op_hash, idempotency_key, turn_id)
             self._save_mission_for_turn(turn_obj, operator_claim)
@@ -1870,6 +2208,13 @@ class BuddyState:
             actor="coordinator",
             kind="handoff",
             summary="Started Stage 3 read-only agent turn.",
+        )
+        self._enforce_sticky_unattended_provenance(
+            turn_obj,
+            question=question,
+            context=context,
+            sticky_provenance=sticky_provenance,
+            sticky_finding_only=sticky_finding_only,
         )
         self._store_turn(turn_id, turn_obj)
         self._store_idempotency(op_hash, idempotency_key, turn_id)
@@ -2179,6 +2524,7 @@ class BuddyState:
                 "closeoutStatus": "partial" if unsupported else "completed",
             }
         )
+        self._enforce_sticky_unattended_provenance(turn_obj, question=question, context="")
         self._record_history_item(turn_id, question)
         self._save_mission_for_turn(turn_obj, operator_claim, claims=claim_records if claim_check_info else None)
         return turn_obj
@@ -2195,6 +2541,8 @@ class BuddyState:
         active_artifact: str | None = None,
         deep_confirm: bool = False,
         context: str = "",
+        sticky_provenance: str | None = None,
+        sticky_finding_only: bool = False,
     ) -> dict[str, Any]:
         q_lower = question.lower().strip()
         server_events = self._server_events()
@@ -2524,9 +2872,45 @@ class BuddyState:
                 kind="closeout" if is_last else "tool_call",
                 summary=str(line),
             )
+        self._enforce_sticky_unattended_provenance(
+            turn_obj,
+            question=question,
+            context=context,
+            sticky_provenance=sticky_provenance,
+            sticky_finding_only=sticky_finding_only,
+        )
         self._store_turn(turn_id, turn_obj)
         self.transcript_store.append_turn(turn_obj, operator_hash=op_hash)
         self._save_mission_for_turn(turn_obj, operator_claim)
+        return turn_obj
+
+    def _enforce_sticky_unattended_provenance(
+        self,
+        turn_obj: dict[str, Any],
+        *,
+        question: str,
+        context: Any = "",
+        sticky_provenance: Any = None,
+        sticky_finding_only: Any = False,
+    ) -> dict[str, Any]:
+        existing = ""
+        for _pkey in ("threadStartedBy", "provenance"):
+            _pval = str(turn_obj.get(_pkey) or "").strip().lower()
+            if _pval in ("alert", "schedule"):
+                existing = _pval
+                break
+        sticky_origin = existing or self._detect_sticky_unattended_provenance(
+            question,
+            context,
+            sticky_provenance=sticky_provenance,
+            sticky_finding_only=sticky_finding_only,
+        )
+        if sticky_origin:
+            turn_obj["threadStartedBy"] = sticky_origin
+            turn_obj["provenance"] = sticky_origin
+            turn_obj["findingOnly"] = True
+            turn_obj["runMode"] = "read-only"
+            turn_obj["plan"] = None
         return turn_obj
 
 
@@ -2995,6 +3379,55 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(200, artifact, no_store=True)
                 return
 
+            if path == "/api/monitoring/timeline":
+                if not mcp_kill_switch.is_monitoring_triage_enabled():
+                    self._send_json(
+                        503,
+                        {"error": "monitoring-triage-disabled"},
+                        no_store=True,
+                        extra_headers={"Pragma": "no-cache"},
+                    )
+                    return
+                local_sw = mcp_tools.read_local_switch_position(state.mcp_core.switch_file)
+                if state.switch_position == "halt-all" or local_sw in ("halt-all", "unreadable"):
+                    self._send_json(
+                        503,
+                        {"error": "halt-all"},
+                        no_store=True,
+                        extra_headers={"Pragma": "no-cache"},
+                    )
+                    return
+                principal = self._require_principal()
+                if principal is None:
+                    return
+                try:
+                    card = state.build_monitoring_timeline_card(
+                        query_string=parsed.query,
+                        operator_claim=principal,
+                    )
+                except mcp_contracts.InputValidationError as exc:
+                    self._send_json(
+                        400,
+                        {"error": "invalid-timeline-request", "detail": str(exc)},
+                        no_store=True,
+                        extra_headers={"Pragma": "no-cache"},
+                    )
+                    return
+                except Exception as exc:  # noqa: BLE001 - fail closed if contract or sink leak check fails
+                    self._send_json(
+                        500,
+                        {"error": "timeline-card-unavailable", "detail": str(exc)},
+                        no_store=True,
+                        extra_headers={"Pragma": "no-cache"},
+                    )
+                    return
+                self._send_json(200, card, no_store=True, extra_headers={"Pragma": "no-cache"})
+                return
+
+            if path == "/api/monitoring/rehydrate":
+                self._handle_rehydrate(query=parsed.query, body=None)
+                return
+
             if path == "/api/history":
                 if state.switch_position == "halt-all":
                     self._send_json(503, {"error": "halt-all"})
@@ -3145,6 +3578,92 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
 
             self._send_static(entry, csp=CSP_HEADER)
 
+        def _handle_rehydrate(self, *, query: str = "", body: dict[str, Any] | None = None) -> None:
+            rehydrate_headers = {"Pragma": "no-cache"}
+            if not mcp_kill_switch.is_monitoring_triage_enabled():
+                self._send_json(
+                    503,
+                    {"error": "monitoring-triage-disabled"},
+                    no_store=True,
+                    extra_headers=rehydrate_headers,
+                )
+                return
+            local_sw = mcp_tools.read_local_switch_position(state.mcp_core.switch_file)
+            if state.switch_position == "halt-all" or local_sw in ("halt-all", "unreadable"):
+                state.rehydration_store.purge_all()
+                rehydrate_headers["Clear-Site-Data"] = '"cache", "storage"'
+                self._send_json(
+                    503,
+                    {"error": "halt-all"},
+                    no_store=True,
+                    extra_headers=rehydrate_headers,
+                )
+                return
+            if state.switch_position == "halt-agents" or local_sw == "halt-agents":
+                self._send_json(
+                    503,
+                    {"error": "halted", "switchPosition": "halt-agents"},
+                    no_store=True,
+                    extra_headers=rehydrate_headers,
+                )
+                return
+
+            principal = self._require_principal()
+            if principal is None:
+                return
+
+            if body is not None:
+                mission_id = normalize_untrusted_text(str(body.get("missionId") or "")).strip()
+                handle = normalize_untrusted_text(str(body.get("handle") or "")).strip()
+            else:
+                qs = urllib.parse.parse_qs(query or "")
+                mission_id = normalize_untrusted_text(str((qs.get("missionId") or [""])[0])).strip()
+                handle = normalize_untrusted_text(str((qs.get("handle") or [""])[0])).strip()
+
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,127}", mission_id) or not re.fullmatch(
+                r"(?:user|ip|host|pool|corr)_[0-9a-f]{12}", handle
+            ):
+                self._send_json(
+                    400,
+                    {"error": "invalid-rehydration-request"},
+                    no_store=True,
+                    extra_headers=rehydrate_headers,
+                )
+                return
+
+            resolved_val, outcome, clear_site = state.rehydration_store.resolve_with_status(
+                principal, mission_id, handle
+            )
+            if clear_site:
+                rehydrate_headers["Clear-Site-Data"] = '"cache", "storage"'
+            if outcome == "unauthorized":
+                self._send_json(
+                    403,
+                    {
+                        "error": "forbidden",
+                        "missionId": mission_id,
+                        "handle": handle,
+                        "value": handle,
+                        "rehydrated": False,
+                        "outcome": outcome,
+                    },
+                    no_store=True,
+                    extra_headers=rehydrate_headers,
+                )
+                return
+            self._send_json(
+                200,
+                {
+                    "missionId": mission_id,
+                    "handle": handle,
+                    "value": resolved_val,
+                    "rehydrated": outcome == "resolved",
+                    "outcome": outcome,
+                },
+                no_store=True,
+                extra_headers=rehydrate_headers,
+            )
+
         def _read_post_json(self) -> dict[str, Any] | None:
             if len(self.headers.get_all("Content-Length") or []) > 1:
                 self.close_connection = True
@@ -3205,6 +3724,10 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
 
             if path == "/api/logout":
                 self._drain_small_body()
+                if principal.get("tid") and principal.get("oid"):
+                    state.rehydration_store.purge_session(str(principal["tid"]), str(principal["oid"]))
+                else:
+                    state.rehydration_store.purge_all()
                 body = json.dumps({"loggedOut": True}).encode("utf-8")
                 self.send_response(200)
                 self._send_security_headers()
@@ -3221,6 +3744,10 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
             if body is None:
                 return
 
+            if path == "/api/monitoring/rehydrate":
+                self._handle_rehydrate(query=parsed.query, body=body)
+                return
+
             if path == "/api/turns":
                 if state.switch_position in ("halt-agents", "halt-all"):
                     self._send_json(409, {"error": "halted", "switchPosition": state.switch_position})
@@ -3232,6 +3759,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 allowed_top_keys = {
                     "question", "mode", "stance", "activeartifact", "idempotencykey",
                     "humor", "synthesize", "deepconfirm", "context",
+                    "stickyprovenance", "stickyfindingonly",
                 }
                 def _has_forbidden_key(obj: Any) -> str | None:
                     if isinstance(obj, dict):
@@ -3279,7 +3807,11 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                         self._send_json(400, {"error": "invalid-stance"})
                         return
                     chip_stance = raw_stance
-                raw_context = str(body.get("context", "") or "")
+                raw_context_val = body.get("context")
+                if isinstance(raw_context_val, dict):
+                    raw_context = json.dumps(raw_context_val, sort_keys=True)
+                else:
+                    raw_context = str(raw_context_val or "")
                 if len(raw_context) > 6144:
                     self._send_json(400, {"error": "context-too-long"})
                     return
@@ -3291,6 +3823,11 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                 assistant_mode = legacy_mode if legacy_mode else "chief_of_staff"
                 humor = str(body.get("humor", "light"))
                 synthesize = bool(body.get("synthesize", False))
+                sticky_prov_raw = body.get("stickyProvenance")
+                sticky_provenance = (
+                    sticky_prov_raw if isinstance(sticky_prov_raw, str) else None
+                )
+                sticky_finding_only = body.get("stickyFindingOnly") is True
                 turn_obj = state.start_turn(
                     question,
                     humor,
@@ -3304,6 +3841,15 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     idempotency_key=idempotency_key,
                     synthesize=synthesize,
                     explicit_mode=has_explicit_mode,
+                    sticky_provenance=sticky_provenance,
+                    sticky_finding_only=sticky_finding_only,
+                )
+                state._enforce_sticky_unattended_provenance(
+                    turn_obj,
+                    question=question,
+                    context=raw_context,
+                    sticky_provenance=sticky_provenance,
+                    sticky_finding_only=sticky_finding_only,
                 )
                 if turn_obj.get("httpStatus") == 503:
                     self._send_json(503, {"error": turn_obj.get("error", "service-unavailable"), "message": turn_obj.get("answer", "")}, no_store=True)
@@ -3395,10 +3941,13 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                     state._trip_timestamps[op_oid] = recent
                     state._trip_timestamps.move_to_end(op_oid)
                     state.switch_position = position
+                    if position == "halt-all":
+                        state.rehydration_store.purge_all()
                     state.trip_audit_log.append(
                         {"requestedBy": principal["name"], "oid": op_oid, "position": position}
                     )
                 state.trip_agent_api_stop(position, principal)
+                extra_trip_headers = {"Clear-Site-Data": '"cache", "storage"'} if position == "halt-all" else None
                 self._send_json(
                     200,
                     {
@@ -3407,6 +3956,7 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                         "trippedBy": principal["name"],
                         "requestedBy": principal["name"],
                     },
+                    extra_headers=extra_trip_headers,
                 )
                 return
 
