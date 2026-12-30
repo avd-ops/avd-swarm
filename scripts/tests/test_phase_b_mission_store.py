@@ -242,6 +242,70 @@ class TestMemoryAndBlobMissionStore(unittest.IsolatedAsyncioTestCase):
             await bstore.save_mission(tid=TID_A, oid=OID_A, envelope=_sample_envelope(generate_mission_id()))
         self.assertEqual(len(blobs), 0)
 
+    async def test_blob_mission_store_httpx_raw_gzip_and_storage_headers(self) -> None:
+        if mission_store.httpx is None:
+            self.skipTest("httpx not installed")
+        httpx = mission_store.httpx
+        blobs: dict[str, tuple[bytes, dict[str, str]]] = {}
+        seen_put_headers: list[dict[str, str]] = []
+        seen_get_headers: list[dict[str, str]] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            hdrs = {k.lower(): v for k, v in request.headers.items()}
+            if request.method == "PUT":
+                seen_put_headers.append(hdrs)
+                stored_hdrs = {"Content-Type": hdrs.get("content-type", "application/octet-stream")}
+                if "content-encoding" in hdrs:
+                    stored_hdrs["Content-Encoding"] = hdrs["content-encoding"]
+                blobs[path] = (request.content, stored_hdrs)
+                return httpx.Response(201)
+            if request.method == "GET":
+                seen_get_headers.append(hdrs)
+                if path not in blobs:
+                    return httpx.Response(404)
+                body, stored_hdrs = blobs[path]
+                return httpx.Response(200, headers=stored_hdrs, content=body)
+            return httpx.Response(405)
+
+        state = MemoryEntityStore()
+
+        async def tok() -> str:
+            return "fake-token"
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as client:
+            bstore = mission_store.BlobMissionStore(
+                blob_endpoint="https://avdswarmtest01.blob.core.windows.net",
+                container="missions",
+                state_store=state,
+                token_provider=tok,
+                http_client=client,
+                repo_root=ROOT,
+            )
+            mid = generate_mission_id()
+            await bstore.save_mission(tid=TID_A, oid=OID_A, envelope=_sample_envelope(mid))
+            self.assertEqual(len(seen_put_headers), 1)
+            put_h = seen_put_headers[0]
+            self.assertTrue(put_h.get("x-ms-date"))
+            self.assertEqual(put_h.get("x-ms-version"), mission_store.BLOB_API_VERSION)
+            self.assertEqual(put_h.get("x-ms-blob-type"), "BlockBlob")
+            self.assertEqual(put_h.get("content-type"), "application/gzip")
+            self.assertNotIn("content-encoding", put_h)
+
+            fetched = await bstore.get_mission(mid, tid=TID_A, oid=OID_A)
+            latest = await bstore.get_latest_mission(tid=TID_A, oid=OID_A)
+            self.assertIsNotNone(fetched)
+            self.assertIsNotNone(latest)
+            self.assertEqual(fetched["missionId"], mid)
+            self.assertEqual(latest["missionId"], mid)
+            self.assertGreaterEqual(len(seen_get_headers), 2)
+            for get_h in seen_get_headers:
+                self.assertTrue(get_h.get("x-ms-date"))
+                self.assertEqual(get_h.get("accept-encoding"), "identity")
+
+            stored_body = next(iter(blobs.values()))[0]
+            self.assertTrue(stored_body.startswith(b"\x1f\x8b"))
+
     def test_job_store_bounds_trace_and_recovers_stale_running(self) -> None:
         now = [1000.0]
         entity_store = MemoryEntityStore()

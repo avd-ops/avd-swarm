@@ -21,6 +21,7 @@ import xml.etree.ElementTree as ET
 from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from email.utils import formatdate
 from pathlib import Path
 from typing import Any
 
@@ -684,6 +685,7 @@ class BlobMissionStore:
         token = await self.token_provider()
         headers = {
             "Authorization": f"Bearer {token}",
+            "x-ms-date": formatdate(usegmt=True),
             "x-ms-version": BLOB_API_VERSION,
         }
         if extra:
@@ -702,7 +704,6 @@ class BlobMissionStore:
             extra={
                 "x-ms-blob-type": "BlockBlob",
                 "Content-Type": "application/gzip",
-                "Content-Encoding": "gzip",
             }
         )
         resp = await self._request("PUT", self._blob_url(blob_path), headers=headers, content=content)
@@ -710,7 +711,7 @@ class BlobMissionStore:
             raise MissionStoreError(f"Blob PUT failed with HTTP {resp.status_code}")
 
     async def _get_blob(self, blob_path: str) -> bytes | None:
-        headers = await self._auth_headers()
+        headers = await self._auth_headers(extra={"Accept-Encoding": "identity"})
         resp = await self._request("GET", self._blob_url(blob_path), headers=headers)
         if resp.status_code == 404:
             return None

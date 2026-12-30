@@ -2803,6 +2803,8 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                             return
                         self._send_json(404, err_body, no_store=True)
                         return
+                    self._send_json(502, {"error": "upstream-mission-error", "status": st}, no_store=True)
+                    return
                 artifact = state.build_artifact("mission", operator_claim=principal)
                 self._send_json(200, artifact, no_store=True)
                 return
@@ -2862,6 +2864,8 @@ def make_handler(state: BuddyState) -> type[BaseHTTPRequestHandler]:
                             return
                         self._send_json(404, err_body, no_store=True)
                         return
+                    self._send_json(502, {"error": "upstream-mission-error", "status": st}, no_store=True)
+                    return
                 op_hash = state.operator_hash_for(principal)
                 mission_env = state.transcript_store.get_mission(valid_mid, operator_hash=op_hash)
                 if mission_env is None and state.sim_mode and valid_mid == "msn-demo000000000000000000000001":
