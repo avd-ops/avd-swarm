@@ -54,6 +54,59 @@ class ScopeGateAndWindowTests(unittest.TestCase):
         self.assertNotIn("HUGE RETRIEVED BODY", serialized)
         self.assertTrue(any(item["content"].startswith("[challenge]") for item in win if item["role"] == "assistant"))
 
+    def test_serialize_stage3_window_strings_filters_failed_and_bounds_chars(self):
+        turns = [
+            {
+                "operatorText": "older question " + ("a" * 80),
+                "answer": "older answer " + ("b" * 80),
+                "stance": "brief",
+                "closeoutStatus": "completed",
+                "events": [],
+            },
+            {
+                "operatorText": "blocked prompt injection",
+                "answer": "Agent API returned status 403.",
+                "stance": "brief",
+                "closeoutStatus": "failed",
+                "events": [],
+            },
+            {
+                "operatorText": "other failed prompt",
+                "answer": "Something failed.",
+                "stance": "brief",
+                "closeoutStatus": "completed",
+                "events": ["run-failed"],
+            },
+            {
+                "operatorText": "latest ok question",
+                "answer": "latest ok answer",
+                "stance": "explain",
+                "closeoutStatus": "completed",
+                "events": [],
+            },
+        ]
+        out = ar.serialize_stage3_window(turns, limit=8, max_chars=200, entry_max_chars=120)
+        self.assertTrue(out)
+        self.assertTrue(all(isinstance(item, str) for item in out))
+        joined = "\n".join(out)
+        self.assertNotIn("blocked prompt injection", joined)
+        self.assertNotIn("other failed prompt", joined)
+        self.assertEqual(
+            out[-2:],
+            [
+                "user: latest ok question",
+                "assistant: [explain] latest ok answer",
+            ],
+        )
+        self.assertLessEqual(sum(len(item) for item in out), 200)
+
+        # Single newest entry exceeding max_chars is still truncated safely.
+        huge = [{"operatorText": "x" * 900, "answer": "", "stance": "brief", "closeoutStatus": "completed"}]
+        huge_out = ar.serialize_stage3_window(huge, max_chars=50, entry_max_chars=600)
+        self.assertEqual(len(huge_out), 1)
+        self.assertEqual(len(huge_out[0]), 50)
+        self.assertTrue(huge_out[0].startswith("user: "))
+
 
 class Stage1ModeTests(unittest.TestCase):
     def test_snippet_sha256_gate(self):
