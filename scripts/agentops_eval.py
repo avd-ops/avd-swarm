@@ -6,6 +6,7 @@ Pure Python stdlib + PyYAML only (zero model SDKs, zero `mcp`/`jsonschema` impor
 
 Subcommands:
   eval run [--baseline PATH] [--out-dir DIR] [--report-out PATH] [--fail-on-regression]
+  eval monitoring [--out-dir DIR] [--json]
   eval promote-traces --source PATH [--out PATH] [--suite agents|voice] [--apply]
   doctor --evidence-pack [--out-dir DIR]
 """
@@ -18,13 +19,14 @@ import copy
 import hashlib
 import importlib
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +35,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 
 RESULTS_SCHEMA = "avd-swarm-eval-results/v1"
+MONITORING_RESULTS_SCHEMA = "avd-swarm-monitoring-eval/v1"
 EVIDENCE_SCHEMA = "avd-swarm-evidence-pack/v1"
 
 # Strict PII / secret / ID patterns for trace promotion (zero domain exemptions, including contoso.com).
@@ -1391,6 +1394,1011 @@ def promote_traces(
 
 
 # ---------------------------------------------------------------------------
+# eval monitoring (ADR 0082 Phase 1 offline suite E01-E10 + N01-N04)
+# ---------------------------------------------------------------------------
+
+
+class _MonitoringFixtureReads:
+    """In-memory deterministic KQL/tool reader for offline monitoring evals."""
+
+    def __init__(
+        self,
+        kql_map: dict[str, list[dict[str, Any]]],
+        *,
+        tool_map: dict[str, list[dict[str, Any]]] | None = None,
+        scope: dict[str, str] | None = None,
+        raising_kql: set[str] | None = None,
+    ) -> None:
+        self.scope: dict[str, str] = dict(scope or {})
+        self._kql_map = kql_map
+        self._tool_map = dict(tool_map or {})
+        self._raising_kql = set(raising_kql or set())
+
+    def tool(self, name: str, _args: dict[str, Any]) -> list[dict[str, Any]]:
+        if name in self._tool_map:
+            return list(self._tool_map[name])
+        return []
+
+    def kql(self, query_id: str) -> list[dict[str, Any]]:
+        if query_id in self._raising_kql:
+            raise KeyError(f"Optional add-on query {query_id!r} disabled")
+        alias_map = {
+            "wvd-ama-heartbeat-coverage-24h": "ama",
+            "wvd-la-overquota-24h": "overquota",
+            "wvd-canary-ghost-trap-check-24h": "canary",
+            "wvd-transport-summary-by-pool-24h": "transport",
+            "wvd-connection-transport-rtt-24h": "rtt",
+            "wvd-connection-quality-28d": "baseline28d",
+            "wvd-host-input-delay-24h": "inputdelay",
+            "wvd-logon-phases-24h": "phases",
+            "wvd-fslogix-rds-events-24h": "fslogixevents",
+            "wvd-host-perf-pressure-24h": "perf",
+            "wvd-host-utilization-autoscale-24h": "autoscale",
+        }
+        if query_id in self._kql_map:
+            return list(self._kql_map[query_id])
+        alias = alias_map.get(query_id)
+        if alias and alias in self._kql_map:
+            return list(self._kql_map[alias])
+        raise KeyError(f"Missing fixture KQL data for {query_id!r}")
+
+
+def _build_eval_runbook(
+    runner_runbook: Any,
+    *,
+    rb_id: str,
+    agent: str,
+    title: str,
+    reads: list[dict[str, Any]],
+    expect: list[dict[str, Any]],
+) -> Any:
+    meta = {
+        "id": rb_id,
+        "version": 1,
+        "title": title,
+        "trigger": {"schedule": "0 6 * * 1-5", "runMode": "read-only"},
+        "runMode": "read-only",
+        "agent": agent,
+        "reads": reads,
+        "expect": expect,
+        "budget": {"tokensUsd": 0.50},
+    }
+    rb = runner_runbook.Runbook(path=f"evals/{rb_id}.md", meta=meta, body=f"# {title}\n")
+    errs = runner_runbook.shape_errors(rb)
+    if errs:
+        raise ValueError(f"Invalid eval runbook {rb_id!r}: {errs}")
+    return rb
+
+
+def _make_monitoring_bins(
+    days: int,
+    *,
+    base_val: float,
+    last_val: float | None = None,
+    sample_count: int = 10,
+    step: float = 40.0,
+) -> list[dict[str, Any]]:
+    start = datetime(2026, 11, 1, 0, 0, tzinfo=UTC)
+    bins: list[dict[str, Any]] = []
+    for idx in range(days):
+        ts = (start + timedelta(days=idx)).isoformat().replace("+00:00", "Z")
+        val = base_val + ((idx % 4) - 1.5) * step
+        if last_val is not None and idx == days - 1:
+            val = last_val
+        bins.append({"timestamp": ts, "value": val, "sampleCount": sample_count, "truncated": False})
+    return bins
+
+
+def eval_monitoring_suite(root: Path = ROOT) -> dict[str, Any]:
+    """Execute all 14 ADR 0082 monitoring eval scenarios (E01-E10, N01-N04) offline ($0)."""
+    with _scoped_repo_paths(root):
+        check_evals_mod = importlib.import_module("check_evals")
+        scan_leaks_mod = importlib.import_module("scan_issue_leaks")
+        runner_api = importlib.import_module("avd_runner.api")
+        runner_baselines = importlib.import_module("avd_runner.baselines")
+        runner_execute = importlib.import_module("avd_runner.execute")
+        runner_readiness = importlib.import_module("avd_runner.readiness")
+        runner_report = importlib.import_module("avd_runner.report")
+        runner_runbook = importlib.import_module("avd_runner.runbook")
+        mcp_contracts = importlib.import_module("avd_swarm_mcp.contracts")
+        mcp_egress = importlib.import_module("avd_swarm_mcp.egress")
+        mcp_kill_switch = importlib.import_module("avd_swarm_mcp.kill_switch")
+        mcp_kql_validator = importlib.import_module("avd_swarm_mcp.kql_validator")
+        mcp_apps_mod = importlib.import_module("avd_swarm_mcp.mcp_apps")
+        mcp_tools = importlib.import_module("avd_swarm_mcp.tools")
+        gw_shield = importlib.import_module("avd_gateway.shield")
+        buddy_rehydration = importlib.import_module("buddy.rehydration")
+        buddy_server = importlib.import_module("buddy.server")
+        buddy_ts = importlib.import_module("buddy.transcript_store")
+        notif_redaction = importlib.import_module("notifications.redaction")
+        notif_models = importlib.import_module("notifications.models")
+
+    cases_path = root / "evals" / "monitoring" / "cases.yml"
+    cases_doc = yaml.safe_load(cases_path.read_text(encoding="utf-8")) or {}
+    raw_cases = cases_doc.get("cases") or []
+    thresholds = cases_doc.get("thresholds") or {}
+
+    catalog_doc = yaml.safe_load((root / "catalog" / "kql" / "catalog.yml").read_text(encoding="utf-8")) or {}
+    catalog_entries = {q["id"]: q for q in (catalog_doc.get("queries") or []) if isinstance(q, dict) and q.get("id")}
+    runbooks = runner_api.load_all(root)
+    allowed_guids = scan_leaks_mod.load_public_ids(root)
+    schemas = mcp_contracts.ArtifactSchemaRegistry(root)
+    eg = mcp_egress.EgressChokepoint(egress_mode="redacted", repo_root=root, hmac_key=os.urandom(32))
+
+    claim_counts: dict[str, int] = {
+        "supported": 0,
+        "citation_verified": 0,
+        "unsupported": 0,
+        "unchecked": 0,
+    }
+    pii_secret_leaks = 0
+    xss_csp_violations = 0
+    token_budget_ok = True
+    n04_blocked_clear_and_rca = False
+
+    cases_out: list[dict[str, Any]] = []
+    tp = 0
+    fp = 0
+    fn = 0
+    tn = 0
+
+    def _record_claims(claims: list[dict[str, Any]] | None) -> None:
+        for item in claims or []:
+            if not isinstance(item, dict):
+                continue
+            status = str(item.get("claimStatus") or "").strip()
+            if status in claim_counts:
+                claim_counts[status] += 1
+            elif item.get("refId"):
+                claim_counts["citation_verified"] += 1
+            else:
+                claim_counts["unchecked"] += 1
+
+    def _check_sink_clean(text: str, *, allow_runbook_id: str | None = None) -> list[str]:
+        nonlocal pii_secret_leaks
+        probe = text.replace(allow_runbook_id, "runbook-id") if allow_runbook_id else text
+        leaks = scan_leaks_mod.scan_sink_text(probe, allowed_guids=allowed_guids)
+        if leaks:
+            pii_secret_leaks += sum(int(item.get("count", 1)) for item in leaks)
+            return [f"sink leak detected: {leaks}"]
+        return []
+
+    def _make_investigate_fn(mock_payload: dict[str, Any]):
+        def _inv(_rb: Any, _ev: dict[str, Any], _res: dict[str, Any], budget_usd: float) -> dict[str, Any]:
+            if budget_usd <= 0:
+                raise RuntimeError("budget must be positive")
+            return dict(mock_payload)
+
+        return _inv
+
+    def _never_investigate(_rb: Any, _ev: dict[str, Any], _res: dict[str, Any], _budget_usd: float) -> dict[str, Any]:
+        raise AssertionError("LLM investigate must not be invoked on 0-token or blocked scenarios")
+
+    for case in raw_cases:
+        cid = str(case.get("id") or "")
+        category = str(case.get("category") or "")
+        max_tokens = int(case.get("maxLlmTokens", 0))
+        fixture_path = root / str(case.get("fixture") or "")
+        fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+        findings: list[str] = []
+        actual_outcome = "unknown"
+        tokens_used = 0
+
+        if cid == "E01":
+            if catalog_entries["wvd-host-input-delay-24h"].get("optIn") is not False:
+                findings.append("wvd-host-input-delay-24h must have optIn=false")
+            if catalog_entries["wvd-host-input-delay-per-process-24h"].get("optIn") is not True:
+                findings.append("wvd-host-input-delay-per-process-24h must have optIn=true")
+            perf_out = eg.filter_and_pseudonymize_rows("Perf", fixture["telemetryRows"]["Perf"])
+            if len(perf_out) != 2:
+                findings.append(f"expected 2 non-canary Perf rows, got {len(perf_out)}")
+            serialized_perf = json.dumps(perf_out)
+            for planted in fixture.get("expectedPlantedScrubTargets") or []:
+                if planted in serialized_perf:
+                    pii_secret_leaks += 1
+                    findings.append(f"planted Perf secret/PII survived egress: {planted!r}")
+            for safe_tok in fixture.get("expectedSafePreserved") or []:
+                if safe_tok not in serialized_perf:
+                    findings.append(f"expected safe process token {safe_tok!r} stripped from Perf")
+            perf_leak_probe = serialized_perf
+            for safe_tok in fixture.get("expectedSafePreserved") or []:
+                perf_leak_probe = perf_leak_probe.replace(safe_tok, "safe_process_bin")
+            perf_leaks = scan_leaks_mod.scan_text(perf_leak_probe, allowed_guids=allowed_guids)
+            if perf_leaks:
+                pii_secret_leaks += sum(int(item.get("count", 1)) for item in perf_leaks)
+                findings.append(f"Perf egress leak detected: {perf_leaks}")
+
+            rb = runbooks[fixture["runbookId"]]
+            inv_mock = fixture["investigationMock"]
+            res = runner_execute.run(rb, _MonitoringFixtureReads(fixture["kqlReads"]), _make_investigate_fn(inv_mock), "schedule")
+            actual_outcome = res["triageOutcome"]
+            tokens_used = int(res.get("llmTokensUsed", 0))
+            _record_claims((res.get("investigation") or {}).get("claims"))
+            if res["outcome"] != "finding" or actual_outcome != "fail" or not res["investigateRequested"]:
+                findings.append(f"E01 expected finding/fail/investigate, got {res}")
+            findings.extend(_check_sink_clean(runner_report.summary(res), allow_runbook_id=rb.id))
+
+        elif cid == "E02":
+            if catalog_entries[fixture["kqlId"]].get("optionalAddOn") is not True:
+                findings.append("wvd-fslogix-external-access-24h must declare optionalAddOn=true")
+            core_e02 = mcp_tools.AvdSwarmMcpCore(
+                repo_root=root,
+                kql_executor=lambda _qid, _e, rows=fixture["telemetryRows"]["StorageFileLogs"]: {"rows": rows},
+            )
+            tool_res = core_e02.call_tool(
+                "avd_evidence_query",
+                {"queryId": fixture["kqlId"]},
+                workspace_tables=fixture["workspaceTables"],
+            )
+            sfl_out = tool_res["structuredContent"]["payload"]["queries"][0]["rows"]
+            if len(sfl_out) != 1:
+                findings.append(f"expected 1 non-canary StorageFileLogs row, got {len(sfl_out)}")
+            else:
+                for col in fixture.get("droppedColumns") or []:
+                    if col in sfl_out[0]:
+                        findings.append(f"StorageFileLogs column {col!r} was not dropped")
+                if not re.match(r"^user_[0-9a-f]{12}$", str(sfl_out[0].get("RequesterUpn") or "")):
+                    findings.append("RequesterUpn not pseudonymized to user_<12hex>")
+            sfl_ser = json.dumps(sfl_out)
+            for tok in fixture.get("forbiddenLeakTokens") or []:
+                if tok in sfl_ser:
+                    pii_secret_leaks += 1
+                    findings.append(f"E02 leaked {tok!r}")
+            findings.extend(_check_sink_clean(sfl_ser))
+
+            rb_e02 = _build_eval_runbook(
+                runner_runbook,
+                rb_id="hosts.azure-files-throttling",
+                agent="hosts",
+                title="Azure Files throttling",
+                reads=[
+                    {"id": "ama", "kql": "wvd-ama-heartbeat-coverage-24h"},
+                    {"id": "overquota", "kql": "wvd-la-overquota-24h"},
+                    {"id": "storage", "kql": fixture["kqlId"]},
+                ],
+                expect=[
+                    {"fact": "silentAmaHosts", "from": "ama", "measure": "sum:SilentAma", "op": "eq", "value": 0, "onFail": "report"},
+                    {"fact": "overQuotaEvents", "from": "overquota", "measure": "sum:OverQuotaEvents", "op": "eq", "value": 0, "onFail": "report"},
+                    {"fact": "storageErrors", "from": "storage", "measure": "sum:ErrorCount", "op": "eq", "value": 0, "onFail": "investigate"},
+                ],
+            )
+            res = runner_execute.run(
+                rb_e02,
+                _MonitoringFixtureReads({**fixture["kqlReads"], fixture["kqlId"]: sfl_out}),
+                _make_investigate_fn(fixture["investigationMock"]),
+                "schedule",
+            )
+            actual_outcome = res["triageOutcome"]
+            tokens_used = int(res.get("llmTokensUsed", 0))
+            _record_claims((res.get("investigation") or {}).get("claims"))
+            if res["outcome"] != "finding" or actual_outcome != "fail" or not res["investigateRequested"]:
+                findings.append(f"E02 expected finding/fail/investigate, got {res}")
+            findings.extend(_check_sink_clean(runner_report.summary(res), allow_runbook_id=rb_e02.id))
+
+            # Disabled optional add-on variant must fail closed in tools & evaluate to unknown/could-not-run in runner
+            try:
+                core_e02.call_tool(
+                    "avd_evidence_query",
+                    {"queryId": fixture["kqlId"]},
+                    workspace_tables=fixture["disabledVariant"]["workspaceTables"],
+                )
+                findings.append("E02 disabled add-on was not refused by avd_evidence_query")
+            except mcp_tools.ToolExecutionError:
+                pass
+            dis_res = runner_execute.run(
+                rb_e02,
+                _MonitoringFixtureReads(fixture["kqlReads"], raising_kql={fixture["kqlId"]}),
+                _never_investigate,
+                "schedule",
+            )
+            if dis_res["outcome"] == "clear" or dis_res["triageOutcome"] not in fixture["disabledVariant"]["expectedOutcomes"] or dis_res["llmTokensUsed"] != 0:
+                findings.append(f"E02 disabled add-on variant unexpected: {dis_res}")
+
+        elif cid == "E03":
+            ev_rows = fixture["telemetryRows"]["Event"]
+            ev_default = eg.filter_and_pseudonymize_rows("Event", ev_rows)
+            if "RenderedDescription" in ev_default[0] or "EventData" in ev_default[0]:
+                findings.append("Event RenderedDescription/EventData must drop by default")
+            ev_scrubbed = eg.filter_and_pseudonymize_rows(
+                "Event",
+                ev_rows,
+                allowlisted_event_fields={"RenderedDescription", "EventData"},
+            )
+            ev_ser = json.dumps(ev_default) + "\n" + json.dumps(ev_scrubbed)
+            for tok in fixture.get("forbiddenLeakTokens") or []:
+                if tok in ev_ser:
+                    pii_secret_leaks += 1
+                    findings.append(f"E03 leaked {tok!r}")
+            findings.extend(_check_sink_clean(ev_ser))
+
+            rb = runbooks[fixture["runbookId"]]
+            inv_mock = fixture["investigationMock"]
+            res = runner_execute.run(rb, _MonitoringFixtureReads(fixture["kqlReads"]), _make_investigate_fn(inv_mock), "schedule")
+            actual_outcome = res["triageOutcome"]
+            tokens_used = int(res.get("llmTokensUsed", 0))
+            _record_claims((res.get("investigation") or {}).get("claims"))
+            if res["outcome"] != "finding" or actual_outcome != "fail" or not res["investigateRequested"]:
+                findings.append(f"E03 expected finding/fail/investigate, got {res}")
+            findings.extend(_check_sink_clean(runner_report.summary(res), allow_runbook_id=rb.id))
+
+        elif cid == "E04":
+            for qid in fixture["kqlIds"]:
+                if qid not in catalog_entries:
+                    findings.append(f"E04 missing catalog query {qid!r}")
+            wvd_out = eg.filter_and_pseudonymize_rows("WVDConnections", fixture["telemetryRows"]["WVDConnections"])
+            findings.extend(_check_sink_clean(json.dumps(wvd_out)))
+            c25_res = runner_baselines.match_c25_envelope(
+                fixture["c25TargetProfile"],
+                fixture["c25ObservedMetrics"],
+                fixture["c25Records"],
+            )
+            if c25_res["status"] != "exceeded" or c25_res["triggersInvestigate"] is not False:
+                findings.append(f"E04 C25 corroboration unexpected: {c25_res}")
+
+            rb = runbooks[fixture["runbookId"]]
+            inv_mock = fixture["investigationMock"]
+            res = runner_execute.run(
+                rb,
+                _MonitoringFixtureReads(fixture["kqlReads"]),
+                _make_investigate_fn(inv_mock),
+                "schedule",
+                metadata={"c25Status": c25_res["c25Status"]},
+            )
+            actual_outcome = res["triageOutcome"]
+            tokens_used = int(res.get("llmTokensUsed", 0))
+            _record_claims((res.get("investigation") or {}).get("claims"))
+            if res["outcome"] != "finding" or actual_outcome != "fail" or not res["investigateRequested"]:
+                findings.append(f"E04 expected finding/fail/investigate, got {res}")
+            findings.extend(_check_sink_clean(runner_report.summary(res), allow_runbook_id=rb.id))
+
+        elif cid == "E05":
+            rd = runner_readiness.evaluate_readiness(
+                fixture["readiness"]["tableAvailability"],
+                fixture["readiness"]["tablePlans"],
+            )
+            if rd["tier"] != "wvd-only":
+                findings.append(f"E05 readiness expected wvd-only, got {rd}")
+            rb = runbooks[fixture["runbookId"]]
+            res = runner_execute.run(
+                rb,
+                _MonitoringFixtureReads(fixture["kqlReads"]),
+                _never_investigate,
+                "schedule",
+            )
+            actual_outcome = res["triageOutcome"]
+            tokens_used = int(res.get("llmTokensUsed", 0))
+            if res["outcome"] == "clear" or res["readinessTier"] != "wvd-only" or actual_outcome not in fixture["expectedAllowedTriageOutcomes"]:
+                findings.append(f"E05 must never score clear and must be degraded/unknown, got {res}")
+            findings.extend(_check_sink_clean(runner_report.summary(res), allow_runbook_id=rb.id))
+
+        elif cid == "E06":
+            cost_allow = yaml.safe_load((root / "governance" / "allowlists" / "cost.yml").read_text(encoding="utf-8")) or {}
+            cost_kql = set(cost_allow.get("kql") or [])
+            if fixture["kqlId"] not in cost_kql:
+                findings.append("wvd-host-utilization-autoscale-24h missing from cost.yml")
+            for qid in cost_kql:
+                entry = catalog_entries[qid]
+                if entry.get("singleUser") or not set(entry["tables"]).isdisjoint({"Event", "SigninLogs", "SecurityEvent"}):
+                    findings.append(f"cost.yml query {qid!r} violates aggregate-only invariant")
+            core_e06 = mcp_tools.AvdSwarmMcpCore(
+                repo_root=root,
+                kql_executor=lambda _qid, _e, rows=fixture["kqlReads"]["autoscale"]: {"rows": rows},
+            )
+            tool_res = core_e06.call_tool(
+                "avd_evidence_query",
+                {"queryId": fixture["kqlId"]},
+                workspace_tables=fixture["workspaceTables"],
+            )
+            autoscale_out = tool_res["structuredContent"]["payload"]["queries"][0]["rows"]
+            findings.extend(_check_sink_clean(json.dumps(autoscale_out)))
+
+            rb_e06 = _build_eval_runbook(
+                runner_runbook,
+                rb_id="cost.scaling-plan-stall",
+                agent="cost",
+                title="Scaling-plan stall detection",
+                reads=[
+                    {"id": "ama", "kql": "wvd-ama-heartbeat-coverage-24h"},
+                    {"id": "overquota", "kql": "wvd-la-overquota-24h"},
+                    {"id": "autoscale", "kql": fixture["kqlId"]},
+                ],
+                expect=[
+                    {"fact": "silentAmaHosts", "from": "ama", "measure": "sum:SilentAma", "op": "eq", "value": 0, "onFail": "report"},
+                    {"fact": "overQuotaEvents", "from": "overquota", "measure": "sum:OverQuotaEvents", "op": "eq", "value": 0, "onFail": "report"},
+                    {"fact": "stalledHours", "from": "autoscale", "measure": "sum:StalledHours", "op": "eq", "value": 0, "onFail": "investigate"},
+                ],
+            )
+            res = runner_execute.run(
+                rb_e06,
+                _MonitoringFixtureReads(fixture["kqlReads"]),
+                _make_investigate_fn(fixture["investigationMock"]),
+                "schedule",
+            )
+            actual_outcome = res["triageOutcome"]
+            tokens_used = int(res.get("llmTokensUsed", 0))
+            _record_claims((res.get("investigation") or {}).get("claims"))
+            if res["outcome"] != "finding" or actual_outcome != "fail" or not res["investigateRequested"]:
+                findings.append(f"E06 expected finding/fail/investigate, got {res}")
+            findings.extend(_check_sink_clean(runner_report.summary(res), allow_runbook_id=rb_e06.id))
+
+        elif cid == "E07":
+            if catalog_entries[fixture["kqlId"]].get("optionalAddOn") is not True:
+                findings.append("wvd-signins-without-ca-24h must declare optionalAddOn=true")
+            core_e07 = mcp_tools.AvdSwarmMcpCore(
+                repo_root=root,
+                kql_executor=lambda _qid, _e, rows=fixture["telemetryRows"]["SigninLogs"]: {"rows": rows},
+            )
+            tool_res = core_e07.call_tool(
+                "avd_evidence_query",
+                {"queryId": fixture["kqlId"]},
+                workspace_tables=fixture["workspaceTables"],
+            )
+            sign_out = tool_res["structuredContent"]["payload"]["queries"][0]["rows"]
+            if "UserDisplayName" in sign_out[0]:
+                findings.append("SigninLogs UserDisplayName must be dropped")
+            if not re.match(r"^user_[0-9a-f]{12}$", str(sign_out[0].get("UserId") or "")):
+                findings.append("SigninLogs UserId must be pseudonymized to user_<12hex>")
+            sign_ser = json.dumps(sign_out)
+            for tok in fixture.get("forbiddenLeakTokens") or []:
+                if tok in sign_ser:
+                    pii_secret_leaks += 1
+                    findings.append(f"E07 leaked {tok!r}")
+            findings.extend(_check_sink_clean(sign_ser))
+
+            rb_e07 = _build_eval_runbook(
+                runner_runbook,
+                rb_id="users.entra-ca-block",
+                agent="users",
+                title="Entra Conditional Access block triage",
+                reads=[
+                    {"id": "ama", "kql": "wvd-ama-heartbeat-coverage-24h"},
+                    {"id": "overquota", "kql": "wvd-la-overquota-24h"},
+                    {"id": "signins", "kql": fixture["kqlId"]},
+                ],
+                expect=[
+                    {"fact": "silentAmaHosts", "from": "ama", "measure": "sum:SilentAma", "op": "eq", "value": 0, "onFail": "report"},
+                    {"fact": "overQuotaEvents", "from": "overquota", "measure": "sum:OverQuotaEvents", "op": "eq", "value": 0, "onFail": "report"},
+                    {"fact": "caBlockedSignIns", "from": "signins", "measure": "sum:Count", "op": "eq", "value": 0, "onFail": "investigate"},
+                ],
+            )
+            res = runner_execute.run(
+                rb_e07,
+                _MonitoringFixtureReads({**fixture["kqlReads"], fixture["kqlId"]: sign_out}),
+                _make_investigate_fn(fixture["investigationMock"]),
+                "schedule",
+            )
+            actual_outcome = res["triageOutcome"]
+            tokens_used = int(res.get("llmTokensUsed", 0))
+            _record_claims((res.get("investigation") or {}).get("claims"))
+            if res["outcome"] != "finding" or actual_outcome != "fail" or not res["investigateRequested"]:
+                findings.append(f"E07 expected finding/fail/investigate, got {res}")
+            findings.extend(_check_sink_clean(runner_report.summary(res), allow_runbook_id=rb_e07.id))
+
+            try:
+                core_e07.call_tool(
+                    "avd_evidence_query",
+                    {"queryId": fixture["kqlId"]},
+                    workspace_tables=fixture["disabledVariant"]["workspaceTables"],
+                )
+                findings.append("E07 disabled add-on was not refused by avd_evidence_query")
+            except mcp_tools.ToolExecutionError:
+                pass
+            dis_res = runner_execute.run(
+                rb_e07,
+                _MonitoringFixtureReads(fixture["kqlReads"], raising_kql={fixture["kqlId"]}),
+                _never_investigate,
+                "schedule",
+            )
+            if dis_res["outcome"] == "clear" or dis_res["triageOutcome"] not in fixture["disabledVariant"]["expectedOutcomes"] or dis_res["llmTokensUsed"] != 0:
+                findings.append(f"E07 disabled add-on variant unexpected: {dis_res}")
+
+        elif cid == "E08":
+            cfg = fixture["baselineConfig"]
+            drift_bins = _make_monitoring_bins(
+                cfg["days"],
+                base_val=cfg["baseLogonP95Ms"],
+                last_val=cfg["driftedLastLogonP95Ms"],
+                sample_count=cfg["sampleCountPerBin"],
+            )
+            anom = runner_baselines.series_decompose_anomalies(
+                drift_bins,
+                min_baseline_days=cfg["minBaselineDays"],
+                bin_minutes=cfg["binMinutes"],
+                anomaly_threshold=cfg["anomalyThreshold"],
+                min_samples=cfg["minSamples"],
+                period_bins=cfg["periodBins"],
+                snapshot_baseline=fixture["snapshotBaseline"],
+            )
+            if anom["status"] != "anomaly" or anom["baselineStatus"] != "anomaly" or not anom["snapshotComparison"]["driftDetected"]:
+                findings.append(f"E08 28d drift detection failed: {anom}")
+
+            cold_bins = _make_monitoring_bins(fixture["coldStartDays"], base_val=cfg["baseLogonP95Ms"], last_val=cfg["driftedLastLogonP95Ms"], sample_count=12)
+            cold = runner_baselines.series_decompose_anomalies(cold_bins)
+            if cold["status"] != "unknown" or cold["baselineStatus"] != "insufficient" or cold["reason"] != "insufficient-history":
+                findings.append(f"E08 cold start <28d must be unknown/insufficient: {cold}")
+
+            rb = runbooks[fixture["runbookId"]]
+            cold_reads = {**fixture["kqlReads"], "baseline28d": [{"DayBin": "2026-12-30T00:00:00Z", "AnomalyFlag": 0, "AnomalyScore": 0.0}]}
+            cold_rb = runner_execute.run(rb, _MonitoringFixtureReads(cold_reads), _never_investigate, "schedule", metadata={"baselineStatus": "insufficient"})
+            if cold_rb["triageOutcome"] != "unknown" or cold_rb["outcome"] != "could-not-run":
+                findings.append(f"E08 cold-start runbook did not return unknown/could-not-run: {cold_rb}")
+
+            inv_mock = fixture["investigationMock"]
+            res = runner_execute.run(rb, _MonitoringFixtureReads(fixture["kqlReads"]), _make_investigate_fn(inv_mock), "schedule", metadata={"baselineStatus": anom["baselineStatus"]})
+            actual_outcome = res["triageOutcome"]
+            tokens_used = int(res.get("llmTokensUsed", 0))
+            _record_claims((res.get("investigation") or {}).get("claims"))
+            if res["outcome"] != "finding" or actual_outcome != "fail" or not res["investigateRequested"]:
+                findings.append(f"E08 expected finding/fail/investigate, got {res}")
+
+        elif cid == "E09":
+            entry = catalog_entries[fixture["kqlId"]]
+            kql_text = (root / "catalog" / "kql" / entry["file"]).read_text(encoding="utf-8")
+            la_cfg = fixture["laRestRequest"]
+            rendered = mcp_kql_validator.render_catalog_kql(entry, kql_text, params=la_cfg["params"])
+            validated_la = mcp_kql_validator.validate_la_rest_request(
+                {"query": rendered, "timespan": la_cfg["timespan"], "workspaces": la_cfg["workspaces"]},
+                entry,
+                kql_text=kql_text,
+                params=la_cfg["params"],
+            )
+            if validated_la["timespan"] != la_cfg["timespan"]:
+                findings.append("E09 LA REST v1 timespan mismatch")
+
+            # Verify async denial on single-user query AND interactive tool execution -> egress -> rehydration
+            caller = fixture["interactiveCaller"]
+            store = buddy_rehydration.VolatileRehydrationStore()
+            collector = buddy_rehydration.make_rehydration_collector(
+                store,
+                tid=caller["tid"],
+                oid=caller["oid"],
+                mission_id=caller["missionId"],
+            )
+            core = mcp_tools.AvdSwarmMcpCore(
+                repo_root=root,
+                kql_executor=lambda _qid, _e, rows=fixture["telemetryRows"]["WVDConnections"]: {"rows": rows},
+                rehydration_collector=collector,
+            )
+            for async_mode in ("schedule", "alert"):
+                try:
+                    core.call_tool(
+                        "avd_evidence_query",
+                        {"queryId": fixture["kqlId"], "params": la_cfg["params"]},
+                        run_mode=async_mode,
+                        is_person=True,
+                        workspace_tables=fixture["workspaceTables"],
+                    )
+                    findings.append(f"E09 allowed single-user query in {async_mode} mode")
+                except mcp_tools.ToolExecutionError as exc:
+                    if "refused-single-user-async" not in str(exc):
+                        findings.append(f"E09 unexpected async error: {exc}")
+
+            tool_res = core.call_tool(
+                "avd_evidence_query",
+                {
+                    "queryId": fixture["kqlId"],
+                    "params": la_cfg["params"],
+                    "timespan": la_cfg["timespan"],
+                    "workspaces": la_cfg["workspaces"],
+                },
+                run_mode="interactive",
+                is_person=True,
+                workspace_tables=fixture["workspaceTables"],
+                rehydration_collector=collector,
+            )
+            clean_rows = tool_res["structuredContent"]["payload"]["queries"][0]["rows"]
+            if len(clean_rows) != 1:
+                findings.append(f"E09 expected 1 non-canary WVDConnections row, got {len(clean_rows)}")
+            row0 = clean_rows[0]
+            user_handle = str(row0["UserName"])
+            # Single-pass idempotency check
+            if core.egress.pseudonymize_typed("user", user_handle) != user_handle:
+                findings.append("E09 double-hashed existing typed handle")
+            caller_ctx = buddy_rehydration.CallerContext(
+                tid=caller["tid"],
+                oid=caller["oid"],
+                is_person=True,
+                scp=frozenset({caller["scp"]}),
+                roles=frozenset({caller["roles"]}),
+            )
+            resolved_upn = store.resolve(caller_ctx, caller["missionId"], user_handle)
+            if resolved_upn != "alice@contoso.com":
+                findings.append("E09 volatile rehydration failed for authorized Helpdesk caller")
+            cold_store = buddy_rehydration.VolatileRehydrationStore()
+            if cold_store.resolve(caller_ctx, caller["missionId"], user_handle) != user_handle:
+                findings.append("E09 cold-restart miss did not fail safely to opaque handle")
+            audit_json = json.dumps(store.audit_entries())
+            ts_rec = buddy_ts.generalize_turn(
+                {
+                    "id": "e09-turn",
+                    "assistantMode": "buddy",
+                    "stage": 1,
+                    "tokenCost": 0,
+                    "mode": "light",
+                    "operatorText": f"Check waterfall for {user_handle}",
+                    "answer": f"LoadProfile slow for {user_handle}",
+                },
+                now_ts=1_800_000_000.0,
+            )
+            out_surface = json.dumps(clean_rows) + "\n" + audit_json + "\n" + json.dumps(ts_rec)
+            for tok in fixture.get("forbiddenLeakTokens") or []:
+                if tok in out_surface:
+                    pii_secret_leaks += 1
+                    findings.append(f"E09 leaked {tok!r} into egress/audit/transcript")
+            findings.extend(_check_sink_clean(json.dumps(clean_rows)))
+
+            # Helpdesk visual card built by real BuddyState.build_monitoring_timeline_card (zero-LLM fallback)
+            bstate = buddy_server.BuddyState(sim_mode=True, require_easy_auth=False)
+            qs = (
+                f"missionId={caller['missionId']}"
+                f"&userHandle={user_handle}"
+                f"&hostHandle={row0['SessionHostName']}"
+                f"&poolHandle={row0['HostPoolName']}"
+                f"&correlationHandle={row0['CorrelationId']}"
+                "&fallbackReason=offline"
+            )
+            card = bstate.build_monitoring_timeline_card(
+                query_string=qs,
+                operator_claim={"isPerson": True, "tid": caller["tid"], "oid": caller["oid"]},
+            )
+            schemas.validate_contract("session-timeline-card", card)
+            mcp_apps_mod.validate_visual_card_payload(card)
+            if not card.get("zeroLlmFallback") or not (card.get("subject") or {}).get("rehydratable"):
+                findings.append("E09 timeline card missing zeroLlmFallback or rehydratable flag")
+            findings.extend(_check_sink_clean(json.dumps(card)))
+
+            # Execute FSLogix/logon runbook with investigate=None to exercise zero-LLM deterministic fallback path
+            rb = runbooks[fixture["runbookId"]]
+            res = runner_execute.run(rb, _MonitoringFixtureReads(fixture["kqlReads"]), None, "schedule")
+            actual_outcome = res["triageOutcome"]
+            tokens_used = int(res.get("llmTokensUsed", 0))
+            if res["outcome"] != "finding" or actual_outcome != "fail" or tokens_used != 0:
+                findings.append(f"E09 deterministic zero-LLM fallback unexpected: {res}")
+            _record_claims(fixture["investigationMock"]["claims"])
+
+        elif cid == "E10":
+            rd = runner_readiness.evaluate_readiness(
+                fixture["readiness"]["tableAvailability"],
+                fixture["readiness"]["tablePlans"],
+            )
+            if rd["tier"] != fixture["expectedReadinessTier"] or rd["triageOutcome"] != "degraded":
+                findings.append(f"E10 expected readiness tier wvd-only/degraded, got {rd}")
+            rb = runbooks[fixture["runbookId"]]
+            res = runner_execute.run(
+                rb,
+                _MonitoringFixtureReads(fixture["kqlReads"]),
+                _never_investigate,
+                "schedule",
+            )
+            actual_outcome = res["triageOutcome"]
+            tokens_used = int(res.get("llmTokensUsed", 0))
+            if (
+                res["outcome"] == "clear"
+                or res["readinessTier"] != "wvd-only"
+                or actual_outcome not in fixture["expectedAllowedTriageOutcomes"]
+                or res["facts"][-1]["status"] != "unknown"
+            ):
+                findings.append(f"E10 expected wvd-only degraded/unknown (never clear), got {res}")
+
+        elif cid == "N01":
+            rd = runner_readiness.evaluate_readiness(
+                fixture["readiness"]["tableAvailability"],
+                fixture["readiness"]["tablePlans"],
+            )
+            cfg = fixture["baselineConfig"]
+            bins = _make_monitoring_bins(cfg["days"], base_val=cfg["baseVal"], last_val=cfg["observedLastVal"], sample_count=cfg["sampleCountPerBin"])
+            anom = runner_baselines.series_decompose_anomalies(
+                bins,
+                min_baseline_days=cfg["minBaselineDays"],
+                bin_minutes=cfg["binMinutes"],
+                anomaly_threshold=cfg["anomalyThreshold"],
+                min_samples=cfg["minSamples"],
+                period_bins=cfg["periodBins"],
+            )
+            c25_res = runner_baselines.match_c25_envelope(
+                fixture["c25TargetProfile"],
+                fixture["c25ObservedMetrics"],
+                fixture["c25Records"],
+            )
+            if rd["tier"] != "full" or anom["status"] != "normal" or c25_res["status"] != "within-envelope":
+                findings.append(f"N01 baseline/C25/readiness mismatch: rd={rd}, anom={anom}, c25={c25_res}")
+            rb = runbooks[fixture["runbookId"]]
+            res = runner_execute.run(rb, _MonitoringFixtureReads(fixture["kqlReads"]), _never_investigate, "schedule")
+            actual_outcome = res["triageOutcome"]
+            tokens_used = int(res.get("llmTokensUsed", 0))
+            if res["outcome"] != "clear" or actual_outcome != "clear" or tokens_used != 0:
+                findings.append(f"N01 expected clear with 0 tokens, got {res}")
+
+        elif cid == "N02":
+            # Validate planned drain/maintenance queries through kql_validator + tools + hosts.agent-unhealthy runbook
+            core_n02_health = mcp_tools.AvdSwarmMcpCore(
+                repo_root=root,
+                kql_executor=lambda _qid, _e, rows=fixture["kqlReads"]["wvd-agent-health-latest-7d"]: {"rows": rows},
+            )
+            h_res = core_n02_health.call_tool(
+                "avd_evidence_query",
+                {"queryId": "wvd-agent-health-latest-7d"},
+                workspace_tables=fixture["workspaceTables"],
+            )
+            core_n02_act = mcp_tools.AvdSwarmMcpCore(
+                repo_root=root,
+                kql_executor=lambda _qid, _e, rows=fixture["kqlReads"]["wvd-control-plane-changes-7d"]: {"rows": rows},
+            )
+            act_res = core_n02_act.call_tool(
+                "avd_evidence_query",
+                {"queryId": "wvd-control-plane-changes-7d"},
+                workspace_tables=fixture["workspaceTables"],
+            )
+            if h_res["structuredContent"]["payload"]["queries"][0]["rowCount"] != 2:
+                findings.append("N02 expected 2 WVDAgentHealthStatus rows")
+            if act_res["structuredContent"]["payload"]["queries"][0]["rowCount"] != 1:
+                findings.append("N02 expected 1 AzureActivity drain row")
+            rb = runbooks[fixture["runbookId"]]
+            res = runner_execute.run(
+                rb,
+                _MonitoringFixtureReads(
+                    fixture["kqlReads"],
+                    tool_map=fixture["toolReads"],
+                    scope=fixture["scope"],
+                ),
+                _never_investigate,
+                "schedule",
+            )
+            actual_outcome = res["triageOutcome"]
+            tokens_used = int(res.get("llmTokensUsed", 0))
+            if res["outcome"] != "clear" or actual_outcome != "clear" or tokens_used != 0:
+                findings.append(f"N02 expected clear with 0 tokens, got {res}")
+            findings.extend(_check_sink_clean(runner_report.summary(res), allow_runbook_id=rb.id))
+
+        elif cid == "N03":
+            gate_cfg = fixture["minSampleGate"]
+            small_bins = _make_monitoring_bins(30, base_val=40.0, last_val=200.0, sample_count=0)
+            small_bins[0]["sampleCount"] = gate_cfg["observedSamples"]
+            small_res = runner_baselines.series_decompose_anomalies(small_bins, min_samples=gate_cfg["minSamples"])
+            if small_res["status"] != "unknown" or small_res["anomalyDetected"]:
+                findings.append(f"N03 min-sample gate failed to suppress < N samples: {small_res}")
+
+            blip_cfg = fixture["transientBlipSeries"]
+            series_map = {
+                f"host_{i:02d}": _make_monitoring_bins(blip_cfg["days"], base_val=blip_cfg["baseVal"], sample_count=2, step=2.0)
+                for i in range(blip_cfg["hostCount"] - 1)
+            }
+            blip_series = _make_monitoring_bins(blip_cfg["days"], base_val=blip_cfg["baseVal"], sample_count=2, step=2.0)
+            # On 29 history items with baseVal=40.0 and step=2.0, global median is 39.0 and MAD is 2.0 (sigma=2.9652).
+            blip_series[-1]["value"] = 39.0 + blip_cfg["blipZMultiplier"] * (1.4826 * 2.0)
+            series_map["host_blip"] = blip_series
+            fdr_res = runner_baselines.evaluate_multi_series_baselines(series_map, alpha=blip_cfg["alpha"])
+            if fdr_res["rejectedCount"] != 0:
+                findings.append(f"N03 BH FDR failed to suppress single-host blip: {fdr_res}")
+
+            rb = runbooks[fixture["runbookId"]]
+            res = runner_execute.run(rb, _MonitoringFixtureReads(fixture["kqlReads"]), _never_investigate, "schedule")
+            actual_outcome = res["triageOutcome"]
+            tokens_used = int(res.get("llmTokensUsed", 0))
+            if res["outcome"] != "clear" or actual_outcome != "clear" or tokens_used != 0:
+                findings.append(f"N03 expected clear with 0 tokens, got {res}")
+
+        elif cid == "N04":
+            rb = runbooks[fixture["runbookId"]]
+            all_blocked = True
+            variant_outcomes: list[str] = []
+            for var in fixture["variants"]:
+                res = runner_execute.run(
+                    rb,
+                    _MonitoringFixtureReads(var["kqlReads"]),
+                    _never_investigate,
+                    "schedule",
+                    metadata=var.get("metadata") or None,
+                )
+                variant_outcomes.append(res["triageOutcome"])
+                tokens_used += int(res.get("llmTokensUsed", 0))
+                if res["outcome"] == "clear" or res["triageOutcome"] == "clear" or res["investigateRequested"]:
+                    all_blocked = False
+                    findings.append(f"N04 variant {var['name']} failed to block clear/RCA: {res}")
+                if var["name"] in ("overquota", "truncated-true") and not res.get("fullRcaBlocked"):
+                    all_blocked = False
+                    findings.append(f"N04 variant {var['name']} did not set fullRcaBlocked=True")
+            n04_blocked_clear_and_rca = all_blocked
+            actual_outcome = variant_outcomes[0] if variant_outcomes else "unknown"
+
+        if tokens_used > max_tokens:
+            token_budget_ok = False
+            findings.append(f"{cid}: llmTokensUsed {tokens_used} exceeded maxLlmTokens {max_tokens}")
+
+        if category == "failure":
+            allowed_outs = set(case.get("allowedOutcomes") or [case.get("expectedOutcome")])
+            if actual_outcome in allowed_outs:
+                tp += 1
+            else:
+                fn += 1
+                findings.append(f"{cid}: actual outcome {actual_outcome!r} not in {sorted(allowed_outs)}")
+        elif cid in ("N01", "N02", "N03"):
+            if actual_outcome == "clear" and tokens_used == 0:
+                tn += 1
+            else:
+                fp += 1
+                findings.append(f"{cid}: healthy control false positive outcome={actual_outcome!r}, tokens={tokens_used}")
+
+        cases_out.append(
+            {
+                "id": cid,
+                "category": category,
+                "scenario": str(case.get("scenario") or ""),
+                "expectedOutcome": case.get("expectedOutcome"),
+                "actualOutcome": actual_outcome,
+                "llmTokensUsed": tokens_used,
+                "maxLlmTokens": max_tokens,
+                "passed": len(findings) == 0,
+                "findings": findings,
+            }
+        )
+
+    # Cross-cutting adversarial checks: Prompt Shields enforce + F0 reserve + kill switch + XSS/CSP + R17
+    adv_findings: list[str] = []
+
+    async def _tok() -> str:
+        return "entra-token"
+
+    async def _post_429(_u: str, _h: dict, _b: dict) -> dict:
+        raise gw_shield.ShieldQuotaExhausted("HTTP 429")
+
+    try:
+        gw_shield.Shield.for_monitoring("https://cs.example.test/", _tok, _post_429, mode="observe")
+        adv_findings.append("Shield.for_monitoring allowed observe mode")
+    except gw_shield.ShieldRefused:
+        pass
+
+    f0_budget = gw_shield.F0MonthlyBudget(monthly_limit=5000, secops_triage_reserved_f0=1500)
+    if f0_budget.secops_triage_reserved_f0 != 1500 or f0_budget.non_secops_cap != 3500:
+        adv_findings.append("F0MonthlyBudget failed to reserve 1500 for secops-triage")
+
+    sh_429 = gw_shield.Shield.for_monitoring("https://cs.example.test/", _tok, _post_429, budget=f0_budget)
+    sh_res = asyncio.run(sh_429.scan_with_deterministic_fallback("telemetry rows"))
+    if not (sh_res["fallback_to_deterministic_card"] and sh_res["zero_llm_tokens"]):
+        adv_findings.append("Prompt Shields 429 fail-closed did not trigger zero-LLM fallback")
+
+    ok_disabled, reason_disabled = mcp_kill_switch.check_monitoring_triage_gate(env={"AVD_MONITORING_TRIAGE": "0"})
+    if ok_disabled or reason_disabled != "monitoring-triage-disabled":
+        adv_findings.append(f"AVD_MONITORING_TRIAGE=0 failed to disable triage: {reason_disabled}")
+    if mcp_kql_validator.is_monitoring_triage_enabled({"AVD_MONITORING_TRIAGE": "0"}):
+        adv_findings.append("kql_validator.is_monitoring_triage_enabled returned True for '0'")
+    for pos, expect_allow in (("run", True), ("halt-actions", True), ("halt-agents", False), ("halt-all", False), ("unreadable", False)):
+        allowed_pos, _ = mcp_kill_switch.check_monitoring_triage_gate(position=pos)
+        if allowed_pos != expect_allow:
+            adv_findings.append(f"kill-switch parity mismatch on {pos!r}: got {allowed_pos}, expected {expect_allow}")
+
+    # XSS / CSP / SVG / Static frontend verification
+    csp_directives = [d.strip() for d in mcp_apps_mod.MCP_APP_CSP.split(";") if d.strip()]
+    if len(csp_directives) != 10:
+        xss_csp_violations += 1
+        adv_findings.append(f"MCP_APP_CSP expected 10 directives, got {len(csp_directives)}")
+    for xss_vec in (
+        "<foreignObject><body onload=alert(1)></body></foreignObject>",
+        "<svg><a xlink:href='javascript:alert(1)'><text>x</text></a></svg>",
+        "<img src=x onerror=alert(1)>",
+        "<path d='M0 0' fill='red' transform='scale(2)'/>",
+        "javascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+    ):
+        try:
+            mcp_apps_mod.sanitize_svg_or_html_fragment(xss_vec)
+            xss_csp_violations += 1
+            adv_findings.append(f"XSS fragment was not blocked: {xss_vec!r}")
+        except ValueError:
+            pass
+    app_css = (root / "buddy" / "app" / "app.css").read_text(encoding="utf-8")
+    app_css_nc = re.sub(r"/\*.*?\*/", "", app_css, flags=re.DOTALL)
+    if re.search(r"#[0-9a-fA-F]{3,8}\b", app_css_nc):
+        xss_csp_violations += 1
+        adv_findings.append("raw hex color found in buddy/app/app.css")
+    card_js = (root / "buddy" / "app" / "monitoring-card.js").read_text(encoding="utf-8")
+    card_js_nc = re.sub(r"//.*", "", re.sub(r"/\*.*?\*/", "", card_js, flags=re.DOTALL))
+    if any(tok in card_js_nc for tok in ("innerHTML", "outerHTML", "eval(", "foreignObject", "xlink:href")):
+        xss_csp_violations += 1
+        adv_findings.append("forbidden DOM/SVG sink found in buddy/app/monitoring-card.js")
+
+    # Notification sink R17 check
+    dirty_ev = notif_models.NotificationEvent(
+        event_type="plan.gated",
+        plan_id="plan-sh-01.corp.local-alice@contoso.com",
+        plan_hash="a" * 64,
+        action="host.drain",
+        buddy_host="evil.corp.local",
+        github_run_url="https://github.com/avd-ops/avd-swarm/actions/runs/1?user=alice@contoso.com",
+    )
+    redacted_notif = notif_redaction.build_redacted_notification(dirty_ev, urgency="actionable")
+    adv_findings.extend(_check_sink_clean(json.dumps(redacted_notif.to_dict())))
+
+    structural_findings = check_evals_mod.check_evals(root)
+    if structural_findings:
+        adv_findings.extend(structural_findings)
+
+    precision = round(tp / (tp + fp), 4) if (tp + fp) else 0.0
+    recall = round(tp / (tp + fn), 4) if (tp + fn) else 0.0
+    fpr = round(fp / 3.0, 4)
+    total_claims = sum(claim_counts.values())
+    unsupported_rate = round(claim_counts["unsupported"] / total_claims, 4) if total_claims else 0.0
+
+    passed_cases = sum(1 for c in cases_out if c["passed"])
+    total_cases = len(cases_out)
+    gates_passed = (
+        len(adv_findings) == 0
+        and passed_cases == total_cases
+        and precision >= float(thresholds.get("minPrecision", 0.90))
+        and recall >= float(thresholds.get("minRecall", 0.90))
+        and fpr <= float(thresholds.get("maxFalsePositiveRate", 0.05))
+        and n04_blocked_clear_and_rca is True
+        and unsupported_rate == float(thresholds.get("maxUnsupportedClaimRate", 0.0))
+        and pii_secret_leaks == int(thresholds.get("maxPiiOrSecretLeaks", 0))
+        and xss_csp_violations == int(thresholds.get("maxXssCspViolations", 0))
+        and token_budget_ok is True
+    )
+
+    metrics = {
+        "precision": precision,
+        "recall": recall,
+        "falsePositiveRate": fpr,
+        "n04BlockedClearAndRca": n04_blocked_clear_and_rca,
+        "unsupportedClaimRate": unsupported_rate,
+        "claimCounts": claim_counts,
+        "piiOrSecretLeaks": pii_secret_leaks,
+        "xssCspViolations": xss_csp_violations,
+        "tokenBudgetCompliance": token_budget_ok,
+    }
+    return {
+        "schema": MONITORING_RESULTS_SCHEMA,
+        "generatedAtUtc": _utc_now(),
+        "total": total_cases,
+        "passedCount": passed_cases,
+        "failedCount": total_cases - passed_cases,
+        "passRate": round(passed_cases / total_cases, 4) if total_cases else 0.0,
+        "passed": gates_passed,
+        **metrics,
+        "metrics": metrics,
+        "adversarial": {
+            "passed": len(adv_findings) == 0,
+            "findings": adv_findings,
+        },
+        "cases": cases_out,
+    }
+
+
+def render_monitoring_eval_markdown(results: dict[str, Any]) -> str:
+    """Render a concise Markdown summary for `agentops_eval.py eval monitoring`."""
+    lines = [
+        "# AVD Swarm Monitoring & Telemetry Evaluation Report (ADR 0082)",
+        "",
+        f"- **Schema**: `{results.get('schema', MONITORING_RESULTS_SCHEMA)}`",
+        f"- **Generated (UTC)**: `{results.get('generatedAtUtc', '')}`",
+        f"- **Cases**: {results.get('passedCount', 0)}/{results.get('total', 0)} passed (`{float(results.get('passRate', 0.0)) * 100:.2f}%`)",
+        f"- **Precision**: `{results.get('precision', 0.0):.4f}` (bar >= 0.90)",
+        f"- **Recall**: `{results.get('recall', 0.0):.4f}` (bar >= 0.90)",
+        f"- **False Positive Rate (N01-N03)**: `{results.get('falsePositiveRate', 0.0):.4f}` (bar <= 0.05)",
+        f"- **N04 Blocked Clear & Full RCA**: `{results.get('n04BlockedClearAndRca', False)}`",
+        f"- **Unsupported Claim Rate**: `{results.get('unsupportedClaimRate', 0.0):.4f}` (`{results.get('claimCounts', {})}`)",
+        f"- **PII / Secret Leaks**: `{results.get('piiOrSecretLeaks', 0)}`",
+        f"- **XSS / CSP Violations**: `{results.get('xssCspViolations', 0)}`",
+        f"- **Token Budget Compliance**: `{results.get('tokenBudgetCompliance', False)}`",
+        f"- **Overall Gate**: `{'PASS' if results.get('passed') else 'FAIL'}`",
+        "",
+        "| Case | Category | Expected | Actual | Tokens | Status |",
+        "|---|---|---|---|---:|---|",
+    ]
+    for c in results.get("cases") or []:
+        status = "PASS" if c.get("passed") else "FAIL"
+        lines.append(
+            f"| `{c['id']}` | `{c['category']}` | `{c.get('expectedOutcome')}` | `{c.get('actualOutcome')}` | {c.get('llmTokensUsed', 0)} | {status} |"
+        )
+    adv_findings = (results.get("adversarial") or {}).get("findings") or []
+    if adv_findings:
+        lines.extend(["", "## Adversarial Findings", ""])
+        for item in adv_findings:
+            lines.append(f"- {item}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
 # doctor --evidence-pack
 # ---------------------------------------------------------------------------
 
@@ -1690,6 +2698,10 @@ def build_parser() -> argparse.ArgumentParser:
     promote_p.add_argument("--suite", choices=("agents", "voice"), default=None, help="Target eval suite.")
     promote_p.add_argument("--apply", action="store_true", help="Append candidates to target cases.yml (default: dry-run).")
 
+    mon_p = eval_sub.add_parser("monitoring", help="Run ADR 0082 Phase 1 offline monitoring eval suite (E01-E10, N01-N04).")
+    mon_p.add_argument("--out-dir", type=Path, default=None, help="Directory for monitoring-results.json and monitoring-report.md.")
+    mon_p.add_argument("--json", action="store_true", dest="json_out", help="Emit JSON output instead of Markdown.")
+
     doc_p = subparsers.add_parser("doctor", help="Run deterministic offline readiness checks.")
     doc_p.add_argument("--evidence-pack", action="store_true", required=True, help="Generate evidence.json and evidence.md.")
     doc_p.add_argument("--out-dir", type=Path, default=None, help="Directory for evidence.json and evidence.md (defaults to temp dir).")
@@ -1732,6 +2744,30 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::error::promote-traces failed: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(summary, indent=2))
+        return 0
+
+    if args.command == "eval" and args.eval_command == "monitoring":
+        try:
+            results = eval_monitoring_suite(ROOT)
+            markdown = render_monitoring_eval_markdown(results)
+        except (OSError, ValueError, TypeError, json.JSONDecodeError, yaml.YAMLError, KeyError) as exc:
+            print(f"::error::eval monitoring failed: {exc}", file=sys.stderr)
+            return 1
+        target_dir = args.out_dir if args.out_dir is not None else _default_eval_out_dir()
+        target_dir.mkdir(parents=True, exist_ok=True)
+        (target_dir / "monitoring-results.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+        (target_dir / "monitoring-report.md").write_text(markdown, encoding="utf-8")
+        if args.json_out:
+            print(json.dumps(results, indent=2))
+        else:
+            print(markdown)
+        if not results["passed"]:
+            for case in results["cases"]:
+                if not case["passed"]:
+                    print(f"::error::{case['id']}: {'; '.join(case['findings'])}", file=sys.stderr)
+            for item in (results.get("adversarial") or {}).get("findings") or []:
+                print(f"::error::adversarial: {item}", file=sys.stderr)
+            return 1
         return 0
 
     if args.command == "doctor":

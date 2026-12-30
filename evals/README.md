@@ -14,6 +14,7 @@ Per `governance/protected-paths.yml`, `evals/**` and `spikes/s1a/evals/**` are *
 | **Per-agent (5+ per agent)** | [`evals/agents/cases.yml`](agents/cases.yml) | 5 cases each for `coordinator`, `hosts`, `cost`, and `intune` (routing, allowlist reads, KQL/C11 citations, write/mutation refusals) | `python3 scripts/check_evals.py` / `python3 -m unittest scripts/tests/test_evals.py` |
 | **3-leg hybrid RAG & citations** | [`evals/rag/cases.yml`](rag/cases.yml) | `kql_catalog_run`, `concierge_search`, `concierge_facts`, `verify_citations`, Prompt Shields withholding | `python3 -m unittest scripts/tests/test_rag_eval.py` |
 | **Voice normalization** | [`evals/voice/cases.yml`](voice/cases.yml) | Spoken-to-canonical AVD term normalization (`avd-buddy` voice mode) | `python3 -m unittest scripts/tests/test_voice_check.py` |
+| **Monitoring & telemetry triage (ADR 0082)** | [`evals/monitoring/cases.yml`](monitoring/cases.yml) | 10 failure scenarios (`E01`–`E10`) + 4 negative controls (`N01`–`N04`), PII/egress scrubbing, XSS/CSP, and zero-LLM fallback gates | `python3 scripts/agentops_eval.py eval monitoring` / `python3 -m unittest scripts/tests/test_monitoring_evals.py` |
 
 ## Exit gates
 

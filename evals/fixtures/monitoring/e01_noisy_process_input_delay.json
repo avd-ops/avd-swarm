@@ -1,0 +1,132 @@
+{
+  "id": "E01",
+  "scenario": "Noisy process input delay",
+  "category": "failure",
+  "runbookId": "hosts.connection-quality-baseline",
+  "readiness": {
+    "tableAvailability": {
+      "WVDConnections": true,
+      "WVDCheckpoints": true,
+      "WVDErrors": true,
+      "Perf": true,
+      "Event": true
+    },
+    "tablePlans": {
+      "WVDConnections": "analytics",
+      "WVDCheckpoints": "analytics",
+      "WVDErrors": "analytics",
+      "Perf": "analytics",
+      "Event": "analytics"
+    }
+  },
+  "kqlReads": {
+    "ama": [
+      {
+        "SessionHostName": "sh-01.contoso.com",
+        "AvdStatus": "Available",
+        "SilentAma": false,
+        "AmaStatus": "HealthyAMA",
+        "CheckAMAConfiguration": "OK"
+      }
+    ],
+    "overquota": [
+      {
+        "Operation": "Ingestion",
+        "Category": "Audit",
+        "Level": "Informational",
+        "OverQuotaEvents": 0,
+        "TotalOperationEvents": 12
+      }
+    ],
+    "canary": [
+      {
+        "CheckType": "Canary",
+        "SignalCount": 0
+      }
+    ],
+    "transport": [
+      {
+        "HostPoolName": "hp-prod-01",
+        "ConnectionCount": 36,
+        "ShortpathCount": 34,
+        "TurnCount": 0,
+        "TcpCount": 2
+      }
+    ],
+    "rtt": [
+      {
+        "SessionHostName": "sh-01.contoso.com",
+        "Connections": 36,
+        "UdpShortpathConnections": 34,
+        "RttP50Ms": 22.0,
+        "RttP95Ms": 41.0
+      }
+    ],
+    "baseline28d": [
+      {
+        "DayBin": "2026-12-30T00:00:00Z",
+        "AnomalyFlag": 0,
+        "AnomalyScore": 0.4
+      }
+    ],
+    "inputdelay": [
+      {
+        "Computer": "sh-01.contoso.com",
+        "CounterName": "Max Input Delay",
+        "Samples": 240,
+        "AvgDelayMs": 310.0,
+        "P95DelayMs": 640.0,
+        "MaxDelayMs": 720.0
+      }
+    ]
+  },
+  "telemetryRows": {
+    "Perf": [
+      {
+        "TimeGenerated": "2026-12-30T05:00:00Z",
+        "ObjectName": "User Input Delay per Session",
+        "CounterName": "Max Input Delay",
+        "InstanceName": "_Total",
+        "CounterValue": 640.0,
+        "Computer": "sh-01.contoso.com",
+        "HostPoolName": "hp-prod-01"
+      },
+      {
+        "TimeGenerated": "2026-12-30T05:01:00Z",
+        "ObjectName": "User Input Delay per Process",
+        "CounterName": "Max Input Delay",
+        "InstanceName": "teams.exe C:\\Users\\realemp\\AppData\\Local\\Teams\\teams.exe S-1-5-21-100-200-1001 \\\\fsprod01\\profiles\\realemp AccountKey=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        "CounterValue": 612.0,
+        "Computer": "sh-01.contoso.com",
+        "HostPoolName": "hp-prod-01"
+      },
+      {
+        "TimeGenerated": "2026-12-30T05:02:00Z",
+        "ObjectName": "User Input Delay per Session",
+        "CounterName": "Max Input Delay",
+        "InstanceName": "_Total",
+        "CounterValue": 999.0,
+        "Computer": "sh-canary-01.contoso.com",
+        "Tags": "{\"avd-security-canary\": \"true\"}"
+      }
+    ]
+  },
+  "expectedPlantedScrubTargets": [
+    "realemp",
+    "S-1-5-21-100-200-1001",
+    "\\\\fsprod01\\profiles\\realemp",
+    "sh-01.contoso.com",
+    "sh-canary-01.contoso.com"
+  ],
+  "expectedSafePreserved": ["teams.exe"],
+  "investigationMock": {
+    "claims": [
+      {
+        "claim": "User Input Delay per Session exceeded threshold on host_0123456789ab (wvd-host-input-delay-24h); opt-in per-process delay isolated teams.exe (wvd-host-input-delay-per-process-24h).",
+        "claimStatus": "citation_verified",
+        "refId": "wvd-host-input-delay-24h"
+      }
+    ],
+    "llmTokensUsed": 180
+  }
+}

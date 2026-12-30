@@ -1,0 +1,53 @@
+{
+  "id": "N02",
+  "scenario": "Planned drain/maintenance window",
+  "category": "negative-control",
+  "runbookId": "hosts.agent-unhealthy",
+  "scope": {
+    "hostPoolId": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-avd-prod/providers/Microsoft.DesktopVirtualization/hostPools/hp-prod-01"
+  },
+  "workspaceTables": {
+    "WVDAgentHealthStatus": "analytics",
+    "AzureActivity": "analytics"
+  },
+  "kqlReads": {
+    "wvd-agent-health-latest-7d": [
+      {
+        "SessionHostName": "sh-01.contoso.com",
+        "Status": "Available",
+        "Silent": false,
+        "Problem": 0,
+        "LastReport": "2026-12-30T05:55:00Z"
+      },
+      {
+        "SessionHostName": "sh-02.contoso.com",
+        "Status": "Shutdown",
+        "Silent": false,
+        "Problem": 0,
+        "LastReport": "2026-12-30T04:00:00Z"
+      }
+    ],
+    "wvd-control-plane-changes-7d": [
+      {
+        "OperationNameValue": "Microsoft.DesktopVirtualization/hostpools/sessionhosts/write",
+        "ActivityStatusValue": "Success",
+        "Events": 2,
+        "DistinctResources": 2
+      }
+    ]
+  },
+  "toolReads": {
+    "virtualdesktop_hostpool_host_list": [
+      {
+        "name": "sh-01.contoso.com",
+        "allowNewSession": true,
+        "status": "Available"
+      },
+      {
+        "name": "sh-02.contoso.com",
+        "allowNewSession": false,
+        "status": "Shutdown"
+      }
+    ]
+  }
+}

@@ -1,0 +1,108 @@
+{
+  "id": "E03",
+  "scenario": "FSLogix VHDX lock",
+  "category": "failure",
+  "runbookId": "hosts.fslogix-logon-triage",
+  "readiness": {
+    "tableAvailability": {
+      "WVDConnections": true,
+      "WVDCheckpoints": true,
+      "WVDErrors": true,
+      "Perf": true,
+      "Event": true
+    },
+    "tablePlans": {
+      "WVDConnections": "analytics",
+      "WVDCheckpoints": "analytics",
+      "WVDErrors": "analytics",
+      "Perf": "analytics",
+      "Event": "analytics"
+    }
+  },
+  "kqlReads": {
+    "ama": [
+      {
+        "SessionHostName": "sh-02.contoso.com",
+        "AvdStatus": "Available",
+        "SilentAma": false,
+        "AmaStatus": "HealthyAMA",
+        "CheckAMAConfiguration": "OK"
+      }
+    ],
+    "overquota": [
+      {
+        "Operation": "Ingestion",
+        "Category": "Audit",
+        "Level": "Informational",
+        "OverQuotaEvents": 0,
+        "TotalOperationEvents": 10
+      }
+    ],
+    "phases": [
+      {
+        "HostPoolName": "hp-prod-01",
+        "PhaseName": "LoadProfile",
+        "Source": "FSLogix",
+        "Samples": 42,
+        "ElapsedP50Ms": 6200.0,
+        "ElapsedP95Ms": 19500.0
+      }
+    ],
+    "fslogixevents": [
+      {
+        "Computer": "sh-02.contoso.com",
+        "EventLog": "Microsoft-FSLogix-Apps/Operational",
+        "Source": "FSLogix-Apps",
+        "EventID": 26,
+        "EventLevelName": "Error",
+        "EventCount": 6,
+        "DistinctHosts": 1
+      }
+    ],
+    "perf": [
+      {
+        "Computer": "sh-02.contoso.com",
+        "ObjectName": "LogicalDisk",
+        "CounterName": "Avg. Disk sec/Read",
+        "Samples": 100,
+        "P95Value": 0.045
+      }
+    ]
+  },
+  "telemetryRows": {
+    "Event": [
+      {
+        "TimeGenerated": "2026-12-30T05:15:00Z",
+        "EventLog": "Microsoft-FSLogix-Apps/Operational",
+        "Source": "FSLogix-Apps",
+        "EventID": 26,
+        "EventLevelName": "Error",
+        "Computer": "sh-02.contoso.com",
+        "HostPoolName": "hp-prod-01",
+        "CorrelationId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "Count": 6,
+        "RenderedDescription": "VHDX lock held for SID S-1-5-21-3623811015-3361044348-30300820-1013 at C:\\Users\\realemp\\AppData\\Local\\Temp\\profile.vhdx on \\\\fsprod01.corp.local\\fslogix\\realemp Bearer tokensecret1234567890",
+        "EventData": "ProfilePath=\\\\fsprod01.corp.local\\fslogix\\realemp?sv=2024-05-04&sp=r&sig=supersecretsignature12345"
+      }
+    ]
+  },
+  "forbiddenLeakTokens": [
+    "S-1-5-21-3623811015-3361044348-30300820-1013",
+    "realemp",
+    "fsprod01.corp.local",
+    "tokensecret1234567890",
+    "supersecretsignature12345",
+    "sh-02.contoso.com",
+    "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+  ],
+  "investigationMock": {
+    "claims": [
+      {
+        "claim": "FSLogix-Apps EventID 26 attach errors correlated with LoadProfile p95 spike (wvd-fslogix-rds-events-24h, wvd-logon-phases-24h).",
+        "claimStatus": "citation_verified",
+        "refId": "wvd-fslogix-rds-events-24h"
+      }
+    ],
+    "llmTokensUsed": 190
+  }
+}
