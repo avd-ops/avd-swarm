@@ -1,2 +1,0 @@
-# Enforce LF line endings on PowerShell scripts so SHA-256 script pins never drift across Windows and Linux.
-*.ps1 text eol=lf

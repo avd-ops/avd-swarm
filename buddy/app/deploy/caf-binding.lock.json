@@ -1,7 +1,0 @@
-{
-  "description": "site/deploy/caf-binding.schema.json is a byte-identical copy of avd-assess's contracts/schemas/caf-binding.schema.json (avd-caf-binding/v1) at commit; tests/deploy-snapshot.test.mjs checks the hash. To update: copy the file from avd-assess at a new commit, then update commit and sha256 in the same PR.",
-  "source": "https://github.com/avd-ops/avd-assess",
-  "commit": "10ac7885e47730c12476f63d413b363d7d9200b0",
-  "path": "contracts/schemas/caf-binding.schema.json",
-  "sha256": "48aadc077d67c252de5669e146c316e386a1501fe7a05bcb71f5b0e41a66adbc"
-}
